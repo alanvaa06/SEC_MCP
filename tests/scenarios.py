@@ -163,5 +163,7 @@ PAY_TABLES = {
     "EIX": "several years in one cell",
     "PLUG": "a table that goes on after a page break",
     "OVLY": "a small company",
+    "PEP": "subtotals of the incentive plans",
+    "PARA": "name and title repeated every year",
 }
 """Proxies whose pay tables are laid out differently from each other."""

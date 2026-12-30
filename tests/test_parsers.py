@@ -16,8 +16,14 @@ from sec_filings_mcp.parse.holdings import parse_information_table
 from sec_filings_mcp.parse.identifiers import normalize_cik, parse_filing_ref
 from sec_filings_mcp.parse.insider_market import SALE, read_market_trades
 from sec_filings_mcp.parse.insiders import parse_insider_report
+from sec_filings_mcp.parse.instance import InstanceFact
 from sec_filings_mcp.parse.numbers import number
-from sec_filings_mcp.parse.pay import parse_summary_compensation, pay_ratio
+from sec_filings_mcp.parse.pay import (
+    PayRow,
+    parse_summary_compensation,
+    pay_ratio,
+    read_pay_versus_performance,
+)
 from sec_filings_mcp.parse.splits import split_among_holders, split_of_position
 from sec_filings_mcp.parse.stakes import cusip_in, event_in, parse_stake_text, person_in
 from tests.replay import FIXTURES
@@ -92,6 +98,8 @@ PEOPLE_AND_ROWS = {
     "EIX": (5, 11, ("Pedro J. Pizarro", 2025, 1_417_041, 16_544_559)),
     "PLUG": (5, 12, ("Jose Luis Crespo", 2025, 397_471, 2_618_833)),
     "OVLY": (3, 6, ("Christopher M. Courtney", 2025, 566_500, 1_065_419)),
+    "PEP": (6, 15, ("Ramon L. Laguarta", 2025, 1_804_615, 23_903_545)),
+    "PARA": (7, 10, ("Mark Musburger", 2024, 106_714, 231_714)),
 }
 
 
@@ -107,6 +115,76 @@ def test_pay_tables(ticker: str) -> None:
     assert (row.parts["salary"], row.total) == (salary, total)
     # One row of Plug Power's does not add up in the proxy itself.
     assert sum(not row.adds_up for row in rows) == (1 if ticker == "PLUG" else 0)
+
+
+YEAR = Period(date(2025, 12, 31), date(2025, 1, 1))
+
+
+def _pay_fact(
+    concept: str, value: float | str, period: Period = YEAR, person: str = ""
+) -> InstanceFact:
+    axes = (("ecd:IndividualAxis", person),) if person else ()
+    return InstanceFact(f"ecd:{concept}", period, value, None, axes)
+
+
+def test_each_ceo_gets_their_own_pay() -> None:
+    """A company with three CEOs in a year tagged one with the name of another (Opendoor 2025)."""
+    summary = [
+        PayRow("Kaz Nejatian", "CEO", 2025, {}, 741_137_105),
+        PayRow("Shrisha Radhakrishna", "CTO", 2025, {}, 1_956_293),
+    ]
+    facts = [
+        _pay_fact("PeoTotalCompAmt", 741_137_105.0),
+        _pay_fact("PeoTotalCompAmt", 1_955_693.0, person="open:KazNejatianMember"),
+        _pay_fact("PeoTotalCompAmt", 4_909_110.0, person="open:CarrieWheelerMember"),
+        _pay_fact("PeoTotalCompAmt", 0.0, person="open:EricWuMember"),
+        _pay_fact("PeoName", "Eric Wu"),
+        _pay_fact("TotalShareholderRtnAmt", 19.0),
+    ]
+    found = read_pay_versus_performance(facts, summary)
+    assert found is not None
+    assert {name: total for name, (total, _) in found.years[0].ceos.items()} == {
+        "Kaz Nejatian": 741_137_105,
+        "Shrisha Radhakrishna": 1_955_693,
+        "Carrie Wheeler": 4_909_110,
+    }
+
+
+def test_a_ceo_who_leaves_does_not_split_the_year() -> None:
+    until, since = date(2025, 10, 3), date(2025, 10, 4)
+    facts = [
+        _pay_fact("PeoTotalCompAmt", 31.0, Period(until, date(2025, 1, 1)), "vz:VestbergMember"),
+        _pay_fact("PeoTotalCompAmt", 34.0, Period(date(2025, 12, 31), since), "vz:SchulmanMember"),
+        _pay_fact("PeoTotalCompAmt", 34.0, person="vz:SchulmanMember"),
+        _pay_fact("NonPeoNeoAvgTotalCompAmt", 13.0),
+        _pay_fact("TotalShareholderRtnAmt", 93.65, Period(date(2025, 12, 31), date(2021, 1, 1))),
+    ]
+    found = read_pay_versus_performance(facts, [])
+    assert found is not None
+    (year,) = found.years
+    assert (year.start, year.end) == (date(2025, 1, 1), date(2025, 12, 31))
+    assert {name: total for name, (total, _) in year.ceos.items()} == {
+        "Vestberg": 31,
+        "Schulman": 34,
+    }
+    assert year.values == {"others_total": 13, "tsr": 93.65}
+
+
+def test_returns_tagged_for_other_years_are_left_out() -> None:
+    before = Period(date(2024, 12, 31), date(2024, 1, 1))
+    first = Period(date(2023, 12, 31), date(2023, 1, 1))
+    facts = [
+        _pay_fact("PeoTotalCompAmt", 15.0),
+        _pay_fact("PeoTotalCompAmt", 37.0, before),
+        _pay_fact("TotalShareholderRtnAmt", 114.0, before),
+        _pay_fact("PeerGroupTotalShareholderRtnAmt", 154.0, before),
+        _pay_fact("TotalShareholderRtnAmt", 102.0, first),
+        _pay_fact("PeerGroupTotalShareholderRtnAmt", 145.0, first),
+    ]
+    found = read_pay_versus_performance(facts, [])
+    assert found is not None
+    assert found.has_misdated_returns
+    assert [(year.end.year, dict(year.values)) for year in found.years] == [(2025, {}), (2024, {})]
 
 
 def test_pay_ratio_in_words() -> None:

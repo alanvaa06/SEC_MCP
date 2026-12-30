@@ -212,7 +212,8 @@ async def record_pay_tables() -> None:
     async with SecClient(Settings.from_env()) as client:
         services = Services(client)
         for ticker in PAY_TABLES:
-            opened = await services.filings.open(f"{ticker} DEF 14A")
+            form = "10-K" if ticker == "PARA" else "DEF 14A"  # Small companies may skip the proxy.
+            opened = await services.filings.open(f"{ticker} {form}")
             body = await services.filings.body(opened, opened.index.primary)
             page = _only_pay_table(body)
             file = FIXTURES / "pay" / f"{ticker}.html.gz"

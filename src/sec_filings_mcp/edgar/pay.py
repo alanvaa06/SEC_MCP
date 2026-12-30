@@ -19,8 +19,7 @@ from sec_filings_mcp.parse.pay import (
 )
 from sec_filings_mcp.parse.submissions import Filing
 
-# Proxies come first: an annual report has the table only when there is no proxy, and its
-# amendment when the proxy was late.
+# An annual report has the table only when there is no proxy, and its amendment when that is late.
 _FORMS = ("DEF 14A", "DEF 14C", "10-K/A", "10-K")
 _FOREIGN_FORMS = {"20-F", "40-F"}
 _RECENT = timedelta(days=500)
@@ -37,6 +36,8 @@ class PayReport:
     rows: Sequence[PayRow]
     ratio: tuple[float, str] | None
     performance: PayVersusPerformance | None
+    has_untagged_performance: bool
+    """The filing has a pay-versus-performance section, but none of its figures is tagged."""
 
 
 class ExecutivePay:
@@ -61,8 +62,7 @@ class ExecutivePay:
             return filing.form in _FORMS and filing.filed <= as_of
 
         found, _ = await self._companies.matching(cik, may_hold_pay, enough=_FILINGS_TO_TRY)
-        recent = [filing for filing in found if found[0].filed - filing.filed <= _RECENT]
-        return sorted(recent, key=lambda filing: _FORMS.index(filing.form))[:_FILINGS_TO_TRY]
+        return [filing for filing in found if found[0].filed - filing.filed <= _RECENT]
 
     async def _report(self, opened: OpenFiling, rows: Sequence[PayRow]) -> PayReport:
         document = await self._filings.read(opened, opened.index.primary)
@@ -70,7 +70,15 @@ class ExecutivePay:
             facts = await self._financials.instance(opened)
         except NotFoundError:
             facts = []  # Tagged since 2023, and never by the smallest companies.
-        return PayReport(opened, rows, pay_ratio(document.text), read_pay_versus_performance(facts))
+        performance = read_pay_versus_performance(facts, rows)
+        is_mentioned = "pay versus performance" in document.text.lower()
+        return PayReport(
+            opened,
+            rows,
+            ratio=pay_ratio(document.text),
+            performance=performance,
+            has_untagged_performance=is_mentioned and performance is None,
+        )
 
     async def _why_none(self, company: Company, as_of: date) -> str:
         annual, _ = await self._companies.matching(
@@ -91,7 +99,8 @@ class ExecutivePay:
             )
         note = await self._companies.succession_note(company.cik)
         return note or (
-            f"Found no summary compensation table in the recent proxies and annual reports of "
-            f"{company.name}. Funds and shell companies have none, and one that went public lately "
-            "has it in its prospectus: find the 424B4 with list_filings and use search_in_filing."
+            "Could read no summary compensation table in the recent proxies and annual reports of "
+            f"{company.name}. If it is an operating company, look for it with search_in_filing on "
+            "its DEF 14A, with query 'summary compensation table', or on its 424B4 if it went "
+            "public lately. Funds and shell companies have none."
         )

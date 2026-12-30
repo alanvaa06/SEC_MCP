@@ -7,6 +7,7 @@ from typing import Any
 from fastmcp import Context
 from pydantic import Field
 
+from sec_filings_mcp.edgar.pay import PayReport
 from sec_filings_mcp.parse.pay import PARTS, PayRow, PayVersusPerformance
 from sec_filings_mcp.tools.arguments import AsOfArg, CompanyArg
 from sec_filings_mcp.tools.output import CompanyRef, FilingSource, Output, Table, table
@@ -28,7 +29,7 @@ class PayRatio(Output):
 class PayPerformance(Output):
     """Pay against results, by fiscal year. `ceo_paid` and `others_paid` are "compensation
     actually paid": the total with stock awards at their later value. `tsr` is what $100 invested
-    at the start of the first year became."""
+    at the start of the first year became. `ceo` is empty where the filing tags no name."""
 
     chosen_measure: str = Field("", description="What `measure` is, in the company's own unit.")
     years: Table
@@ -69,7 +70,7 @@ async def get_executive_pay(
         if report.ratio
         else None,
         pay_versus_performance=_performance(report.performance) if report.performance else None,
-        warnings=_warnings(report.rows),
+        warnings=[*_warnings(report.rows), *_performance_warnings(report)],
     )
 
 
@@ -112,6 +113,16 @@ def _performance(performance: PayVersusPerformance) -> PayPerformance:
         "peer_tsr", "measure",
     )  # fmt: skip
     return PayPerformance(chosen_measure=performance.measure, years=table(columns, rows))
+
+
+def _performance_warnings(report: PayReport) -> list[str]:
+    if report.has_untagged_performance:
+        problem = "The filing does not tag the figures of its pay-versus-performance table"
+    elif report.performance and report.performance.has_misdated_returns:
+        problem = "The filing tags its shareholder returns for the wrong years: they are left out"
+    else:
+        return []
+    return [f"{problem}. Read them with search_in_filing, query 'pay versus performance'."]
 
 
 def _warnings(rows: Sequence[PayRow]) -> list[str]:

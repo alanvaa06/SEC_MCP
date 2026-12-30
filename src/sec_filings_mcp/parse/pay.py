@@ -3,7 +3,7 @@
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from itertools import pairwise
 
@@ -32,18 +32,21 @@ _YEAR = re.compile(
     r"(?:\(\w{1,2}\)|\*)*",
     re.I,
 )
-_AMOUNT = re.compile(r"\$?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:\(\w{1,3}\)|\*|†)*")
+_AMOUNT = re.compile(r"\$?\s*(\d[\d,]*(?:\.\d+)?)(?:[\s,]*(?:\(\w{1,3}\)|[*†‡]))*\s*")
 _NEGATIVE = re.compile(r"\$?\s*(?:\(\$?|-)\s*(\d{1,3}(?:,\d{3})+|\d{3,}|\d+\.\d+)\s*\)?")
 _NOTHING = re.compile(r"\$?\s*(?:[-–—]+|nil)\s*(?:\(\w{1,3}\)|\*|†)*", re.I)
 _IN_THOUSANDS = re.compile(r"in thousands|\(\$?\s?000s?\)|\$000", re.I)
 _MARK = re.compile(r"\s*(?:\(\w{1,2}\)|[*†‡])+(?=\s|,|$)")
 _A_TITLE = (
-    r"(?:(?:Former|Interim|Acting|Our|Principal|Executive|Senior|Group|Global|Corporate|Regional|"
-    r"Deputy|Associate|Assistant|Lead|First) |Co-|Non-)*(?:Chief|President|Vice|Chair|C[A-Z]O\b|"
-    r"[ES]?VP\b|General Counsel|Director|Managing|Treasurer|Secretary|Founder|Controller|Head|"
-    r"Principal|Executive|Technoking)"
+    r"(?:(?:[Ff]ormer|[Ii]nterim|[Aa]cting|Our|Principal|Executive|Exec\.|Senior|Sr\.|Group|Global|"
+    r"Corporate|Regional|Deputy|Associate|Assistant|Lead|First|Bank) |Co-|Non-)*"
+    r"(?:Chief|President|Vice|Chair|[CG][A-Z]O\b|GC\b|[ES]?V\.?P\b|General Counsel|Director|"
+    r"Managing|Treasurer|Secretary|Founder|Controller|Head|Principal|Executive|Technoking)"
 )
 _BEFORE_TITLE = re.compile(rf"\s*[,–-]?\s+(?=\(?{_A_TITLE})")
+_NAMED_WITH_TITLE = re.compile(
+    rf"(?!{_A_TITLE})[A-Z][\w.'’-]+(?: [A-Z][\w.'’-]*){{1,3}}\s*[–—,-]\s+{_A_TITLE}"
+)
 _HEADING = re.compile(r"summary\s+compensation\s+table", re.I)
 _RATIO = re.compile(
     r"(?P<first>\d[\d,]*(?:\.\d+)?)\s*(?:-?\s?to\s?-?|:|-)\s*(?:1|one)\b(?![,.]?\d)"
@@ -62,6 +65,8 @@ _LAST_NAME = 2
 """Words of a name that may have wrapped to a second line."""
 _FEWEST_ROWS = 2
 _LONGEST_LABEL = 200
+_A_YEAR = 365
+_ROUNDING = 0.002
 _LINES_OF_TITLE = 3
 
 
@@ -103,6 +108,8 @@ class PayVersusPerformance:
 
     measure: str
     years: tuple[PerformanceYear, ...]
+    has_misdated_returns: bool = False
+    """The filer tagged its shareholder returns for other years than its pay: they are left out."""
 
 
 def parse_summary_compensation(body: bytes) -> list[PayRow]:
@@ -166,40 +173,69 @@ def pay_ratio(text: str) -> tuple[float, str] | None:
     return None
 
 
-def read_pay_versus_performance(facts: Iterable[InstanceFact]) -> PayVersusPerformance | None:
-    """Collect the facts companies tag since 2023 (`ecd` taxonomy)."""
-    names: dict[str, str] = {}
-    measure = ""
-    values: dict[tuple[date, date], dict[str, float]] = defaultdict(dict)
-    ceos: dict[tuple[date, date], dict[str, dict[str, float]]] = defaultdict(
-        lambda: defaultdict(dict)
-    )
+def read_pay_versus_performance(
+    facts: Iterable[InstanceFact], summary: Sequence[PayRow]
+) -> PayVersusPerformance | None:
+    """Collect the facts companies tag since 2023 (`ecd` taxonomy).
+
+    The totals of the summary table tell who each CEO is: names are often tagged apart from pay.
+    """
+    tagged: list[tuple[str, str, date, date, str | float]] = []
     for fact in facts:
         taxonomy, _, concept = fact.concept.partition(":")
         axes = dict(fact.dimensions)
         person = axes.pop("ecd:IndividualAxis", "")
-        if taxonomy != "ecd" or axes or fact.period.start is None:
-            continue
-        year = (fact.period.start, fact.period.end)
-        if concept == "PeoName":
-            names[person] = str(fact.value)
-        elif concept == "CoSelectedMeasureName":
-            measure = str(fact.value)
-        elif concept in _CEO_CONCEPTS and isinstance(fact.value, float):
-            ceos[year][person][concept] = fact.value
-        elif concept in _YEAR_CONCEPTS and isinstance(fact.value, float):
-            values[year][_YEAR_CONCEPTS[concept]] = fact.value
-    years = [
-        PerformanceYear(
-            start=year[0],
-            end=year[1],
-            values=values[year],
-            ceos=_ceos(ceos[year], names),
-        )
-        for year in sorted({*values, *ceos}, reverse=True)
-        if year in ceos or len(values[year]) > 1
-    ]
-    return PayVersusPerformance(measure, tuple(years)) if years else None
+        is_ceo = "nonpeo" not in person.lower()  # Some give the average of the others a name too.
+        if taxonomy == "ecd" and is_ceo and not axes and fact.period.start:
+            tagged.append((concept, person, fact.period.start, fact.period.end, fact.value))
+    years = []
+    for start, end in _fiscal_years(tagged):
+        # A CEO who came or left has a shorter period, and returns may count from an earlier year.
+        of_year = [
+            (concept, person, value)
+            for concept, person, first, last, value in tagged
+            if last == end or start <= first <= last <= end
+        ]
+        values: dict[str, float] = {}
+        pay: dict[str, dict[str, float]] = defaultdict(dict)
+        names: dict[str, list[str]] = defaultdict(list)
+        for concept, person, value in of_year:
+            if concept == "PeoName":
+                names[person].append(str(value))
+            elif concept in _CEO_CONCEPTS and isinstance(value, float):
+                pay[person].setdefault(concept, value)
+            elif concept in _YEAR_CONCEPTS and isinstance(value, float):
+                values.setdefault(_YEAR_CONCEPTS[concept], value)
+        if pay or len(values) > 1:
+            totals = {row.name: row.total for row in summary if row.year in {start.year, end.year}}
+            years.append(PerformanceYear(start, end, values, _ceos(pay, names, totals)))
+    if not years:
+        return None
+    measures = [str(value) for concept, *_, value in tagged if concept == "CoSelectedMeasureName"]
+    misdated = any(not y.ceos for y in years) and any("tsr" not in y.values for y in years)
+    if misdated:
+        years = [
+            replace(y, values={k: v for k, v in y.values.items() if not k.endswith("tsr")})
+            for y in years
+            if y.ceos
+        ]
+    return PayVersusPerformance(measures[-1] if measures else "", tuple(years), misdated)
+
+
+def _fiscal_years(
+    tagged: Iterable[tuple[str, str, date, date, str | float]],
+) -> list[tuple[date, date]]:
+    """List the years reported, newest first, leaving out the parts of a year a CEO served."""
+    periods = {
+        (start, end)
+        for concept, _, start, end, _ in tagged
+        if concept in _CEO_CONCEPTS or concept in _YEAR_CONCEPTS
+    }
+    years: list[tuple[date, date]] = []
+    for start, end in sorted(periods, key=lambda p: (abs((p[1] - p[0]).days - _A_YEAR), p[1])):
+        if not any(first <= end and start <= last for first, last in years):
+            years.append((start, end))
+    return sorted(years, reverse=True)
 
 
 _CEO_CONCEPTS = ("PeoTotalCompAmt", "PeoActuallyPaidCompAmt")
@@ -213,22 +249,45 @@ _YEAR_CONCEPTS = {
 
 
 def _ceos(
-    pay: Mapping[str, Mapping[str, float]], names: Mapping[str, str]
+    pay: Mapping[str, Mapping[str, float]],
+    names: Mapping[str, Sequence[str]],
+    totals: Mapping[str, float | None],
 ) -> dict[str, tuple[float | None, float | None]]:
     """Name the CEOs of a year. Some filers tag a zero for those of other years, or one person
     twice."""
     found: dict[str, tuple[float | None, float | None]] = {}
+    untold = []
     for person, amounts in pay.items():
         pair = (amounts.get(_CEO_CONCEPTS[0]), amounts.get(_CEO_CONCEPTS[1]))
-        if any(pair) and pair not in found.values():
-            found[names.get(person, _member_name(person))] = pair
+        if not any(pair) or pair in found.values():
+            continue
+        same = [name for name, total in totals.items() if _is_near(total, pair[0])]
+        if len(same) == 1 and same[0] not in found:
+            found[same[0]] = pair
+        elif person in names or not person:
+            untold.append(person)
+            found[person] = pair
+        else:
+            found[_member_name(person)] = pair
+    for person in untold:
+        others = {word for name in found if name != person for word in _name_words(name)}
+        named = [name for name in names[person] if not _name_words(name) & others]
+        found = {(named or [""])[0] if key == person else key: found[key] for key in found}
     return found
+
+
+def _is_near(total: float | None, other: float | None) -> bool:
+    return bool(total and other) and abs((total or 0) / (other or 1) - 1) < _ROUNDING
+
+
+def _name_words(name: str) -> set[str]:
+    return set(re.findall(r"[a-z]{3,}", name.lower()))
 
 
 def _member_name(member: str) -> str:
     """Turn `sbux:KevinJohnsonMember` into a name."""
     name = member.rpartition(":")[2].removesuffix("Member")
-    return re.sub(r"(?<=[a-z.])(?=[A-Z])", " ", name)
+    return re.sub(r"(?<=[a-z.])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", name)
 
 
 def _near(table: html.HtmlElement, header: Sequence[Row]) -> str:
@@ -265,8 +324,9 @@ def _fields(header: Sequence[Row]) -> dict[int, str]:
     fields = {}
     for column, title in enumerate(column_titles(header, width)):
         words = " ".join(title.lower().split())
-        if re.search(r"(?:stock|equity) awards.*\btotal", words):
-            fields[column] = "stock_awards="
+        if subtotal := re.search(r"(?:stock|equity) awards.*\btotal|incentive.*\btotal", words):
+            is_stock = "awards" in subtotal[0]
+            fields[column] = "stock_awards=" if is_stock else "incentive_plan="
             continue
         for name, pattern in _TITLES:
             if re.search(pattern, words):
@@ -288,6 +348,7 @@ def _read_rows(rows: Sequence[Row], fields: Mapping[int, str], scale: int = 1) -
     read: list[tuple[list[str], int, dict[str, float]]] = []
     who: list[str] = []
     label: list[str] = []
+    first: list[str] = []
     rows = list(_one_year_per_row(rows))
     order = _order_of_years(rows)
     for row in rows:
@@ -298,9 +359,13 @@ def _read_rows(rows: Sequence[Row], fields: Mapping[int, str], scale: int = 1) -
             continue
         year = _year(row[at].text) or 0
         beside = [line for cell in row[:at] for line in cell.lines]
-        if not read or (year - read[-1][1]) * order <= 0:
+        if beside and beside == first:
+            beside = []  # Some repeat the name and title every year.
+        is_next = bool(_NAMED_WITH_TITLE.match(" ".join(beside)))
+        if not read or is_next or (year - read[-1][1]) * order <= 0:
             # When the years start over, so does the next person. Lines before that end the last
             # person's title, unless they are the name that `beside` lacks.
+            first = beside
             has_name = bool(beside) and not re.match(_A_TITLE, beside[0])
             while label and (has_name or re.match(_A_TITLE, label[0])):
                 who.append(label.pop(0))
