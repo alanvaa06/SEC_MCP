@@ -1,5 +1,6 @@
 """How figures are named and computed, on facts made up for one rule at a time."""
 
+from collections.abc import Sequence
 from datetime import date, timedelta
 from itertools import count
 from typing import Any
@@ -217,18 +218,44 @@ def test_names_over_columns_also_cover_the_footnote_marks() -> None:
     assert report.rows[0].values == (4_000_000, 3_000_000, 12_000_000, 9_000_000)
 
 
-def test_two_currencies_with_one_sign_have_their_own_scale() -> None:
+@pytest.mark.parametrize(
+    ("scales", "columns", "amounts", "values"),
+    [
+        (
+            "$ in Thousands, $ in Millions", ("MXN ($)", "USD ($)", "MXN ($)"),
+            ("$ 943,638", "$ 52", "$ 869,220"), (943_638_000, 52_000_000, 869_220_000),
+        ),
+        (
+            "₫ in Millions", ("VND (₫)", "USD ($)", "VND (₫)"),
+            ("₫ 90,178,628", "$ 3,589,770,630", "44,019,015"),
+            (90_178_628_000_000, 3_589_770_630, 44_019_015_000_000),
+        ),
+        (
+            "$ in Thousands", ("USD ($)", "MXN ($)", "MXN ($)"),
+            ("$ (285,732,000)", "$ (5,699,975)", "3,733,894"),
+            (-285_732_000, -5_699_975_000, 3_733_894_000),
+        ),
+        (
+            "In Millions", ("USD ($)", "JPY (¥)", "JPY (¥)"),
+            ("$ 234,601", "¥ 22,064,192", "¥ 18,583,653"),
+            (234_601_000_000, 22_064_192_000_000, 18_583_653_000_000),
+        ),
+    ],
+)  # fmt: skip
+def test_each_currency_has_its_own_scale(
+    scales: str, columns: Sequence[str], amounts: Sequence[str], values: Sequence[int]
+) -> None:
     page = HEADINGS.format(
-        title="Income<br> $ in Thousands, $ in Millions",
+        title=f"Income<br> {scales}",
         above='<th class="th" colspan="3">12 Months Ended</th>',
         below="".join(
-            f'<th class="th"><div>Dec. 31, {year}</div><div>{currency} ($)</div></th>'
-            for year, currency in ((2025, "MXN"), (2025, "USD"), (2024, "MXN"))
+            f'<th class="th"><div>Dec. 31, 2025</div><div>{currency}</div></th>'
+            for currency in columns
         ),
-        values="".join(f'<td class="nump">{v}</td>' for v in ("$ 943,638", "$ 52", "$ 869,220")),
+        values="".join(f'<td class="num">{amount}</td>' for amount in amounts),
     )
-    values = parse_report(page.encode(), "R4.htm").rows[0].values
-    assert values == (943_638_000, 52_000_000, 869_220_000)
+    body = page.encode("ascii", "xmlcharrefreplace")
+    assert parse_report(body, "R4.htm").rows[0].values == values
 
 
 def test_a_gross_profit_left_behind_by_a_restatement_is_computed_anew() -> None:

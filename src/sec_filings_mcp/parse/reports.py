@@ -59,6 +59,7 @@ _UNIT = re.compile(r"^[A-Z]{3} \(.+\)$|^shares$| / ")
 _PART = " | "
 _CONCEPT = re.compile(r"defref_([^']+)'")
 _NUMBER = re.compile(r"^\(?-?[^\d\w(]*[A-Za-z]{0,4}\$?\s*\(?-?[\d,]*\.?\d+\)?\s*%?$")
+_ENDS_IN_000 = re.compile(r",000\D*$|^\D*0\D*$")
 _DATA_TYPE = re.compile(r"Data Type:?\s*</strong>\s*</td>\s*<td>([^<]+)<", re.S)
 _BLANK = {"", "\xa0", "-", "—"}
 _HEADING_ROWS = 2
@@ -240,19 +241,27 @@ def _parse_html_report(body: bytes) -> Report:
     types = _data_types(body)
     heads = [row for row in table.iter("tr") if row.find("th") is not None and not _label(row)]
     title, columns = _headings(heads)
-    scales = _Scales(title, columns)
-    rows = []
+    lines = []
+    amounts: list[list[str]] = [[] for _ in columns]
     for row in table.iter("tr"):
         label = _label(row)
         if label is None:
             continue
         found = _CONCEPT.search("".join(link.get("onclick") or "" for link in label.iter("a")))
-        concept = found[1].replace("_", ":", 1) if found else ""
+        concept = found[1] if found else ""
         texts = [_clean(cell) for cell in row.findall("td")[1:] if _is_value(cell)]
         cells = (texts + [""] * len(columns))[: len(columns)]
-        kind = types.get(found[1] if found else "", "")
-        values = tuple(scales.read(text, kind, column) for column, text in enumerate(cells))
-        rows.append(ReportRow(_clean(label), concept, values))
+        kind = types.get(concept, "").lower()
+        lines.append((_clean(label), concept.replace("_", ":", 1), kind, cells))
+        if kind.startswith("monetary"):
+            for place, text in enumerate(cells):
+                if _NUMBER.match(text):
+                    amounts[place].append(text)
+    scales = _Scales(title, columns, amounts)
+    rows = [
+        ReportRow(label, concept, tuple(scales.read(text, kind, i) for i, text in enumerate(cells)))
+        for label, concept, kind, cells in lines
+    ]
     return Report(
         _TRAILING_SCALES.sub("", re.split(r" - (?=[A-Z]{3} \()", title)[0]).strip(),
         tuple(columns),
@@ -327,13 +336,15 @@ def _data_types(body: bytes) -> dict[str, str]:
 class _Scales:
     """Turns displayed figures back into base units."""
 
-    def __init__(self, heading: str, columns: Sequence[str] = ()) -> None:
+    def __init__(
+        self, heading: str, columns: Sequence[str] = (), amounts: Sequence[Sequence[str]] = ()
+    ) -> None:
         scales = [
             (name.strip("()").lower(), _SCALE[scale.lower()])
             for name, scale in _SCALES.findall(heading)
         ]
         self._by_name = dict(scales)
-        self._by_column = _scale_of_each_column(scales, columns)
+        self._by_column = _scale_of_each_column(scales, columns, amounts)
         plain = _PLAIN_SCALE.search(heading.rpartition(") ")[2] or heading)
         self._plain = _SCALE[plain[1].lower()] if plain else None
         self._symbols: dict[int, str] = {}
@@ -358,12 +369,11 @@ class _Scales:
         return int(scaled) if scaled == int(scaled) else float(scaled)
 
     def _scale(self, data_type: str, symbol: str, column: int) -> int:
-        kind = data_type.lower()
-        if kind.startswith("pershare"):
+        if data_type.startswith("pershare"):
             return 1
-        if kind.startswith("shares"):
+        if data_type.startswith("shares"):
             return self._by_name.get("shares", self._by_name.get("data", 1))
-        if kind.startswith("monetary"):
+        if data_type.startswith("monetary"):
             if column in self._by_column:
                 return self._by_column[column]
             money = {n: s for n, s in self._by_name.items() if n not in {"shares", "data"}}
@@ -372,18 +382,30 @@ class _Scales:
 
 
 def _scale_of_each_column(
-    scales: Sequence[tuple[str, int]], columns: Sequence[str]
+    scales: Sequence[tuple[str, int]], columns: Sequence[str], amounts: Sequence[Sequence[str]]
 ) -> dict[int, int]:
-    """Tell apart currencies that share a sign: "$ in Thousands, $ in Millions" for MXN and USD."""
-    currencies = [_COLUMN_CURRENCY.search(column) for column in columns]
-    codes = [found[1] if found else "" for found in currencies]
-    signs = {found[2] for found in currencies if found}
-    money = [scale for name, scale in scales if name in signs]
-    in_order = [code for code in dict.fromkeys(codes) if code]
-    if len(signs) != 1 or len(money) != len(in_order):
+    """Tell apart the currencies of a report, by column.
+
+    "₫ in Millions" leaves the dollars next to them as they are. "$ in Thousands, $ in Millions" is
+    about pesos and dollars, in the order of the columns. Of a single "$ in Thousands" for both,
+    the one whose amounts all end in 000 is left out.
+    """
+    found = [_COLUMN_CURRENCY.search(column) for column in columns]
+    currencies = [(one[1], one[2].lower()) if one else None for one in found]
+    if not {sign for _, sign in filter(None, currencies)} & {name for name, _ in scales}:
         return {}
-    by_code = dict(zip(in_order, money, strict=True))
-    return {number: by_code[code] for number, code in enumerate(codes) if code}
+    by_currency: dict[tuple[str, str] | None, int] = {}
+    for sign in {sign for _, sign in filter(None, currencies)}:
+        listed = [scale for name, scale in scales if name == sign]
+        sharing = [one for one in dict.fromkeys(currencies) if one and one[1] == sign]
+        if len(listed) < len(sharing):
+            shown = {
+                one: [text for i, of in enumerate(amounts) if currencies[i] == one for text in of]
+                for one in sharing
+            }
+            sharing = [one for one in sharing if not all(map(_ENDS_IN_000.search, shown[one]))]
+        by_currency |= dict(zip(sharing, listed + listed[-1:] * len(sharing), strict=False))
+    return {place: by_currency.get(one, 1) for place, one in enumerate(currencies) if one}
 
 
 def _parse_xml_report(body: bytes) -> Report:
