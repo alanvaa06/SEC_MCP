@@ -68,7 +68,8 @@ class Funds:
         if _SERIES.fullmatch(query):
             return _fund(classes, query.upper())
         if _CLASS.fullmatch(query):
-            return _fund(classes, next((c.series_id for c in classes if c.class_id == query), ""))
+            wanted = query.upper()
+            return _fund(classes, next((c.series_id for c in classes if c.class_id == wanted), ""))
         if listed := await self._companies.fund_share_class(query):
             return _fund(classes, listed.series_id, listed.cik)
         by_ticker = await self._companies.listed(query)
@@ -109,8 +110,24 @@ class Funds:
             for entry in feed.iter(f"{_ATOM}content")
         ]
 
-    async def report(self, fund: Fund, filing: FundFiling) -> FundReport:
-        """Read one portfolio."""
+    async def newest(
+        self, fund: Fund, filings: Iterable[FundFiling], before: date | None = None
+    ) -> tuple[FundFiling, FundReport] | None:
+        """Read the last portfolio, or the last from before a day, as last amended.
+
+        An amendment may come months after its period, on top of newer reports.
+        """
+        newest: tuple[FundFiling, FundReport] | None = None
+        for filing in filings:
+            report = await self._report(fund, filing)
+            if before is None or report.day < before:
+                if newest is None or report.day > newest[1].day:
+                    newest = filing, report
+                if not filing.form.endswith("/A"):
+                    break
+        return newest
+
+    async def _report(self, fund: Fund, filing: FundFiling) -> FundReport:
         url = f"{folder_url(fund.cik, filing.accession)}/primary_doc.xml"
         body = await self._client.get(url, ttl=FOREVER)
         return await asyncio.to_thread(parse_fund_report, body)

@@ -4,7 +4,7 @@ import csv
 import io
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from lxml import etree
@@ -69,13 +69,24 @@ class FundHolding:
     """Percent of net assets."""
     side: str
     kind: str
-    issuer_type: str
     country: str
     level: str
     """Fair value level, 1 to 3."""
     maturity: str
     coupon: float | None
     derivative: str
+    notional: float | None
+    """What a future or a swap in dollars stands for, 0 for anything else, and None for a swap whose
+    filer gave its number of shares instead."""
+
+    def plus(self, other: "FundHolding") -> "FundHolding":
+        """Add another line of the same security."""
+        return replace(
+            self,
+            amount=self.amount + other.amount,
+            value=self.value + other.value,
+            weight=self.weight + other.weight,
+        )
 
     @property
     def key(self) -> tuple[str, ...]:
@@ -172,6 +183,7 @@ def _holding(node: etree._Element) -> FundHolding:
     }
     debt = node.find("{*}debtSec")
     derivative = node.find("{*}derivativeInfo")
+    shares = _is_share_count(node, derivative)
     units = _text(node, "units")
     kind = _text(node, "assetCat") or _attribute(node, "assetConditional", "assetCat")
     description = _attribute(node, "assetConditional", "desc")
@@ -187,16 +199,32 @@ def _holding(node: etree._Element) -> FundHolding:
         weight=number(_text(node, "pctVal")) or 0,
         side=_given(_text(node, "payoffProfile")).lower(),
         kind=ASSET_TYPES.get(kind, description or kind.lower() or "other"),
-        issuer_type=_text(node, "issuerCat") or _attribute(node, "issuerConditional", "issuerCat"),
         country=_given(_text(node, "invCountry")),
         level=_given(_text(node, "fairValLevel")),
         maturity=_text(debt, "maturityDt"),
         coupon=number(_text(debt, "annualizedRt")),
-        derivative=_derivative(derivative) if derivative is not None else "",
+        derivative=_derivative(derivative, shares) if derivative is not None else "",
+        notional=None if shares else _notional(derivative),
     )
 
 
-def _derivative(node: etree._Element) -> str:
+def _notional(derivative: etree._Element | None) -> float:
+    contract = next(iter(derivative), None) if derivative is not None else None
+    if contract is None or _text(contract, "curCd") not in {"USD", ""}:
+        return 0
+    return abs(number(_text(contract, "notionalAmt")) or 0)
+
+
+def _is_share_count(node: etree._Element, derivative: etree._Element | None) -> bool:
+    """Tell whether the filer repeated the number of shares where the notional amount goes."""
+    contract = next(iter(derivative), None) if derivative is not None else None
+    if contract is None or _text(node, "units") not in {"NS", "NC"}:
+        return False
+    amount = number(_text(contract, "notionalAmt"))
+    return bool(amount) and amount == number(_text(node, "balance"))
+
+
+def _derivative(node: etree._Element, gives_shares: bool) -> str:
     """Describe a contract in a line: type, underlying, expiry and notional."""
     contract = next((child for child in node if isinstance(child.tag, str)), None)
     if contract is None:
@@ -215,9 +243,12 @@ def _derivative(node: etree._Element) -> str:
             parts.append(f"on {name}")
             break
     for tag, label in (
-        ("exercisePrice", "strike"), ("notionalAmt", "notional"), ("expDate", "expires"),
-        ("terminationDt", "ends"), ("settlementDt", "settles"),
-    ):  # fmt: skip
+        ("exercisePrice", "strike"),
+        ("notionalAmt", "shares" if gives_shares else "notional"),
+        ("expDate", "expires"),
+        ("terminationDt", "ends"),
+        ("settlementDt", "settles"),
+    ):
         if (value := _text(contract, tag)) not in _NOT_GIVEN:
             parts.append(f"{label} {_rounded(value) if tag == 'notionalAmt' else value}")
     return " ".join(parts)

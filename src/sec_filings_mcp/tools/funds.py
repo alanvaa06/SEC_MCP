@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 from fastmcp import Context
 from pydantic import Field
 
-from sec_filings_mcp.edgar.funds import Fund, FundFiling
+from sec_filings_mcp.edgar.funds import Fund
 from sec_filings_mcp.errors import NotFoundError
 from sec_filings_mcp.parse.datasets import month_end
 from sec_filings_mcp.parse.funds import FundHolding, FundReport
@@ -21,6 +21,9 @@ toolset = Toolset()
 
 _EXPOSURES = 6
 _NAME_CHARS = 60
+_MUCH = 0.05
+_ENOUGH = 10
+"""Filings to look through: a few may be amendments."""
 
 
 class FundRef(Output):
@@ -100,13 +103,19 @@ async def get_fund_holdings(
     """
     found = services(context).funds
     named = await found.find(fund)
-    filings = await found.filings(named, as_of, enough=1)
-    if not filings:
+    filings = await found.filings(named, as_of, enough=_ENOUGH)
+    newest = await found.newest(named, filings)
+    if newest is None:
         raise NotFoundError(_no_reports(named, as_of))
-    report = await found.report(named, filings[0])
-    before = await _previous(context, named, filings[1:], report.day) if view == "changes" else None
-    if view == "changes" and before is None:
-        raise NotFoundError(f"{report.series or named.name} has no earlier N-PORT to compare with.")
+    filing, report = newest
+    before = None
+    if view == "changes":
+        earlier = await found.newest(named, filings, before=report.day)
+        if earlier is None:
+            raise NotFoundError(
+                f"{report.series or named.name} has no earlier N-PORT to compare with."
+            )
+        before = earlier[1]
     rows = _rows(report.holdings)
     if before:
         moved = _moved(report, before)
@@ -115,7 +124,7 @@ async def get_fund_holdings(
     if contains:
         rows = [row for row in rows if _mentions(row, contains)]
     shown, page = paginate(rows, offset, limit)
-    filing, is_first = filings[0], offset == 0 and not contains
+    is_first = offset == 0 and not contains
     return FundPortfolio(
         fund=_fund_ref(named, report),
         report=PortfolioReport(
@@ -143,17 +152,6 @@ async def get_fund_holdings(
         page=page,
         warnings=_warnings(report, rows if contains else None),
     )  # fmt: skip
-
-
-async def _previous(
-    context: Context, fund: Fund, filings: Sequence[FundFiling], day: date
-) -> FundReport | None:
-    """Return the report for the period before a day, skipping amendments of the same one."""
-    for filing in filings[:3]:
-        report = await services(context).funds.report(fund, filing)
-        if report.day < day:
-            return report
-    return None
 
 
 def _no_reports(fund: Fund, as_of: date | None) -> str:
@@ -267,10 +265,10 @@ def _row(holding: FundHolding) -> dict[str, Any]:
 
 def _moved(report: FundReport, before: FundReport) -> list[str]:
     """List the CUSIPs whose price moved so much that they may have been split."""
-    then = _by_key(before.holdings)
+    now, then = _by_key(report.holdings), _by_key(before.holdings)
     return [
         held.cusip
-        for held in report.holdings
+        for held in now.values()
         if held.unit == "shares" and held.cusip and (was := then.get(held.key))
         if may_be_split(held.value / (held.amount or 1), was.value / (was.amount or 1))
     ]
@@ -311,7 +309,12 @@ def _changes(
 
 
 def _by_key(holdings: Iterable[FundHolding]) -> dict[tuple[str, ...], FundHolding]:
-    return {holding.key: holding for holding in holdings}
+    """Index a portfolio, adding up the lines of one security: lots, or shares out on loan."""
+    found: dict[tuple[str, ...], FundHolding] = {}
+    for holding in holdings:
+        known = found.get(holding.key)
+        found[holding.key] = known.plus(holding) if known else holding
+    return found
 
 
 def _mentions(row: Mapping[str, Any], text: str) -> bool:
@@ -333,6 +336,15 @@ def _warnings(report: FundReport, matched: Sequence[Mapping[str, Any]] | None) -
         warnings.append(
             f"The {len(matched)} holdings that match add up to {value:,} dollars, {weight:.2f}% "
             "of net assets."
+        )
+    notional = sum(holding.notional or 0 for holding in report.holdings) / (report.net_assets or 1)
+    unknown = sum(1 for holding in report.holdings if holding.notional is None)
+    if notional > _MUCH or unknown:
+        exposure = f"Futures and swaps in dollars track {notional:.0%} of net assets."
+        count = f"{unknown} contracts give a number of shares instead of an amount."
+        warnings.append(
+            "Derivatives are valued at their gain or loss, not at what they track, which is in "
+            f"`contract`. {count if unknown else exposure}"
         )
     if report.day != month_end(report.day.year, report.day.month):
         warnings.append(f"The report is as of {report.day}, not a month end.")
