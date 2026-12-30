@@ -7,17 +7,24 @@ never restate a fact that is already here.
 <!-- Soft cap ~11k tokens (bytes / 4). Past it: snapshot to
 docs/context/archive/memory/<YYYY-MM-DD>.md, then compact in place. -->
 
-## SEC data facts (checked against live responses 2026-12-30)
-# Hosts: www, data and efts all return 200 with SEC_USER_AGENT; www returns 403 without one.
-# 403 is not always throttling: a malformed Archives path also returns 403; a wrong CIK in the path returns 404. Filing URLs need CIK + accession.
-# Full-text search (efts): cold queries fail with intermittent 500s that pass on retry; results are capped at 10,000 (from + 100); past that it returns HTTP 200 with an error body. A 2000 query returned 0 hits, a 2001 query returned hits.
-# submissions JSON: `recent` holds up to 1,000 filings, older ones are in `filings.files`. acceptanceDateTime is UTC; the filing header is US Eastern.
-# companyfacts `fy`/`fp` describe the filing, not the value: Apple's FY2025 10-K tags three different years as fy=2025. Key on start/end dates.
-# companyfacts Q3 rows mix 3-month and 9-month durations; separate them by start/end.
-# companyfacts restatements: Apple us-gaap has 431 of 12,581 periods with more than one value (seen: 10-K/A and a stock split). `filed` is a date, so as_of has day precision.
-# companyfacts omitted Apple's custom `aapl` concepts, which the R files do include. TSMC reports under ifrs-full, in TWD and USD.
-# R file numbers shift between filings: find statements by MenuCategory in FilingSummary.xml.
-# 13F scale switches by filing date, not period: Berkshire's 2022-12-31 report, filed 2023-02-14, is already in whole dollars.
-# 13F-HR/A is either RESTATEMENT (replaces) or NEW HOLDINGS (adds): Berkshire's 2023-09-30 quarter has one of each.
-# 13D/G: 2026 filings are `SCHEDULE 13D/13G` with XML; Apple's Feb 2024 one is `SC 13G/A`, HTML only. Query both names.
-# Size: Apple's FY2026 10-K is ~62k tokens of text and Item 1A alone ~22k, so sections need paging. The table of contents repeats every Item heading.
+## SEC data
+# facts about endpoints and forms: they live in `docs/references/edgar.md`; add new ones there, not here.
+
+## Architecture (2026-12-30)
+# own client and parsers: no third-party EDGAR library, so that every figure's origin, version and unit is under our control.
+# layers import downward only: `cli` (transport) -> `server` -> `tools/` -> `edgar/` (use cases) -> `parse/` (pure) and `sec/` (network).
+# one rate limiter per machine, in SQLite: the SEC's limit covers all processes, and each stdio client starts its own server.
+# responses cached in SQLite by URL, filed documents for good; bulk ZIPs on disk, evicted by size and last use.
+# bulk 13F files are scanned inside the ZIP, with no index: about 2 s a question, against minutes and gigabytes to build one.
+# HTTP is stateless and needs auth beyond localhost: a shared token, or JWT with a mandatory audience.
+# wide lists are `{columns, rows}`: about half the tokens of a list of objects.
+# text offsets count from the start of the document, also when reading a section, so tools can pass them to each other.
+# no tool for structured forms (D, 144, N-CEN...): `read_filing` renders any XML form as an outline.
+# toolsets let a client load part of the tools: all 20 definitions take about 7k tokens.
+
+## Judgment calls on data (2026-12-30)
+# get_financials picks the first concept of a list that has the period, or the largest among `rivals` that may hold part of a total.
+# fourth quarters are the year less nine months, and say so; per-share figures of a fourth quarter are not derived.
+# screen_companies refuses to rank cash flows by quarter market-wide: only first fiscal quarters are reported alone. For named peers it computes them.
+# trades of one insider, day and security are merged into one row with the average price; filer mistakes are copied and flagged, never corrected.
+# net income is left out of pay versus performance: filers tag it with the wrong scale too often.

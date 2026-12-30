@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import AsyncIterator
@@ -77,6 +78,17 @@ async def test_prompts(client: Client[Any]) -> None:
     assert prompts == {"company_brief", "quarter_review", "insider_check", "manager_moves"}
     brief = await client.get_prompt("company_brief", {"company": "AAPL"})
     assert "AAPL" in str(brief.messages[0].content)
+
+
+async def test_prompts_name_only_tools_that_are_loaded(settings: Settings) -> None:
+    async with Client(build_server(settings, toolsets=["ownership"])) as client:
+        tools = {tool.name for tool in await client.list_tools()}
+        prompts = {prompt.name for prompt in await client.list_prompts()}
+        assert prompts == {"manager_moves"}
+        text = str(await client.get_prompt("manager_moves", {"manager": "Berkshire"}))
+    named = set(re.findall(r"\b(?:get|find|list|read|search|compare)_\w+", text))
+    assert named
+    assert named <= tools
 
 
 @pytest.mark.parametrize(

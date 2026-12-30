@@ -51,8 +51,8 @@ get_13f_portfolio (one manager), get_13f_holders (one stock), get_fund_holdings 
 Reading the answers
 - `company` takes a ticker, CIK or name. CIKs and accession numbers are strings.
 - Every figure comes with the filing it was read from: cite its form, date and accession.
-- `period_end` is what a figure describes, `filed` is when the public could know it. Pass `as_of` \
-to see only what was public on a day.
+- `end` or `period` is what a figure describes, `filed` is when the public could know it. Pass \
+`as_of` to see only what was public on a day.
 - null or a missing row means the SEC data does not have it. Do not fill it in.
 - `warnings` say what could mislead. Pass them on when they bear on the answer.
 - Wide lists are {columns, rows}. If there is a `next_offset`, more follows: pass it as `offset`.
@@ -86,7 +86,7 @@ def build_server(
         if name in toolsets:
             for part in parts:
                 part.register(server, name)
-    prompts.register(server)
+    prompts.register(server, toolsets)
 
     @server.custom_route("/health", methods=["GET"])
     async def health(_: Request) -> Response:

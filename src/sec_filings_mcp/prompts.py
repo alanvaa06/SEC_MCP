@@ -1,5 +1,6 @@
 """Starting points a person can pick in their client."""
 
+from collections.abc import Collection
 from typing import Annotated, Any
 
 from fastmcp import FastMCP
@@ -70,9 +71,17 @@ def manager_moves(
     )
 
 
-def register(server: FastMCP[Any]) -> None:
-    """Put the prompts on a server."""
-    server.prompt(company_brief, title="Company brief")
-    server.prompt(quarter_review, title="Quarter review")
-    server.prompt(insider_check, title="Insider check")
-    server.prompt(manager_moves, title="13F manager moves")
+_PROMPTS = (
+    (company_brief, "Company brief", {"filings", "financials", "ownership"}),
+    (quarter_review, "Quarter review", {"filings", "financials", "ownership"}),
+    (insider_check, "Insider check", {"filings", "ownership"}),
+    (manager_moves, "13F manager moves", {"ownership"}),
+)
+"""Each with its title and the toolsets whose tools it names."""
+
+
+def register(server: FastMCP[Any], toolsets: Collection[str]) -> None:
+    """Offer the prompts that the loaded tools can answer."""
+    for prompt, title, needed in _PROMPTS:
+        if needed <= set(toolsets):
+            server.prompt(prompt, title=title)
