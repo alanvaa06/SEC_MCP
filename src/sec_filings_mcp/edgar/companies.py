@@ -187,6 +187,10 @@ class Companies:
             "find_company finds it."
         )
 
+    async def listed(self, ticker: str) -> Company | None:
+        """Return the company a ticker stands for, without trying anything else."""
+        return (await self._load_listings()).by_ticker.get(_ticker(ticker))
+
     async def fund_share_class(self, symbol: str) -> FundShareClass | None:
         """Return the fund share class a symbol stands for."""
         data = await self._client.get_json(_FUNDS_URL, ttl=DAYS_1)

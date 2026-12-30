@@ -46,6 +46,8 @@ class CoverPage:
     amendment: Literal["", "RESTATEMENT", "NEW HOLDINGS"]
     report_type: str
     entries: int | None
+    value: int | None
+    """What the filer states as the total, in dollars."""
     omits_confidential: bool
     reported_by: tuple[str, ...]
     """Managers whose own 13F holds other positions of this one."""
@@ -62,7 +64,7 @@ class Report:
     holdings: Sequence[Holding]
 
 
-def parse_cover(body: bytes) -> CoverPage:
+def parse_cover(body: bytes, filed: date) -> CoverPage:
     """Read the XML cover page."""
     root = parse_xml(body)
     page = {local_name(e): (e.text or "").strip() for e in root.iter() if isinstance(e.tag, str)}
@@ -75,6 +77,7 @@ def parse_cover(body: bytes) -> CoverPage:
         amendment="NEW HOLDINGS" if "NEW" in kind else "RESTATEMENT" if kind else "",
         report_type=page.get("reportType", ""),
         entries=int(entries) if entries.isdecimal() else None,
+        value=int(_number(page.get("tableValueTotal", ""))) * _scale(filed),
         omits_confidential=page.get("isConfidentialOmitted", "").lower() in {"true", "y", "1"},
         reported_by=tuple(
             name for e in root.iter("{*}otherManagersInfo") for name in _texts(e, "name")
@@ -84,12 +87,14 @@ def parse_cover(body: bytes) -> CoverPage:
 
 def parse_information_table(body: bytes, filed: date) -> list[Holding]:
     """Read the XML table of positions, scaling every value to dollars."""
-    scale = _THOUSAND if filed < DOLLARS_SINCE else 1
+    scale = _scale(filed)
     holdings = []
     for row in parse_xml(body).iter("{*}infoTable"):
         cells = {
             local_name(e): (e.text or "").strip() for e in row.iter() if isinstance(e.tag, str)
         }
+        if cells.get("cusip", "").strip("0") == "":
+            continue  # A placeholder: the form does not allow an empty table.
         holdings.append(
             Holding(
                 issuer=" ".join(cells.get("nameOfIssuer", "").split()),
@@ -102,6 +107,10 @@ def parse_information_table(body: bytes, filed: date) -> list[Holding]:
             )
         )
     return holdings
+
+
+def _scale(filed: date) -> int:
+    return _THOUSAND if filed < DOLLARS_SINCE else 1
 
 
 def combine(reports: Iterable[Report]) -> list[Report]:
@@ -137,20 +146,6 @@ def looks_unscaled(holdings: Iterable[Holding]) -> bool:
         if line.unit == "SH" and not line.put_call and line.amount and line.value
     ]
     return len(prices) >= _FEWEST_TO_JUDGE and median(prices) < _LEAST_LIKELY_PRICE
-
-
-def split_ratio(before: Holding, after: Holding) -> str:
-    """Name the stock split that explains a change in shares, if one does exactly."""
-    if not (before.amount and after.amount and before.value and after.value):
-        return ""
-    shares = after.amount / before.amount
-    price = (after.value / after.amount) / (before.value / before.amount)
-    for ratio in (2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 40, 50, 100):
-        if abs(shares / ratio - 1) < 0.001 and 0.5 < price * ratio < 2:
-            return f"{ratio}-for-1"
-        if abs(shares * ratio - 1) < 0.001 and 0.5 < price / ratio < 2:
-            return f"1-for-{ratio}"
-    return ""
 
 
 def _texts(element: etree._Element, name: str) -> list[str]:

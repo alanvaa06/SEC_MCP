@@ -12,6 +12,7 @@ from zipfile import ZipFile
 _CHUNK = 1 << 22
 _BY_DATES = re.compile(r"(\d{2}[a-z]{3}\d{4})-(\d{2}[a-z]{3}\d{4})_form13f\.zip")
 _BY_QUARTER = re.compile(r"(\d{4})q([1-4])_(?:form13f|form345)\.zip")
+_OLD_FAILS = re.compile(r"cnsp_sec_fails_(\d{4})q([1-4])\.zip")
 _HALF_MONTH = re.compile(r"cnsfails(\d{4})(\d{2})([ab])\.zip")
 _LINK = re.compile(r'href="(/files/[^"]+\.zip)"')
 
@@ -38,7 +39,7 @@ def _days_covered(name: str) -> tuple[date, date] | None:
     if match := _BY_DATES.fullmatch(name):
         first, last = (datetime.strptime(day, "%d%b%Y").date() for day in match.groups())
         return first, last
-    if match := _BY_QUARTER.fullmatch(name):
+    if match := _BY_QUARTER.fullmatch(name) or _OLD_FAILS.fullmatch(name):
         year, quarter = int(match[1]), int(match[2])
         return date(year, quarter * 3 - 2, 1), month_end(year, quarter * 3)
     if match := _HALF_MONTH.fullmatch(name):

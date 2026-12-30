@@ -1,13 +1,16 @@
 """Bulk files the SEC publishes, looked up by the period they cover."""
 
 import asyncio
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Collection
 from datetime import date, timedelta
 from pathlib import Path
 from typing import TypeVar
 
 from sec_filings_mcp.errors import NotFoundError
-from sec_filings_mcp.parse.datasets import Dataset, parse_dataset_list, read_table
+from sec_filings_mcp.parse.datasets import Dataset, parse_dataset_list
+from sec_filings_mcp.parse.fails import Fail, plain_symbol, read_fails, read_symbols
+from sec_filings_mcp.parse.splits import largest_drop
 from sec_filings_mcp.sec.client import DAYS_1, SecClient
 
 T = TypeVar("T")
@@ -39,6 +42,29 @@ class BulkData:
         path = await self._client.download(dataset.url)
         return await asyncio.to_thread(reader, path)
 
+    async def fails(self, cusips: Collection[str], first: date, last: date) -> list[Fail]:
+        """Return the fails to deliver of some securities, oldest first. The SEC publishes the
+        files of each half month two weeks or so after it ends."""
+        files = [d for d in await self.datasets(FAILS) if d.first <= last and d.last >= first]
+        parts = await asyncio.gather(
+            *(self.read(dataset, lambda path: read_fails(path, cusips)) for dataset in files)
+        )
+        found = [fail for part in parts for fail in part if first <= fail.day <= last]
+        return sorted(found, key=lambda fail: fail.day)
+
+    async def price_drops(
+        self, cusips: Collection[str], first: date, last: date
+    ) -> dict[str, float]:
+        """Return by how much each security's price was divided in its worst days: a split shows.
+
+        No SEC file lists splits, but the ones on fails to deliver give nearly daily prices.
+        """
+        prices: dict[str, list[tuple[date, float]]] = defaultdict(list)
+        for fail in await self.fails(frozenset(cusips), first, last) if cusips else ():
+            if fail.price:
+                prices[fail.cusip].append((fail.day, fail.price))
+        return {cusip: largest_drop(days) for cusip, days in prices.items()}
+
     async def cusip(self, ticker: str, around: date) -> str:
         """Find a ticker's CUSIP, which EDGAR does not list, as of a day.
 
@@ -47,23 +73,15 @@ class BulkData:
         """
         files = await self.datasets(FAILS)
         nearby = sorted(files, key=lambda d: abs((d.last - around).days))[:_FILES_TO_TRY]
-        symbol = ticker.replace("-", "").upper()
+        symbol = plain_symbol(ticker)
         for dataset in nearby:
-            symbols = await self.read(dataset, _cusips)
+            symbols = await self.read(dataset, read_symbols)
             if cusip := symbols.get(symbol):
                 return cusip
         raise NotFoundError(
             f"Could not find the CUSIP of {ticker}. Pass the CUSIP itself: get_large_owners shows "
             "it, and so does the cover page of any Schedule 13G about the company."
         )
-
-
-def _cusips(path: Path) -> dict[str, str]:
-    return {
-        row["SYMBOL"].replace(".", "").replace("/", ""): row["CUSIP"]
-        for row in read_table(path, "cnsfails", "|")
-        if row.get("SYMBOL") and row.get("CUSIP")
-    }
 
 
 def quarter_end(day: date) -> date:

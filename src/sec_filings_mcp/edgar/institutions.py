@@ -24,12 +24,12 @@ from sec_filings_mcp.parse.holdings import (
     parse_information_table,
 )
 from sec_filings_mcp.parse.identifiers import index_url
+from sec_filings_mcp.parse.splits import split_among_holders
 from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.sec.client import FOREVER, SecClient
 
 _DUE = timedelta(days=45)
 """Managers report within 45 days after a quarter ends."""
-_SPLITS = (2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 40, 50)
 _FEWEST_TO_JUDGE = 5
 
 
@@ -59,7 +59,7 @@ class Holders:
     title: str
     held: Mapping[str, HeldBy]
     filers: frozenset[str]
-    """Every manager that filed for the quarter, whether it held this security or not."""
+    """Every manager with a full report for the quarter, whether it held this security or not."""
     price: float
     suspect: int
     """How many positions imply a price far from what the others do."""
@@ -103,7 +103,7 @@ class Institutions:
                 f"{filing.accession}, filed {filing.filed}, is plain text: 13F tables are "
                 "structured since mid-2013. Open it with read_filing."
             )
-        cover = parse_cover(await self._filings.body(opened, documents[0]))
+        cover = parse_cover(await self._filings.body(opened, documents[0]), filing.filed)
         tables = [d for d in documents if "INFORMATION TABLE" in d.type.upper()]
         bodies = await asyncio.gather(*(self._filings.body(opened, table) for table in tables))
         holdings = [
@@ -131,7 +131,7 @@ class Institutions:
         rows = await self._extract(
             f"13f-holders:{dataset.url}:{cusip}", dataset, lambda path: _lines_about(path, cusip)
         )
-        filers = await self._extract(f"13f-filers:{dataset.url}", dataset, _filers)
+        filers = await self._extract(f"13f-full-reports:{dataset.url}", dataset, _filers)
         lines = [row for row in rows if row["period"] == quarter and row["put_call"] == position]
         return _holders(period, lines, frozenset(filers.get(quarter, ())))
 
@@ -145,10 +145,20 @@ class Institutions:
 
 
 def _filers(path: Path) -> dict[str, list[str]]:
-    """List who filed holdings for each quarter."""
+    """List who filed all their holdings for each quarter: for others, silence proves nothing.
+
+    A combination report leaves some positions to other managers, and a confidential one may have
+    an empty table behind a cover page that states a trillion dollars.
+    """
+    partial = {
+        row["ACCESSION_NUMBER"]
+        for row in read_table(path, "SUMMARYPAGE")
+        if row["ISCONFIDENTIALOMITTED"] == "Y"
+    }
     covers = {
         row["ACCESSION_NUMBER"]: _day(row["REPORTCALENDARORQUARTER"]).isoformat()
         for row in read_table(path, "COVERPAGE")
+        if row["REPORTTYPE"] == "13F HOLDINGS REPORT" and row["ACCESSION_NUMBER"] not in partial
     }
     filers: dict[str, set[str]] = defaultdict(set)
     for row in read_table(path, "SUBMISSION"):
@@ -176,6 +186,7 @@ def _lines_about(path: Path, cusip: str) -> list[dict[str, Any]]:
                 amendment="NEW HOLDINGS" if "NEW" in kind else "RESTATEMENT" if kind else "",
                 report_type="",
                 entries=None,
+                value=None,
                 omits_confidential=False,
                 reported_by=(),
             ),
@@ -254,7 +265,7 @@ def _against(price: float, holder: HeldBy) -> HeldBy:
     return holder
 
 
-def split_between(before: Holders, after: Holders) -> float:
+def split_between(before: Holders, after: Holders) -> int:
     """Return how many shares each old one became, if most managers' counts say it was split."""
     ratios = [
         after.held[cik].shares / holder.shares
@@ -262,12 +273,8 @@ def split_between(before: Holders, after: Holders) -> float:
         if cik in after.held and holder.shares
     ]
     if len(ratios) < _FEWEST_TO_JUDGE or not before.price or not after.price:
-        return 1.0
-    typical, moved = median(ratios), before.price / after.price
-    for ratio in (*_SPLITS, *(1 / split for split in _SPLITS)):
-        if abs(typical / ratio - 1) < 0.1 and abs(moved / ratio - 1) < 0.4:
-            return float(ratio)
-    return 1.0
+        return 1
+    return split_among_holders(median(ratios), after.price / before.price)
 
 
 def _day(text: str) -> date:
