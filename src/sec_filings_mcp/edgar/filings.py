@@ -110,18 +110,13 @@ class Filings:
         return FilingRef(newest.accession, company.cik)
 
     async def _newest(self, cik: str, form: str, year: int | None) -> Filing | None:
-        for complete in (False, True):
-            filings = (
-                await self._companies.filings(cik)
-                if complete
-                else (await self._companies.history(cik)).filings
+        def is_wanted(filing: Filing) -> bool:
+            return filing.form == form and (
+                year is None or (filing.period is not None and filing.period.year == year)
             )
-            for filing in filings:
-                if filing.form == form and (
-                    year is None or (filing.period is not None and filing.period.year == year)
-                ):
-                    return filing
-        return None
+
+        found, _ = await self._companies.matching(cik, is_wanted, enough=0)
+        return found[0] if found else None
 
     async def _folders(self, ref: FilingRef) -> list[str]:
         """List the filers whose folder may hold the filing, likeliest first."""

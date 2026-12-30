@@ -2,14 +2,20 @@
 
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.identifiers import normalize_cik
-from sec_filings_mcp.parse.submissions import FilerHistory, Filing, parse_history, parse_page
+from sec_filings_mcp.parse.submissions import (
+    FilerHistory,
+    Filing,
+    OlderPage,
+    parse_history,
+    parse_page,
+)
 from sec_filings_mcp.sec.client import DAYS_1, MINUTES_10, SecClient
 from sec_filings_mcp.sec.search import suggest_entities
 
@@ -93,7 +99,10 @@ class Companies:
         found: dict[str, Company] = {}
         if listed := listings.by_ticker.get(_ticker(query)):
             found[listed.cik] = listed
-        for cik, label in await suggest_entities(self._client, query):
+        suggested = await suggest_entities(self._client, query)
+        if not suggested and (plain := _plain_name(query)) != query.upper():
+            suggested = await suggest_entities(self._client, plain)
+        for cik, label in suggested:
             name = _TICKER_NOTE.sub("", label)
             found.setdefault(cik, listings.by_cik.get(cik) or Company(cik, name))
         if not found:
@@ -115,17 +124,34 @@ class Companies:
         self._remember(cik, history.filings)
         return history
 
-    async def filings(self, cik: str, *, since: date | None = None) -> list[Filing]:
-        """Return a filer's filings, newest first, going back at least to `since`."""
+    async def matching(
+        self,
+        cik: str,
+        wanted: Callable[[Filing], bool],
+        *,
+        enough: int,
+        since: date | None = None,
+    ) -> tuple[list[Filing], bool]:
+        """Return the newest filings that match, and whether that is all of them.
+
+        Large filers have dozens of older pages: this stops once it has more than `enough`.
+        """
         history = await self.history(cik)
-        filings = list(history.filings)
-        for page in history.older_pages:
-            if since is None or page.last >= since:
-                columns = await self._client.get_json(f"{_SUBMISSIONS}/{page.name}", ttl=DAYS_1)
-                older = list(parse_page(columns))
-                self._remember(cik, older)
-                filings += older
-        return sorted(filings, key=lambda filing: (filing.filed, filing.accepted), reverse=True)
+        found = _newest_first(filing for filing in history.filings if wanted(filing))
+        for page in sorted(history.older_pages, key=lambda page: page.last, reverse=True):
+            if since and page.last < since:
+                break
+            if len(found) > enough:
+                return found, False
+            older = await self._older(cik, page)
+            found += _newest_first(filing for filing in older if wanted(filing))
+        return found, True
+
+    async def _older(self, cik: str, page: OlderPage) -> list[Filing]:
+        columns = await self._client.get_json(f"{_SUBMISSIONS}/{page.name}", ttl=DAYS_1)
+        filings = list(parse_page(columns))
+        self._remember(cik, filings)
+        return filings
 
     async def succession(self, cik: str) -> Filing | None:
         """Return the 8-K12B that made this filer the successor of another, if there is one.
@@ -134,8 +160,15 @@ class Companies:
         from before it stay under the old one.
         """
         history = await self.history(cik)
-        filings = await self.filings(cik) if history.older_pages else history.filings
-        first = min((filing.filed for filing in filings), default=date.max)
+        first = min(
+            [filing.filed for filing in history.filings]
+            + [page.first for page in history.older_pages],
+            default=date.max,
+        )
+        filings = list(history.filings)
+        for page in history.older_pages:
+            if page.first - first < _NEW_REGISTRANT:
+                filings += await self._older(cik, page)
         notices = [
             filing
             for filing in filings
@@ -186,6 +219,10 @@ def _index(rows: Iterable[list[Any]]) -> _Listings:
         by_name.setdefault(_plain_name(company.name), []).append(company)
     by_ticker = {ticker: company for company in by_cik.values() for ticker in company.tickers}
     return _Listings(by_ticker, by_name, by_cik)
+
+
+def _newest_first(filings: Iterable[Filing]) -> list[Filing]:
+    return sorted(filings, key=lambda filing: (filing.filed, filing.accepted), reverse=True)
 
 
 def _ticker(value: str) -> str:

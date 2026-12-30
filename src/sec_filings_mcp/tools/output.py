@@ -20,8 +20,11 @@ class Output(BaseModel):
 
     @model_serializer(mode="wrap")
     def _without_empty_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        fields = type(self).model_fields
         return {
-            name: value for name, value in handler(self).items() if value not in (None, "", [], {})
+            name: value
+            for name, value in handler(self).items()
+            if value not in (None, "", [], {}) or fields[name].is_required()
         }
 
 
@@ -70,14 +73,19 @@ class FilingSource(Output):
 class Page(Output):
     """Where a list stands: pass `next_offset` as `offset` to go on."""
 
-    total: int
+    total: int | None = Field(None, description="Absent when older ones were not counted.")
     next_offset: int | None = None
 
 
-def paginate(items: Sequence[T], offset: int, limit: int) -> tuple[Sequence[T], Page]:
-    """Cut one page out of a list."""
+def paginate(
+    items: Sequence[T], offset: int, limit: int, *, is_complete: bool = True
+) -> tuple[Sequence[T], Page]:
+    """Cut one page out of a list, which may be only the start of a longer one."""
     end = offset + limit
-    return items[offset:end], Page(total=len(items), next_offset=end if end < len(items) else None)
+    return items[offset:end], Page(
+        total=len(items) if is_complete else None,
+        next_offset=end if end < len(items) or not is_complete else None,
+    )
 
 
 def table(columns: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> Table:

@@ -1,0 +1,274 @@
+"""Form 13F both ways: what a manager holds, and which managers hold a security."""
+
+import asyncio
+import json
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from statistics import median
+from typing import Any
+
+from sec_filings_mcp.edgar.bulk import THIRTEEN_F, BulkData, quarter_end
+from sec_filings_mcp.edgar.companies import Companies
+from sec_filings_mcp.edgar.filings import Filings
+from sec_filings_mcp.errors import NotFoundError
+from sec_filings_mcp.parse.datasets import Dataset, matching_rows, read_table
+from sec_filings_mcp.parse.holdings import (
+    DOLLARS_SINCE,
+    CoverPage,
+    Report,
+    combine,
+    parse_cover,
+    parse_information_table,
+)
+from sec_filings_mcp.parse.identifiers import index_url
+from sec_filings_mcp.parse.submissions import Filing
+from sec_filings_mcp.sec.client import FOREVER, SecClient
+
+_DUE = timedelta(days=45)
+"""Managers report within 45 days after a quarter ends."""
+_SPLITS = (2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 40, 50)
+_FEWEST_TO_JUDGE = 5
+
+
+@dataclass(frozen=True, slots=True)
+class HeldBy:
+    """One manager's position in the security asked about."""
+
+    manager: str
+    cik: str
+    shares: float
+    value: float
+    accession: str
+    filed: str
+    note: str = ""
+
+    @property
+    def price(self) -> float:
+        """What the filing implies one share was worth."""
+        return self.value / self.shares if self.shares else 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class Holders:
+    """Every manager that reported a security for a quarter."""
+
+    period: date
+    title: str
+    held: Mapping[str, HeldBy]
+    filers: frozenset[str]
+    """Every manager that filed for the quarter, whether it held this security or not."""
+    price: float
+    suspect: int
+    """How many positions imply a price far from what the others do."""
+
+
+class Institutions:
+    """Reads 13F filings one manager at a time, and the quarterly files with all of them."""
+
+    def __init__(
+        self, client: SecClient, companies: Companies, filings: Filings, bulk: BulkData
+    ) -> None:
+        self._client = client
+        self._companies = companies
+        self._filings = filings
+        self._bulk = bulk
+
+    async def quarters(self, cik: str, as_of: date | None) -> dict[date, list[Filing]]:
+        """List a manager's 13F filings by the quarter they report, newest first."""
+        found, _ = await self._companies.matching(
+            cik,
+            lambda filing: (
+                filing.form.startswith("13F-") and (as_of is None or filing.filed <= as_of)
+            ),
+            enough=10_000,
+        )
+        quarters: dict[date, list[Filing]] = defaultdict(list)
+        for filing in found:
+            if filing.period:
+                quarters[filing.period].append(filing)
+        return dict(sorted(quarters.items(), reverse=True))
+
+    async def reports(self, cik: str, filings: Iterable[Filing]) -> list[Report]:
+        """Read the filings that together make a manager's report for a quarter."""
+        return combine(await asyncio.gather(*(self._report(cik, filing) for filing in filings)))
+
+    async def _report(self, cik: str, filing: Filing) -> Report:
+        opened = await self._filings.open(index_url(cik, filing.accession))
+        documents = opened.index.documents
+        if not documents or not documents[0].name.endswith(".xml"):
+            raise NotFoundError(
+                f"{filing.accession}, filed {filing.filed}, is plain text: 13F tables are "
+                "structured since mid-2013. Open it with read_filing."
+            )
+        cover = parse_cover(await self._filings.body(opened, documents[0]))
+        tables = [d for d in documents if "INFORMATION TABLE" in d.type.upper()]
+        bodies = await asyncio.gather(*(self._filings.body(opened, table) for table in tables))
+        holdings = [
+            line
+            for body in bodies
+            for line in await asyncio.to_thread(parse_information_table, body, filing.filed)
+        ]
+        return Report(filing.accession, filing.form, filing.filed, cover, holdings)
+
+    async def latest_quarter(self) -> date:
+        """Return the last quarter whose bulk file is out."""
+        newest = (await self._bulk.datasets(THIRTEEN_F))[0]
+        return quarter_end(newest.last - _DUE)
+
+    async def holders(self, cusip: str, period: date, position: str = "") -> Holders:
+        """Find who held a security at a quarter's end: its shares, or `Call` or `Put` options."""
+        dataset = await self._bulk.covering(THIRTEEN_F, period + _DUE)
+        if dataset is None:
+            raise NotFoundError(
+                f"The SEC has not published the 13F file for the quarter ending {period}. "
+                f"The latest is {await self.latest_quarter()}; files start in mid-2013. "
+                "get_13f_portfolio reads single managers as soon as they file."
+            )
+        quarter = period.isoformat()
+        rows = await self._extract(
+            f"13f-holders:{dataset.url}:{cusip}", dataset, lambda path: _lines_about(path, cusip)
+        )
+        filers = await self._extract(f"13f-filers:{dataset.url}", dataset, _filers)
+        lines = [row for row in rows if row["period"] == quarter and row["put_call"] == position]
+        return _holders(period, lines, frozenset(filers.get(quarter, ())))
+
+    async def _extract(self, key: str, dataset: Dataset, reader: Callable[[Path], Any]) -> Any:
+        """Read part of a bulk file, or take it from the cache if that was done before."""
+        stored = await asyncio.to_thread(self._client.cache.get, key)
+        if stored is None:
+            stored = json.dumps(await self._bulk.read(dataset, reader)).encode()
+            await asyncio.to_thread(self._client.cache.put, key, stored, FOREVER)
+        return json.loads(stored)
+
+
+def _filers(path: Path) -> dict[str, list[str]]:
+    """List who filed holdings for each quarter."""
+    covers = {
+        row["ACCESSION_NUMBER"]: _day(row["REPORTCALENDARORQUARTER"]).isoformat()
+        for row in read_table(path, "COVERPAGE")
+    }
+    filers: dict[str, set[str]] = defaultdict(set)
+    for row in read_table(path, "SUBMISSION"):
+        if row["SUBMISSIONTYPE"].startswith("13F-HR") and row["ACCESSION_NUMBER"] in covers:
+            filers[covers[row["ACCESSION_NUMBER"]]].add(row["CIK"].zfill(10))
+    return {period: sorted(ciks) for period, ciks in filers.items()}
+
+
+def _lines_about(path: Path, cusip: str) -> list[dict[str, Any]]:
+    """Read a security's lines from the filings that stand, amendments considered."""
+    covers = {row["ACCESSION_NUMBER"]: row for row in read_table(path, "COVERPAGE")}
+    filed: dict[tuple[str, date], list[Report]] = defaultdict(list)
+    for row in read_table(path, "SUBMISSION"):
+        cover = covers.get(row["ACCESSION_NUMBER"])
+        if cover is None or not row["SUBMISSIONTYPE"].startswith("13F-HR"):
+            continue
+        kind = cover.get("AMENDMENTTYPE", "").upper()
+        report = Report(
+            accession=row["ACCESSION_NUMBER"],
+            form=row["SUBMISSIONTYPE"],
+            filed=_day(row["FILING_DATE"]),
+            cover=CoverPage(
+                manager=cover["FILINGMANAGER_NAME"],
+                period=_day(cover["REPORTCALENDARORQUARTER"]),
+                amendment="NEW HOLDINGS" if "NEW" in kind else "RESTATEMENT" if kind else "",
+                report_type="",
+                entries=None,
+                omits_confidential=False,
+                reported_by=(),
+            ),
+            holdings=(),
+        )
+        filed[row["CIK"].zfill(10), report.cover.period].append(report)
+    standing = {
+        report.accession: (cik, period, report)
+        for (cik, period), reports in filed.items()
+        for report in combine(reports)
+    }
+    lines = []
+    for row in matching_rows(path, "INFOTABLE", cusip):
+        if (
+            row["ACCESSION_NUMBER"] not in standing
+            or row["SSHPRNAMTTYPE"] != "SH"
+            or not float(row["SSHPRNAMT"] or 0)
+        ):
+            continue
+        cik, period, report = standing[row["ACCESSION_NUMBER"]]
+        lines.append(
+            {
+                "cik": cik,
+                "manager": report.cover.manager,
+                "period": period.isoformat(),
+                "accession": report.accession,
+                "filed": report.filed.isoformat(),
+                "title": f"{row['NAMEOFISSUER']} {row['TITLEOFCLASS']}".strip(),
+                "put_call": row["PUTCALL"].capitalize(),
+                "shares": float(row["SSHPRNAMT"] or 0),
+                "value": float(row["VALUE"] or 0) * (1000 if report.filed < DOLLARS_SINCE else 1),
+            }
+        )
+    return lines
+
+
+def _holders(period: date, lines: Sequence[Mapping[str, Any]], filers: frozenset[str]) -> Holders:
+    held: dict[str, HeldBy] = {}
+    for line in lines:
+        known = held.get(line["cik"])
+        held[line["cik"]] = HeldBy(
+            manager=line["manager"],
+            cik=line["cik"],
+            shares=line["shares"] + (known.shares if known else 0),
+            value=line["value"] + (known.value if known else 0),
+            accession=line["accession"],
+            filed=line["filed"],
+        )
+    prices = [holder.price for holder in held.values() if holder.price]
+    price = median(prices) if len(prices) >= _FEWEST_TO_JUDGE else 0.0
+    judged = {cik: _against(price, holder) for cik, holder in held.items()}
+    titles = Counter(line["title"].upper() for line in lines)
+    return Holders(
+        period=period,
+        title=titles.most_common(1)[0][0] if titles else "",
+        held=judged,
+        filers=filers,
+        price=price,
+        suspect=sum(holder.note.startswith("check") for holder in judged.values()),
+    )
+
+
+def _against(price: float, holder: HeldBy) -> HeldBy:
+    """Compare a position with the price that all the others imply, and fix the known mistake."""
+    if not price or not holder.price:
+        return holder
+    ratio = holder.price / price
+    if 0.0005 < ratio < 0.002:
+        return replace(holder, value=holder.value * 1000, note="value filed in thousands, scaled")
+    if 500 < ratio < 2000:
+        return replace(
+            holder, value=holder.value / 1000, note="value filed 1000x too large, scaled"
+        )
+    if not 0.2 < ratio < 5:
+        return replace(holder, note="check: value and shares do not fit the market price")
+    return holder
+
+
+def split_between(before: Holders, after: Holders) -> float:
+    """Return how many shares each old one became, if most managers' counts say it was split."""
+    ratios = [
+        after.held[cik].shares / holder.shares
+        for cik, holder in before.held.items()
+        if cik in after.held and holder.shares
+    ]
+    if len(ratios) < _FEWEST_TO_JUDGE or not before.price or not after.price:
+        return 1.0
+    typical, moved = median(ratios), before.price / after.price
+    for ratio in (*_SPLITS, *(1 / split for split in _SPLITS)):
+        if abs(typical / ratio - 1) < 0.1 and abs(moved / ratio - 1) < 0.4:
+            return float(ratio)
+    return 1.0
+
+
+def _day(text: str) -> date:
+    return datetime.strptime(text, "%d-%b-%Y").date()

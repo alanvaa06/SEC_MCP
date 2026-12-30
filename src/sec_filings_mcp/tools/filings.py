@@ -164,22 +164,19 @@ async def list_filings(
     companies = services(context).companies
     filer = await companies.resolve(company)
     wanted, codes = edgar_forms(forms or ()), _item_codes(items)
-    needed = offset + limit
 
-    def matching(filings: Iterable[Filing]) -> list[Filing]:
-        return [
-            filing
-            for filing in filings
-            if is_form(filing.form, wanted)
+    def is_wanted(filing: Filing) -> bool:
+        return (
+            is_form(filing.form, wanted)
             and (filed_from is None or filing.filed >= filed_from)
             and (filed_to is None or filing.filed <= filed_to)
-            and (not codes or set(codes) & set(filing.items))
-        ]
+            and (not codes or bool(set(codes) & set(filing.items)))
+        )
 
-    found = matching(await companies.filings(filer.cik, since=filed_from or date.max))
-    if filed_from is None and len(found) <= needed:
-        found = matching(await companies.filings(filer.cik))
-    shown, page = paginate(found, offset, limit)
+    found, is_all = await companies.matching(
+        filer.cik, is_wanted, enough=offset + limit, since=filed_from
+    )
+    shown, page = paginate(found, offset, limit, is_complete=is_all)
     return FilingList(
         company=CompanyRef.of(filer),
         filings=table(
