@@ -150,7 +150,11 @@ class SecClient:
                 failure = type(error).__name__
                 continue
             if status == httpx2.codes.OK:
-                return body
+                if not _is_feed(url, headers):
+                    return body
+                url = url.removesuffix("l") if url.endswith(".html") else f"{url}l"
+                failure = "it sent a feed in place of the page"
+                continue
             if status == httpx2.codes.TOO_MANY_REQUESTS or (
                 status == httpx2.codes.FORBIDDEN and _THROTTLED.search(body)
             ):
@@ -217,6 +221,16 @@ def _require_sec_host(url: str) -> None:
     parts = urlsplit(url)
     if parts.scheme != "https" or parts.netloc not in ALLOWED_HOSTS:
         raise UpstreamError(f"Refusing to fetch {url}: this server only reads sec.gov.")
+
+
+def _is_feed(url: str, headers: httpx2.Headers) -> bool:
+    """Notice when a filing's landing page comes as its Atom feed.
+
+    Some of the SEC's cache servers hold the feed under the page's own address. The same page is
+    also at `.html`, cached apart.
+    """
+    is_page = url.endswith(("-index.htm", "-index.html"))
+    return is_page and "atom" in headers.get("content-type", "")
 
 
 def _retry_after(headers: httpx2.Headers) -> float:

@@ -1,0 +1,142 @@
+"""What a company pays the people who run it."""
+
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Any
+
+from fastmcp import Context
+from pydantic import Field
+
+from sec_filings_mcp.parse.pay import PARTS, PayRow, PayVersusPerformance
+from sec_filings_mcp.tools.arguments import AsOfArg, CompanyArg
+from sec_filings_mcp.tools.output import CompanyRef, FilingSource, Output, Table, table
+from sec_filings_mcp.tools.registry import Toolset, services
+
+toolset = Toolset("governance")
+
+_FULL_TOTALS_SINCE = 2006
+_LEAST_LIKELY_TOTAL = 20_000
+
+
+class PayRatio(Output):
+    """How the CEO's pay compares with the median employee's."""
+
+    ceo_to_median: float
+    statement: str
+
+
+class PayPerformance(Output):
+    """Pay against results, by fiscal year. `ceo_paid` and `others_paid` are "compensation
+    actually paid": the total with stock awards at their later value. `tsr` is what $100 invested
+    at the start of the first year became."""
+
+    chosen_measure: str = Field("", description="What `measure` is, in the company's own unit.")
+    years: Table
+
+
+class ExecutivePayReport(Output):
+    """Pay of the top executives, in US dollars unless the filing says otherwise."""
+
+    company: CompanyRef
+    source: FilingSource
+    summary: Table = Field(
+        description="Stock and option awards are at their grant-date fair value."
+    )
+    ceo_pay_ratio: PayRatio | None = None
+    pay_versus_performance: PayPerformance | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
+@toolset.tool("Executive pay")
+async def get_executive_pay(
+    context: Context, company: CompanyArg, as_of: AsOfArg = None
+) -> ExecutivePayReport:
+    """Read what a company pays its top executives: the summary compensation table of its latest
+    proxy statement (up to three years), the CEO pay ratio, and pay versus performance (up to
+    five years).
+
+    For older years pass an earlier `as_of`. For bonus targets, severance or director pay, use
+    search_in_filing on the `source` filing.
+    """
+    tools = services(context)
+    subject = await tools.companies.resolve(company)
+    report = await tools.pay.latest(subject, as_of or datetime.now(UTC).date())
+    return ExecutivePayReport(
+        company=CompanyRef.of(subject),
+        source=FilingSource.of(report.filing),
+        summary=_summary(report.rows),
+        ceo_pay_ratio=PayRatio(ceo_to_median=report.ratio[0], statement=report.ratio[1])
+        if report.ratio
+        else None,
+        pay_versus_performance=_performance(report.performance) if report.performance else None,
+        warnings=_warnings(report.rows),
+    )
+
+
+def _summary(rows: Sequence[PayRow]) -> Table:
+    titled: set[str] = set()
+    shown: list[dict[str, Any]] = []
+    for row in rows:
+        shown.append(
+            {
+                "name": row.name,
+                "title": row.title if row.name not in titled else None,
+                "year": row.year,
+                **{part: _tidy(amount) for part, amount in row.parts.items()},
+                "total": _tidy(row.total),
+            }
+        )
+        titled.add(row.name)
+    return table(("name", "title", "year", *PARTS, "total"), shown)
+
+
+def _performance(performance: PayVersusPerformance) -> PayPerformance:
+    rows = []
+    for year in performance.years:
+        # A year with two CEOs takes two rows; the figures of the year go on the first.
+        for index, (name, (total, paid)) in enumerate(
+            list(year.ceos.items()) or [("", (None, None))]
+        ):
+            values = year.values if index == 0 else {}
+            rows.append(
+                {
+                    "year_end": year.end,
+                    "ceo": name,
+                    "ceo_total": _tidy(total),
+                    "ceo_paid": _tidy(paid),
+                    **{key: _tidy(value) for key, value in values.items()},
+                }
+            )
+    columns = (
+        "year_end", "ceo", "ceo_total", "ceo_paid", "others_total", "others_paid", "tsr",
+        "peer_tsr", "measure",
+    )  # fmt: skip
+    return PayPerformance(chosen_measure=performance.measure, years=table(columns, rows))
+
+
+def _warnings(rows: Sequence[PayRow]) -> list[str]:
+    off = [f"{row.name} {row.year}" for row in rows if row.total is not None and not row.adds_up]
+    untotaled = [f"{row.name} {row.year}" for row in rows if row.total is None]
+    warnings = []
+    if rows[0].year < _FULL_TOTALS_SINCE:
+        warnings.append(
+            "Before fiscal 2006 a total, where given, may leave out stock and options, and options "
+            "were reported in shares, not dollars. Check the table with search_in_filing."
+        )
+    if max(row.total or 0 for row in rows) < _LEAST_LIKELY_TOTAL:
+        warnings.append(
+            "These totals are too small for dollars: the filing probably shows thousands without "
+            "saying so."
+        )
+    if off:
+        warnings.append(
+            f"The parts do not sum to the total for {', '.join(off)}. The filing may have an "
+            "error of its own, or the table was misread: check it with search_in_filing."
+        )
+    if untotaled:
+        warnings.append(f"The filing gives no total for {', '.join(untotaled)}.")
+    return warnings
+
+
+def _tidy(value: float | None) -> float | int | None:
+    return int(value) if value is not None and value.is_integer() else value

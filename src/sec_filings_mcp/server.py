@@ -15,6 +15,7 @@ from sec_filings_mcp.tools import (
     filings,
     financials,
     funds,
+    governance,
     institutions,
     ownership,
     screening,
@@ -24,7 +25,16 @@ logger = logging.getLogger(__name__)
 
 TOOLSETS = {
     module.toolset.name: module.toolset
-    for module in (companies, filings, financials, screening, ownership, institutions, funds)
+    for module in (
+        companies,
+        filings,
+        financials,
+        screening,
+        ownership,
+        institutions,
+        funds,
+        governance,
+    )
 }
 
 INSTRUCTIONS = """\

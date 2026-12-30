@@ -82,6 +82,17 @@ def render(body: bytes) -> TextDocument:
     return _plain(decode(body))
 
 
+def parse_html(body: bytes) -> html.HtmlElement:
+    """Parse an HTML document in whichever encoding it is."""
+    encoding = "utf-8"
+    try:
+        body.decode("utf-8")
+    except UnicodeDecodeError:
+        encoding = "cp1252"
+    parser = html.HTMLParser(encoding=encoding, huge_tree=True)
+    return html.document_fromstring(body, parser=parser)
+
+
 def decode(body: bytes) -> str:
     """Decode a document: UTF-8 when it is, otherwise the Windows encoding older filings used."""
     try:
@@ -112,15 +123,7 @@ class _HtmlRenderer:
         self._breaks: set[int] = set()
 
     def render(self, body: bytes) -> TextDocument:
-        encoding = "utf-8"
-        try:
-            body.decode("utf-8")
-        except UnicodeDecodeError:
-            encoding = "cp1252"
-        root = html.document_fromstring(
-            body, parser=html.HTMLParser(encoding=encoding, huge_tree=True)
-        )
-        self._walk(root, bold=False)
+        self._walk(parse_html(body), bold=False)
         self._end_line()
         return self._without_page_furniture()
 

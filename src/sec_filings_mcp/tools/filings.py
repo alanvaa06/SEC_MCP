@@ -67,16 +67,21 @@ _SECTION_NICKNAMES = {
     "risks": "risk factors",
 }
 _BETTER_TOOL = {
-    "3": "get_insider_trades",
-    "4": "get_insider_trades",
-    "5": "get_insider_trades",
-    "144": "get_insider_trades",
+    "3": "get_insider_activity",
+    "4": "get_insider_activity",
+    "5": "get_insider_activity",
+    "144": "get_insider_activity",
     "13F-HR": "get_13f_portfolio",
-    "SCHEDULE 13D": "get_beneficial_owners",
-    "SCHEDULE 13G": "get_beneficial_owners",
-    "SC 13D": "get_beneficial_owners",
-    "SC 13G": "get_beneficial_owners",
+    "SCHEDULE 13D": "get_large_owners",
+    "SCHEDULE 13G": "get_large_owners",
+    "SC 13D": "get_large_owners",
+    "SC 13G": "get_large_owners",
     "NPORT-P": "get_fund_holdings",
+    "DEF 14A": "get_executive_pay",
+    "10-K": "get_financials",
+    "10-Q": "get_financials",
+    "20-F": "get_financials",
+    "40-F": "get_financials",
 }
 
 
