@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from sec_filings_mcp.edgar.companies import Companies
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.filing_index import Document, FilingIndex, parse_filing_index
+from sec_filings_mcp.parse.forms import parse_request
 from sec_filings_mcp.parse.identifiers import (
     FilingRef,
     index_url,
@@ -17,18 +18,11 @@ from sec_filings_mcp.parse.identifiers import (
 )
 from sec_filings_mcp.parse.sections import Section, find_sections
 from sec_filings_mcp.parse.submission import SubmittedDocument, split_submission
-from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.parse.text import TextDocument, render
 from sec_filings_mcp.parse.xml_text import is_xml_form, render_xml
 from sec_filings_mcp.sec.client import FOREVER, SecClient
 from sec_filings_mcp.sec.search import find_filer
 
-_LATEST = re.compile(
-    r"(?P<company>.+?)\s+(?P<form>[0-9A-Z][0-9A-Z/ -]*?)(?:\s+(?P<year>(?:19|20)\d{2}))?"
-)
-_FORM = re.compile(
-    r"(?:\d+-?[A-Z]+|[A-Z]+-?\d+|SCHEDULE|DEF|PRE|N)[0-9A-Z/ -]*|[3-5]|144|D|C", re.I
-)
 _BINARY = re.compile(rb"^(?:%PDF|\x89PNG|\xff\xd8\xff|GIF8|PK\x03\x04|begin \d{3} )")
 _RENDERED_DOCUMENTS = 12
 
@@ -74,7 +68,7 @@ class Filings:
         try:
             ref = parse_filing_ref(filing)
         except InvalidInputError:
-            ref = await self._latest(filing)
+            ref = await self._requested(filing)
         for cik in await self._folders(ref):
             url = index_url(cik, ref.accession)
             try:
@@ -89,34 +83,28 @@ class Filings:
             "pass the filing's sec.gov URL, or find it with list_filings."
         )
 
-    async def _latest(self, text: str) -> FilingRef:
+    async def _requested(self, text: str) -> FilingRef:
         """Read `AAPL 10-K` as Apple's latest 10-K, and `AAPL 10-K 2023` as the one for 2023."""
-        match = _LATEST.fullmatch(text.strip())
-        if match is None or not _FORM.fullmatch(match["form"]):
+        request = parse_request(text)
+        if request is None:
             raise InvalidInputError(
                 f"{text!r} is not a filing. Pass an accession number (0000320193-26-000026), its "
                 "sec.gov URL, or a company and form such as 'AAPL 10-K' or 'AAPL 10-K 2023'."
             )
-        company = await self._companies.resolve(match["company"])
-        form, year = match["form"].upper(), match["year"]
-        newest = await self._newest(company.cik, form, int(year) if year else None)
-        if newest is None:
-            period = f" for a period ending in {year}" if year else ""
+        company = await self._companies.resolve(request.company)
+        found, _ = await self._companies.matching(
+            company.cik,
+            lambda filing: request.fits(filing.form, filing.period or filing.filed),
+            enough=0,
+        )
+        if not found:
+            period = f" for a period that ended in {request.ended}" if request.ended else ""
             advice = (
                 await self._companies.succession_note(company.cik)
                 or "See what it files with list_filings."
             )
-            raise NotFoundError(f"{company.name} has no {form}{period}. {advice}")
-        return FilingRef(newest.accession, company.cik)
-
-    async def _newest(self, cik: str, form: str, year: int | None) -> Filing | None:
-        def is_wanted(filing: Filing) -> bool:
-            return filing.form == form and (
-                year is None or (filing.period is not None and filing.period.year == year)
-            )
-
-        found, _ = await self._companies.matching(cik, is_wanted, enough=0)
-        return found[0] if found else None
+            raise NotFoundError(f"{company.name} has no {request.form}{period}. {advice}")
+        return FilingRef(found[0].accession, company.cik)
 
     async def _folders(self, ref: FilingRef) -> list[str]:
         """List the filers whose folder may hold the filing, likeliest first."""
@@ -140,6 +128,8 @@ class Filings:
         for matches in (
             [d for d in documents if wanted in {d.name.upper(), d.type.upper(), str(d.sequence)}],
             [d for d in documents if d.type.upper().startswith(wanted)],
+            # Full-text search knows some files of around 2001 by the end of their name only.
+            [d for d in documents if d.name.upper().endswith(f"-{wanted}")],
         ):
             if matches:
                 return matches[0]

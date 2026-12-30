@@ -53,7 +53,9 @@ async def find_company(
     query: Annotated[
         str,
         Field(
-            description="Ticker, CIK, or part of a name. People and funds work too.", min_length=1
+            description="Ticker, CIK, or a name, present or former, or how it starts. People and "
+            "funds work too.",
+            min_length=1,
         ),
     ],
     context: Context,
@@ -71,16 +73,18 @@ async def find_company(
     chosen = await _clear_choice(context, query, matches)
     profile = _profile(chosen, await companies.history(chosen.cik)) if chosen else None
     others = [match for match in matches if chosen is None or match.cik != chosen.cik]
+    last_filed = await companies.last_filed(others)
     return FoundCompanies(
         profile=profile,
         matches=table(
-            ("cik", "name", "tickers", "exchange"),
+            ("cik", "name", "tickers", "exchange", "last_filed"),
             (
                 {
                     "cik": match.cik,
                     "name": match.name,
                     "tickers": ", ".join(match.tickers),
                     "exchange": match.exchange,
+                    "last_filed": last_filed.get(match.cik),
                 }
                 for match in others
             ),
@@ -89,7 +93,7 @@ async def find_company(
         else None,
         note=await companies.succession_note(chosen.cik)
         if chosen
-        else (None if matches else "No filer matches. Try fewer words or a former name."),
+        else (None if matches else "No filer matches. Try fewer words, or the legal name."),
     )
 
 

@@ -22,6 +22,8 @@ PAGE_SIZE = 100
 MAX_RESULTS = 10_000
 _ATTEMPTS = 6
 _WORDS = re.compile(r"\w+")
+_TERMS = re.compile(r'-?"[^"]*"|\S+')
+_PLAIN_QUOTES = str.maketrans("\u201c\u201d\u2018\u2019", "\"\"''")
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,17 +107,45 @@ async def suggest_entities(client: SecClient, typed: str) -> list[tuple[str, str
     ]
 
 
+def _text(query: str) -> str:
+    """Write a query the way the service reads it.
+
+    It looks for a literal "AND", though words are already combined that way, and it takes a
+    straight and a curly apostrophe for different characters while filings use both.
+    """
+    terms = [term for term in _TERMS.findall(query.translate(_PLAIN_QUOTES)) if term != "AND"]
+    possessive = [term for term in terms if "'" in term and not term.startswith("-")]
+    if len(possessive) == 1 and not {"OR", "NOT"} & set(terms):
+        position = terms.index(possessive[0])
+        terms[position : position + 1] = [
+            possessive[0],
+            "OR",
+            possessive[0].replace("'", "\u2019"),
+        ]
+    return " ".join(terms)
+
+
+def _forms(forms: tuple[str, ...]) -> tuple[str, ...]:
+    """Drop the amendments of a form that is asked for too: a form brings its amendments."""
+    needed = tuple(f for f in forms if f.removesuffix("/A") == f or f[:-2] not in forms)
+    if len({form.endswith("/A") for form in needed}) > 1:
+        raise InvalidInputError(
+            "EDGAR cannot search for the amendments (/A) of one form and all filings of another at "
+            "once. Make two searches."
+        )
+    return needed
+
+
 def _params(query: SearchQuery) -> dict[str, str]:
     params = {
         "dateRange": "custom",
         "startdt": max(query.filed_from, EARLIEST).isoformat(),
         "enddt": min(query.filed_to, date.today()).isoformat(),
     }
-    # The service searches for a literal "AND"; words are already combined that way.
-    if text := " ".join(word for word in query.text.split() if word != "AND"):
+    if text := _text(query.text):
         params["q"] = text
     for name, values in (
-        ("forms", query.forms),
+        ("forms", _forms(query.forms)),
         ("ciks", query.ciks),
         ("items", query.items),
         ("sics", query.sics),
@@ -144,14 +174,16 @@ def _is_answer_to(echo: Mapping[str, Any], params: Mapping[str, str]) -> bool:
     expected = {
         field: set(params[name].split(","))
         for field, name in (
-            ("root_forms", "forms"),
             ("ciks", "ciks"),
             ("items", "items"),
             ("sics", "sics"),
         )
         if name in params
     }
-    text = json.dumps([clauses["must"], clauses["should"], clauses["must_not"]]).lower()
+    if forms := params.get("forms"):
+        expected["form" if forms.endswith("/A") else "root_forms"] = set(forms.split(","))
+    said = [clauses["must"], clauses["should"], clauses["must_not"]]
+    text = json.dumps(said, ensure_ascii=False).lower()
     words = _WORDS.findall(params.get("q", "").lower())
     return (
         {field: set(values) for field, values in applied.items()} == expected

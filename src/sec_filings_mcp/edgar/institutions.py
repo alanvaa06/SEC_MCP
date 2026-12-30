@@ -10,7 +10,7 @@ from statistics import median
 from typing import Any
 
 from sec_filings_mcp.edgar.bulk import THIRTEEN_F, BulkData, quarter_end
-from sec_filings_mcp.edgar.companies import Companies
+from sec_filings_mcp.edgar.companies import Companies, Company
 from sec_filings_mcp.edgar.filings import Filings
 from sec_filings_mcp.errors import NotFoundError
 from sec_filings_mcp.parse.datasets import matching_rows, read_table
@@ -19,10 +19,12 @@ from sec_filings_mcp.parse.holdings import (
     CoverPage,
     Report,
     combine,
+    in_dollars,
     parse_cover,
     parse_information_table,
 )
 from sec_filings_mcp.parse.identifiers import index_url
+from sec_filings_mcp.parse.names import is_named_like, plain_name
 from sec_filings_mcp.parse.splits import split_among_holders
 from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.sec.client import SecClient
@@ -75,6 +77,29 @@ class Institutions:
         self._filings = filings
         self._bulk = bulk
 
+    async def manager(self, query: str) -> Company:
+        """Return the 13F filer meant by a name, a CIK or a ticker.
+
+        A name fits many filers, most of them funds or people; the ones that file 13F are tried
+        first, so Citadel is not the partnership that stopped filing in 2013.
+        """
+        if not query.isupper() and any(letter.isalpha() for letter in query):
+            wanted = plain_name(query)
+            filers = await self._companies.institutions()
+            fitting = {
+                c: name for c, name in filers.items() if is_named_like(plain_name(name), wanted)
+            }
+            exact = {cik: name for cik, name in fitting.items() if plain_name(name) == wanted}
+            if len(chosen := exact or fitting) == 1:
+                return Company(*next(iter(chosen.items())))
+            if fitting:
+                options = "; ".join(f"{n} (CIK {int(c)})" for c, n in list(fitting.items())[:15])
+                raise NotFoundError(
+                    f"{len(fitting)} managers that file 13F have a name like {query!r}. Pass the "
+                    f"CIK of one: {options}."
+                )
+        return await self._companies.resolve(query)
+
     async def quarters(self, cik: str, as_of: date | None) -> dict[date, list[Filing]]:
         """List a manager's 13F filings by the quarter they report, newest first."""
         found, _ = await self._companies.matching(
@@ -105,12 +130,13 @@ class Institutions:
         cover = parse_cover(await self._filings.body(opened, documents[0]), filing.filed)
         tables = [d for d in documents if "INFORMATION TABLE" in d.type.upper()]
         bodies = await asyncio.gather(*(self._filings.body(opened, table) for table in tables))
-        holdings = [
+        lines = [
             line
             for body in bodies
             for line in await asyncio.to_thread(parse_information_table, body, filing.filed)
         ]
-        return Report(filing.accession, filing.form, filing.filed, cover, holdings)
+        holdings, was_scaled = in_dollars(lines)
+        return Report(filing.accession, filing.form, filing.filed, cover, holdings, was_scaled)
 
     async def latest_quarter(self) -> date:
         """Return the last quarter whose bulk file is out."""

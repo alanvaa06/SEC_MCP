@@ -1,7 +1,7 @@
 """Institutional managers' holdings, from Form 13F."""
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date, timedelta
 from typing import Annotated, Any, Literal
 
@@ -14,7 +14,6 @@ from sec_filings_mcp.errors import NotFoundError
 from sec_filings_mcp.parse.holdings import (
     Holding,
     Report,
-    looks_unscaled,
     positions,
 )
 from sec_filings_mcp.parse.splits import may_be_split, split_name, split_of_position
@@ -34,6 +33,10 @@ _LIMITS = (
     "13F covers long positions in US-listed shares and options over them: no shorts, cash, bonds "
     "or foreign listings."
 )
+
+_DUE = timedelta(days=46)
+_UNKNOWN = "no earlier report"
+"""A holder without a full report for the quarter before: it may have held the security then."""
 
 Key = tuple[str, str, str]
 
@@ -75,7 +78,8 @@ async def get_13f_portfolio(
     manager: Annotated[
         str,
         Field(
-            description="CIK or name of the investment manager: Berkshire Hathaway, 0001336528.",
+            description="Name or CIK of the firm that files: Berkshire Hathaway, 0001067983. Some "
+            "file under a legal name: Fidelity is FMR LLC.",
             min_length=1,
             max_length=150,
         ),
@@ -98,7 +102,7 @@ async def get_13f_portfolio(
     reports every position, use get_fund_holdings.
     """
     tools = services(context)
-    filer = await tools.companies.resolve(manager)
+    filer = await tools.institutions.manager(manager)
     quarters = await tools.institutions.quarters(filer.cik, as_of)
     if not quarters:
         raise NotFoundError(
@@ -122,7 +126,8 @@ async def get_13f_portfolio(
             f"{others or 'another manager'}. Ask for that manager."
         )
     held = positions(reports)
-    held_before = positions(earlier) if earlier and held else None
+    is_comparable = earlier and any(report.form.startswith("13F-HR") for report in earlier)
+    held_before = positions(earlier) if earlier and is_comparable and held else None
     total = sum(line.value for line in held.values())
     moved = [
         line.cusip
@@ -136,8 +141,8 @@ async def get_13f_portfolio(
     if view == "changes":
         if held_before is None:
             raise NotFoundError(
-                f"{filer.name} has no structured 13F for {before}, so there is nothing to compare "
-                "with. Use view='holdings'."
+                f"{filer.name} has no structured 13F with positions for {before}, so there is "
+                "nothing to compare with. Use view='holdings'."
             )
         rows = [row for row in rows if row["status"] != "unchanged"]
         rows.sort(key=lambda row: abs(row["moved"]), reverse=True)
@@ -171,7 +176,10 @@ async def get_13f_portfolio(
             shown,
         ),
         page=page,
-        warnings=_portfolio_warnings(reports, held.values()),
+        warnings=[
+            *_portfolio_warnings(reports, held.values(), total),
+            *(_is_old(period, as_of or date.today()) if quarter is None else ()),
+        ],
     )  # fmt: skip
 
 
@@ -236,16 +244,33 @@ def _status(now: float, then: float) -> str:
 
 
 def _count(rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
-    names = ("new", "added", "reduced", "closed", "unchanged")
-    return {name: sum(row["status"] == name for row in rows) for name in names}
+    names = ("new", "added", "reduced", "closed", "unchanged", _UNKNOWN)
+    counts = {name: sum(row["status"] == name for row in rows) for name in names}
+    return {name: count for name, count in counts.items() if count or name != _UNKNOWN}
 
 
-def _portfolio_warnings(reports: Sequence[Report], held: Any) -> list[str]:
+def _is_old(period: date, day: date) -> list[str]:
+    if period >= quarter_end(day - _DUE):
+        return []
+    return [
+        f"This is the latest 13F there is, for {period}. The manager has filed none since, as "
+        "happens when it closes, falls below $100 million or files under another name."
+    ]
+
+
+def _portfolio_warnings(
+    reports: Sequence[Report], held: Collection[Holding], total: float
+) -> list[str]:
     warnings = [_LIMITS]
-    if looks_unscaled(held):
+    if options := sum(line.value for line in held if line.put_call):
         warnings.append(
-            "The values imply share prices below $1: the filer probably reported thousands of "
-            "dollars. Weights and shares are not affected."
+            f"{options / (total or 1):.0%} of the total is options, which 13F values as the shares "
+            "they are for, not at what the options cost."
+        )
+    if any(report.was_scaled for report in reports):
+        warnings.append(
+            "The filing gives values in thousands where the form asks for dollars: share prices "
+            "would be cents. They have been multiplied by 1,000."
         )
     if any(report.cover.omits_confidential for report in reports):
         warnings.append(
@@ -357,9 +382,12 @@ def _holder_rows(now: Holders, then: Holders | None, split: int) -> list[dict[st
         line: HeldBy | None = held or was
         if line is None:
             continue
-        change = shares - shares_before
+        change: float | None = shares - shares_before
         if held is None and cik not in now.filers:
             continue  # Without a full report for this quarter, nothing says that it sold.
+        status = _status(shares, shares_before)
+        if then and was is None and cik not in then.filers:
+            status, change = _UNKNOWN, None
         rows.append(
             {
                 "manager": line.manager,
@@ -367,24 +395,16 @@ def _holder_rows(now: Holders, then: Holders | None, split: int) -> list[dict[st
                 "shares": shares,
                 "value": held.value if held else 0,
                 "change": change if then else None,
-                "change_pct": round(change / shares_before, 4) if shares_before else None,
-                "status": _holder_status(shares, shares_before) if then else None,
+                "change_pct": round(change / shares_before, 4)
+                if shares_before and change
+                else None,
+                "status": status if then else None,
                 "note": line.note or None,
                 "accession": line.accession,
                 "filed": line.filed,
             }
         )
     return rows
-
-
-def _holder_status(shares: float, before: float) -> str:
-    if not shares:
-        return "closed"
-    if not before:
-        return "new"
-    if shares == before:
-        return "unchanged"
-    return "added" if shares > before else "reduced"
 
 
 def _totals(quarter: Holders) -> dict[str, Any]:

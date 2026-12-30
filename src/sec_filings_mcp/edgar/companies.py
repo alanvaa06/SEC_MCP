@@ -1,14 +1,21 @@
 """Who files with the SEC: finding filers and reading their filing history."""
 
+import asyncio
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.identifiers import normalize_cik
+from sec_filings_mcp.parse.names import (
+    filers_named_like,
+    filers_of,
+    is_named_like,
+    plain_name,
+)
 from sec_filings_mcp.parse.submissions import (
     FilerHistory,
     Filing,
@@ -16,22 +23,21 @@ from sec_filings_mcp.parse.submissions import (
     parse_history,
     parse_page,
 )
-from sec_filings_mcp.sec.client import DAYS_1, MINUTES_10, SecClient
+from sec_filings_mcp.sec.client import DAYS_1, DAYS_7, MINUTES_10, SecClient
 from sec_filings_mcp.sec.search import suggest_entities
 
 _LISTINGS_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 _FUNDS_URL = "https://www.sec.gov/files/company_tickers_mf.json"
+_NAMES_URL = "https://www.sec.gov/Archives/edgar/cik-lookup-data.txt"
+_FORM_INDEXES = "https://www.sec.gov/Archives/edgar/full-index"
 _SUBMISSIONS = "https://data.sec.gov/submissions"
 
 _CIK = re.compile(r"(?:CIK\s*)?(\d{1,10})", re.I)
-_NOT_ALPHANUMERIC = re.compile(r"[^A-Z0-9]+")
-_LEGAL_FORM = re.compile(
-    r"(?:\s(?:INC|CORP|CORPORATION|CO|COMPANY|LTD|LIMITED|PLC|LLC|LP|L P|SA|S A|NV|N V|AG|SE|"
-    r"THE|DE|NEW|TRUST|GROUP|HOLDINGS|HOLDING))+$"
-)
+_TICKER = re.compile(r"[A-Z]{1,5}(?:[./-][A-Z]{1,2})?")
 _TICKER_NOTE = re.compile(r"\s*\((?P<tickers>[A-Z0-9][A-Z0-9., -]*)\)$")
 
 _NEW_REGISTRANT = timedelta(days=550)
+_LAST_REPORT = timedelta(days=500)
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +67,20 @@ class _Listings:
     by_cik: dict[str, Company]
 
 
+@dataclass(frozen=True, slots=True)
+class _Namesakes:
+    """Filers that go by a name, or once did."""
+
+    listed: list[Company] = field(default_factory=list)
+    """Listed companies whose name starts with the words asked for."""
+    once: list[Company] = field(default_factory=list)
+    """Listed companies that have, or had, exactly this name."""
+    unlisted: list[Company] = field(default_factory=list)
+    """Other filers that have, or had, exactly this name."""
+    related: list[Company] = field(default_factory=list)
+    """Listed companies with a present or former name that starts in a similar way."""
+
+
 class Companies:
     """Looks filers up by ticker, CIK or name."""
 
@@ -69,7 +89,7 @@ class Companies:
         self._listings: tuple[float, _Listings] | None = None
 
     async def resolve(self, query: str) -> Company:
-        """Return the one filer a ticker, CIK or full name stands for, or say who it might be."""
+        """Return the one filer a ticker, CIK or name stands for, or say who it might be."""
         query = query.strip()
         if not query:
             raise InvalidInputError("Give a ticker, a CIK or a company name.")
@@ -80,37 +100,118 @@ class Companies:
                 return listings.by_cik[cik]
             return Company(cik, str((await self.history(cik)).profile["name"]))
         listed = listings.by_ticker.get(_ticker(query))
-        named = listings.by_name.get(_plain_name(query), [])
         if listed and (query.isupper() or not _other_starts_with(listings, query, listed)):
             return listed
-        if len(named) == 1 and listed is None:
-            return named[0]
-        if listed is None and (fund := await self.fund_share_class(query)):
-            return Company(fund.cik, str((await self.history(fund.cik)).profile["name"]))
-        candidates = await self.find(query, limit=6)
-        exact = [c for c in candidates if _plain_name(c.name) == _plain_name(query)]
-        if len(exact) == 1 and listed is None:
-            return exact[0]
-        raise NotFoundError(_ambiguous(query, candidates))
+        if listed is None:
+            if len(named := listings.by_name.get(plain_name(query), [])) == 1:
+                return named[0]
+            if fund := await self.fund_share_class(query):
+                return Company(fund.cik, str((await self.history(fund.cik)).profile["name"]))
+        namesakes = await self._namesakes(query)
+        # A listed company wins over an obscure filer with the exact name: Costco is not
+        # Costco Co Inc. What looks like a ticker is one, so WBD is not WBD Holdings LLC.
+        fitting = {company.cik: company for company in [*namesakes.listed, *namesakes.once]}
+        if not (namesakes.listed or namesakes.related or _TICKER.fullmatch(query)):
+            fitting |= {company.cik: company for company in namesakes.unlisted}
+        if listed is None and len(fitting) == 1:
+            return next(iter(fitting.values()))
+        raise NotFoundError(await self._ambiguous(query, await self.find(query, limit=8)))
 
     async def find(self, query: str, limit: int) -> list[Company]:
         """Return filers whose ticker or name looks like the query, best first."""
         listings = await self._load_listings()
+        namesakes, suggested = await asyncio.gather(
+            self._namesakes(query), suggest_entities(self._client, query)
+        )
+        by_ticker = listings.by_ticker.get(_ticker(query))
+        words = plain_name(query).split()
+        ranked = [
+            *([by_ticker] if by_ticker else []),
+            *namesakes.listed,
+            *namesakes.once,
+            *namesakes.unlisted,
+            *namesakes.related,
+            *(company for word in words for company in listings.by_name.get(word, [])),
+            *(
+                listings.by_cik.get(cik) or Company(cik, _TICKER_NOTE.sub("", label))
+                for cik, label in suggested
+            ),
+        ]
         found: dict[str, Company] = {}
-        if listed := listings.by_ticker.get(_ticker(query)):
-            found[listed.cik] = listed
-        suggested = await suggest_entities(self._client, query)
-        if not suggested and (plain := _plain_name(query)) != query.upper():
-            suggested = await suggest_entities(self._client, plain)
-        for cik, label in suggested:
-            name = _TICKER_NOTE.sub("", label)
-            found.setdefault(cik, listings.by_cik.get(cik) or Company(cik, name))
-        if not found:
-            words = set(_plain_name(query).split())
-            for name, companies in listings.by_name.items():
-                if words <= set(name.split()):
-                    found |= {company.cik: company for company in companies}
+        for company in ranked:
+            found.setdefault(company.cik, company)
         return list(found.values())[:limit]
+
+    async def _namesakes(self, query: str) -> _Namesakes:
+        """Find who goes by a name, or went by it once."""
+        listings, lookup = await asyncio.gather(
+            self._load_listings(), self._client.get(_NAMES_URL, ttl=DAYS_7)
+        )
+        plain = plain_name(query)
+        found = _Namesakes()
+        for name, companies in listings.by_name.items():
+            if is_named_like(name, plain):
+                found.listed.extend(companies)
+            elif _letters(name).startswith(_letters(plain)):
+                found.related.extend(companies)
+        for cik, name in await asyncio.to_thread(filers_named_like, lookup, plain):
+            is_exact = _letters(plain_name(name)) == _letters(plain)
+            if company := listings.by_cik.get(cik):
+                (found.once if is_exact else found.related).append(company)
+            elif is_exact:
+                found.unlisted.append(Company(cik, name))
+        return found
+
+    async def institutions(self) -> dict[str, str]:
+        """Return the CIK and name of every manager with a Form 13F in the latest round."""
+        # Filings are due 45 days after a quarter ends, so this quarter's may not be in yet.
+        day = date.today() - timedelta(days=45)
+        url = f"{_FORM_INDEXES}/{day.year}/QTR{(day.month + 2) // 3}/form.gz"
+        index = await self._client.get(url, ttl=DAYS_1)
+        return await asyncio.to_thread(filers_of, index, "13F-HR")
+
+    async def _ambiguous(self, query: str, candidates: Sequence[Company]) -> str:
+        if _TICKER.fullmatch(query):
+            start = (
+                f"{query} is not a ticker of a company listed today; one that was acquired, "
+                "delisted or renamed is found by its name."
+            )
+        elif candidates:
+            start = f"{query!r} does not identify one filer."
+        else:
+            start = (
+                f"No filer matches {query!r}. Try find_company with fewer words, or "
+                "search_filings if it may only be mentioned in filings."
+            )
+        if not candidates:
+            return start
+        last = await self.last_filed(candidates)
+        options = "; ".join(
+            f"{company.name} ("
+            + ", ".join(
+                [
+                    *company.tickers[:2],
+                    f"CIK {int(company.cik)}",
+                    *([f"last filed {last[company.cik]}"] if company.cik in last else []),
+                ]
+            )
+            + ")"
+            for company in candidates
+        )
+        return f"{start} Pass a ticker or CIK. Close matches: {options}."
+
+    async def last_filed(self, companies: Iterable[Company]) -> dict[str, date]:
+        """Return when each company without a ticker last filed, which tells namesakes apart."""
+
+        async def newest(company: Company) -> tuple[str, date] | None:
+            try:
+                filings = (await self.history(company.cik)).filings
+            except NotFoundError:
+                return None
+            return (company.cik, filings[0].filed) if filings else None
+
+        answers = await asyncio.gather(*(newest(c) for c in companies if not c.tickers))
+        return dict(answer for answer in answers if answer)
 
     async def history(self, cik: str) -> FilerHistory:
         """Return a filer's profile and its most recent filings, about 1,000 of them."""
@@ -181,11 +282,30 @@ class Companies:
         notice = await self.succession(cik)
         if notice is None:
             return ""
-        return (
-            f"This filer replaced an earlier registrant on {notice.filed}. Filings from before are "
-            f"under that company's own CIK: {notice.form} {notice.accession} names it, and "
-            "find_company finds it."
+        note = (
+            f"This filer replaced an earlier registrant on {notice.filed}. Filings from before "
+            "are under that company's own CIK"
         )
+        if earlier := await self._predecessor(cik, notice.filed):
+            return f"{note}: {int(earlier.cik)} ({earlier.name})."
+        return f"{note}: {notice.form} {notice.accession} names it, and find_company finds it."
+
+    async def _predecessor(self, cik: str, replaced: date) -> Company | None:
+        """Return the filer of a like name that reported on the years before."""
+        profile = (await self.history(cik)).profile
+        for company in await self.find(str(profile["name"]), limit=6):
+            if company.cik == cik:
+                continue
+            if (await self.history(company.cik)).profile.get("sic") != profile.get("sic"):
+                continue  # Alphabet Holding Company sold vitamins.
+            reported, _ = await self.matching(
+                company.cik,
+                lambda filing: filing.form == "10-K" and filing.filed < replaced,
+                enough=0,
+            )
+            if reported and replaced - reported[0].filed < _LAST_REPORT:
+                return company
+        return None
 
     async def listed(self, ticker: str) -> Company | None:
         """Return the company a ticker stands for, without trying anything else."""
@@ -224,7 +344,7 @@ def _index(rows: Iterable[list[Any]]) -> _Listings:
         by_cik[cik] = Company(cik, name, tickers, known.exchange if known else exchange)
     by_name: dict[str, list[Company]] = {}
     for company in by_cik.values():
-        by_name.setdefault(_plain_name(company.name), []).append(company)
+        by_name.setdefault(plain_name(company.name), []).append(company)
     by_ticker = {ticker: company for company in by_cik.values() for ticker in company.tickers}
     return _Listings(by_ticker, by_name, by_cik)
 
@@ -238,27 +358,14 @@ def _ticker(value: str) -> str:
     return re.sub(r"[./ ]", "-", value.strip().upper())
 
 
-def _plain_name(value: str) -> str:
-    name = _NOT_ALPHANUMERIC.sub(" ", value.upper().replace("'", "")).strip()
-    return _LEGAL_FORM.sub("", name) or name
-
-
 def _other_starts_with(listings: _Listings, query: str, listed: Company) -> bool:
     """Tell `Ford`, meant as a name, from the ticker FORD of another company."""
-    word = _plain_name(query)
-    if _plain_name(listed.name).split()[0] == word:
+    word = plain_name(query)
+    if plain_name(listed.name).split()[0] == word:
         return False
     return any(name.split()[:1] == [word] for name in listings.by_name)
 
 
-def _ambiguous(query: str, candidates: list[Company]) -> str:
-    if not candidates:
-        return (
-            f"No filer matches {query!r}. Try find_company with fewer words, a former name, or "
-            "search_filings if it may only be mentioned in filings."
-        )
-    options = "; ".join(
-        f"{company.name} ({', '.join([*company.tickers[:2], f'CIK {int(company.cik)}'])})"
-        for company in candidates
-    )
-    return f"{query!r} does not identify one filer. Pass a ticker or CIK. Close matches: {options}."
+def _letters(plain: str) -> str:
+    """EXXON MOBIL and EXXONMOBIL are one name."""
+    return plain.replace(" ", "")

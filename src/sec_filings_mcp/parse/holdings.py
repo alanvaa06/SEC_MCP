@@ -14,7 +14,7 @@ from sec_filings_mcp.parse.xml_text import local_name, parse_xml
 DOLLARS_SINCE = date(2023, 1, 3)
 """Values filed before this day are in thousands of dollars; since then, in dollars."""
 _THOUSAND = 1000
-_LEAST_LIKELY_PRICE = 1.0
+_LEAST_LIKELY_PRICE = 0.5
 _FEWEST_TO_JUDGE = 5
 
 
@@ -63,6 +63,8 @@ class Report:
     filed: date
     cover: CoverPage
     holdings: Sequence[Holding]
+    was_scaled: bool = False
+    """Whether the values were in thousands by mistake and have been multiplied."""
 
 
 def parse_cover(body: bytes, filed: date) -> CoverPage:
@@ -139,14 +141,19 @@ def positions(reports: Iterable[Report]) -> dict[tuple[str, str, str], Holding]:
     return totals
 
 
-def looks_unscaled(holdings: Iterable[Holding]) -> bool:
-    """Tell whether values seem to be in thousands although the form asks for dollars."""
+def in_dollars(holdings: Sequence[Holding]) -> tuple[Sequence[Holding], bool]:
+    """Correct values given in thousands where the form asks for dollars, and say if they were.
+
+    Every listed share trades above some cents, so a median price below them gives it away.
+    """
     prices = [
         line.value / line.amount
         for line in holdings
         if line.unit == "SH" and not line.put_call and line.amount and line.value
     ]
-    return len(prices) >= _FEWEST_TO_JUDGE and median(prices) < _LEAST_LIKELY_PRICE
+    if len(prices) < _FEWEST_TO_JUDGE or median(prices) >= _LEAST_LIKELY_PRICE:
+        return holdings, False
+    return [replace(line, value=line.value * _THOUSAND) for line in holdings], True
 
 
 def _texts(element: etree._Element, name: str) -> list[str]:
