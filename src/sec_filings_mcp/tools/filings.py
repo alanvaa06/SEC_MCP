@@ -1,6 +1,7 @@
 """Finding filings and reading what they say."""
 
 import re
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date
@@ -9,6 +10,7 @@ from typing import Annotated, Literal
 from fastmcp import Context
 from pydantic import Field
 
+from sec_filings_mcp.edgar.companies import Companies
 from sec_filings_mcp.edgar.filings import OpenFiling, ReadableDocument
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.filing_index import Document
@@ -23,6 +25,7 @@ from sec_filings_mcp.tools.arguments import (
     FiledToArg,
     FilingArg,
     OffsetArg,
+    check_window,
 )
 from sec_filings_mcp.tools.output import (
     CompanyRef,
@@ -66,6 +69,8 @@ _SECTION_NICKNAMES = {
     "legal": "legal proceedings",
     "risks": "risk factors",
 }
+_FORMS_SHOWN = 10
+_FIRST_XBRL = date(2009, 6, 1)
 _BETTER_TOOL = {
     "3": "get_insider_activity",
     "4": "get_insider_activity",
@@ -89,15 +94,16 @@ class FilingList(Output):
     """A filer's filings, newest first."""
 
     company: CompanyRef
-    filings: Table
+    filings: Table | None = None
     item_names: dict[str, str] = Field(default_factory=dict)
     page: Page
+    note: str | None = None
 
 
 class SearchResults(Output):
     """Documents that match a search."""
 
-    results: Table
+    results: Table | None = None
     item_names: dict[str, str] = Field(default_factory=dict)
     page: Page
     note: str | None = None
@@ -166,6 +172,7 @@ async def list_filings(
     Use it to pick a filing for get_filing or read_filing, or to see event history through 8-K
     Items. To search text or many companies at once, use search_filings.
     """
+    check_window(filed_from, filed_to)
     companies = services(context).companies
     filer = await companies.resolve(company)
     wanted, codes = edgar_forms(forms or ()), _item_codes(items)
@@ -197,10 +204,27 @@ async def list_filings(
                 }
                 for filing in shown
             ),
-        ),
+        )
+        if shown
+        else None,
         item_names=_names(code for filing in shown for code in filing.items),
         page=page,
+        note=None if found else await _what_there_is(companies, filer.cik),
     )
+
+
+async def _what_there_is(companies: Companies, cik: str) -> str:
+    """Help a search that found nothing: foreign companies, for one, file no 10-K."""
+    filings, is_all = await companies.matching(cik, lambda filing: True, enough=1)
+    if not filings:
+        return "This filer has no filings."
+    forms = Counter(filing.form for filing in filings).most_common(_FORMS_SHOWN)
+    note = (
+        f"Nothing matches. {'All' if is_all else 'The newest'} {len(filings):,} filings of this "
+        f"filer run from {filings[-1].filed} to {filings[0].filed}, most of them "
+        f"{', '.join(f'{form} ({count})' for form, count in forms)}."
+    )
+    return f"{note} {await companies.succession_note(cik)}".strip()
 
 
 @toolset.tool("Search all filings")
@@ -237,6 +261,12 @@ async def search_filings(
     """
     if not (query.strip() or forms or company or items):
         raise InvalidInputError("Give a query, or at least one of forms, company or items.")
+    check_window(filed_from, filed_to)
+    if filed_to and filed_to < EARLIEST:
+        raise InvalidInputError(
+            f"Full-text search starts in {EARLIEST.year}. For older filings use list_filings with "
+            "the company."
+        )
     if offset + limit > MAX_RESULTS:
         raise InvalidInputError(
             f"EDGAR stops at {MAX_RESULTS:,} results. Narrow the dates, forms or query instead."
@@ -282,10 +312,12 @@ async def search_filings(
                 }
                 for hit in shown
             ),
-        ),
+        )
+        if shown
+        else None,
         item_names=_names(code for hit in shown for code in hit.items),
         page=Page(total=total, next_offset=end if end < min(total, MAX_RESULTS) else None),
-        note=None if exact else "There are more matches than EDGAR counts; the total is a minimum.",
+        note=_about_total(total, exact),
     )
 
 
@@ -309,6 +341,8 @@ async def get_filing(filing: FilingArg, context: Context) -> FilingOutline:
         pass  # A paper or PDF filing still has a header worth returning.
     readable = [d for d in index.documents if not _ATTACHED_DATA.match(d.type)]
     better = _BETTER_TOOL.get(index.form.removesuffix("/A"))
+    if better == "get_financials" and index.filed < _FIRST_XBRL:
+        better = None
     return FilingOutline(
         filing=FilingSource.of(opened),
         accepted=index.accepted,
@@ -502,6 +536,15 @@ def _item_codes(items: list[str] | None) -> tuple[str, ...]:
             + "; ".join(f"{code} {name}" for code, name in CURRENT_REPORT.items() if code < "6")
         )
     return codes
+
+
+def _about_total(total: int, is_exact: bool) -> str | None:
+    if total == 0:
+        return (
+            "Nothing matches. Every word must appear in the same document: try fewer words, "
+            "wider dates or more forms."
+        )
+    return None if is_exact else "EDGAR stopped counting: there are more matches than the total."
 
 
 def _names(codes: Iterable[str]) -> dict[str, str]:

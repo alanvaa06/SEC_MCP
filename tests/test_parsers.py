@@ -1,0 +1,257 @@
+"""The parsers of figures, over small samples of what each source looks like."""
+
+import gzip
+from datetime import date
+from pathlib import Path
+from typing import Any
+from zipfile import ZipFile
+
+import pytest
+
+from sec_filings_mcp.errors import InvalidInputError
+from sec_filings_mcp.parse.datasets import matching_rows, parse_dataset_list
+from sec_filings_mcp.parse.facts import Concept, Period, Span
+from sec_filings_mcp.parse.fails import read_fails, read_price_ranges
+from sec_filings_mcp.parse.holdings import parse_information_table
+from sec_filings_mcp.parse.identifiers import normalize_cik, parse_filing_ref
+from sec_filings_mcp.parse.insider_market import SALE, read_market_trades
+from sec_filings_mcp.parse.insiders import parse_insider_report
+from sec_filings_mcp.parse.pay import parse_summary_compensation, pay_ratio
+from sec_filings_mcp.parse.splits import split_among_holders, split_of_position
+from sec_filings_mcp.parse.stakes import cusip_in, event_in, parse_stake_text, person_in
+from tests.replay import FIXTURES
+
+
+@pytest.mark.parametrize("value", ["320193", "0000320193", "CIK0000320193", 320193])
+def test_ciks_have_ten_digits(value: str | int) -> None:
+    assert normalize_cik(value) == "0000320193"
+
+
+@pytest.mark.parametrize("value", ["AAPL", "", "12345678901", "0"])
+def test_what_is_not_a_cik(value: str) -> None:
+    with pytest.raises(InvalidInputError):
+        normalize_cik(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "cik"),
+    [
+        ("0000320193-25-000079", None),
+        ("000032019325000079", None),
+        (
+            "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl.htm",
+            "0000320193",
+        ),
+    ],
+)
+def test_accession_numbers(value: str, cik: str | None) -> None:
+    found = parse_filing_ref(value)
+    assert (found.accession, found.cik) == ("0000320193-25-000079", cik)
+
+
+def _row(value: float, filed: str, accession: str, **period: str) -> dict[str, Any]:
+    return {"val": value, "filed": filed, "accn": accession, "form": "10-K", **period}
+
+
+def test_a_restatement_is_a_new_version() -> None:
+    year = {"start": "2023-01-01", "end": "2023-12-31"}
+    concept = Concept(
+        "us-gaap", "Revenues", "Revenues", "",
+        {"USD": [
+            _row(100, "2024-02-01", "a", **year),
+            _row(100, "2024-05-01", "b", **year),
+            _row(90, "2025-02-01", "c", **year),
+        ]},
+    )  # fmt: skip
+    (versions,) = concept.versions("USD").values()
+    assert [(fact.value, fact.source.accession) for fact in versions] == [(100, "a"), (90, "c")]
+    (then,) = concept.versions("USD", as_of=date(2024, 12, 31)).values()
+    assert [fact.value for fact in then] == [100]
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "span"),
+    [
+        (None, date(2025, 9, 27), Span.INSTANT),
+        (date(2025, 6, 29), date(2025, 9, 27), Span.QUARTER),
+        (date(2024, 9, 29), date(2025, 6, 28), Span.NINE_MONTHS),
+        (date(2022, 9, 25), date(2023, 9, 30), Span.YEAR),  # 53 weeks.
+        (date(2025, 1, 1), date(2025, 1, 31), Span.OTHER),
+    ],
+)
+def test_span_of_a_period(start: date | None, end: date, span: Span) -> None:
+    assert Period(end, start).span is span
+
+
+PEOPLE_AND_ROWS = {
+    "PG": (8, 18, ("Shailesh G. Jejurikar", 2026, 1_387_500, 18_976_742)),
+    "HD": (7, 14, ("Edward P. Decker", 2025, 1_400_000, 16_191_127)),
+    "IBM": (5, 14, ("A. Krishna", 2025, 1_500_000, 37_989_685)),
+    "GS": (5, 14, ("David Solomon", 2025, 2_000_000, 118_891_684)),
+    "EIX": (5, 11, ("Pedro J. Pizarro", 2025, 1_417_041, 16_544_559)),
+    "PLUG": (5, 12, ("Jose Luis Crespo", 2025, 397_471, 2_618_833)),
+    "OVLY": (3, 6, ("Christopher M. Courtney", 2025, 566_500, 1_065_419)),
+}
+
+
+@pytest.mark.parametrize("ticker", PEOPLE_AND_ROWS)
+def test_pay_tables(ticker: str) -> None:
+    """Each company lays the same table out in its own way."""
+    people, count, (name, year, salary, total) = PEOPLE_AND_ROWS[ticker]
+    page = gzip.decompress((FIXTURES / "pay" / f"{ticker}.html.gz").read_bytes())
+    rows = parse_summary_compensation(page)
+    assert len(rows) == count
+    assert len({row.name for row in rows}) == people
+    (row,) = [row for row in rows if (row.name, row.year) == (name, year)]
+    assert (row.parts["salary"], row.total) == (salary, total)
+    # One row of Plug Power's does not add up in the proxy itself.
+    assert sum(not row.adds_up for row in rows) == (1 if ticker == "PLUG" else 0)
+
+
+def test_pay_ratio_in_words() -> None:
+    text = "For 2025, the ratio of the pay of our CEO to that of our median employee was 533 to 1."
+    found = pay_ratio(text)
+    assert found
+    assert found[0] == 533
+
+
+FORM_4 = b"""<ownershipDocument>
+<issuer><issuerCik>320193</issuerCik><issuerName>Apple Inc.</issuerName></issuer>
+<reportingOwner><reportingOwnerId><rptOwnerCik>1</rptOwnerCik><rptOwnerName>DOE JANE</rptOwnerName>
+</reportingOwnerId><reportingOwnerRelationship><isDirector>1</isDirector>
+</reportingOwnerRelationship></reportingOwner><aff10b5One>true</aff10b5One>
+<nonDerivativeTable><nonDerivativeTransaction>
+<securityTitle><value>Common Stock</value></securityTitle>
+<transactionDate><value>2026-12-08</value></transactionDate>
+<transactionCoding><transactionCode>S</transactionCode></transactionCoding>
+<transactionAmounts><transactionShares><value>2398</value></transactionShares>
+<transactionPricePerShare><value>350.37</value></transactionPricePerShare>
+<transactionAcquiredDisposedCode><value>D</value></transactionAcquiredDisposedCode>
+</transactionAmounts><postTransactionAmounts><sharesOwnedFollowingTransaction>
+<value>18006</value></sharesOwnedFollowingTransaction></postTransactionAmounts>
+</nonDerivativeTransaction></nonDerivativeTable></ownershipDocument>"""
+
+
+def test_shares_disposed_of_are_negative() -> None:
+    report = parse_insider_report(FORM_4)
+    (line,) = report.positions
+    assert (line.code, line.shares, line.price, line.owned_after) == ("S", -2398, 350.37, 18006)
+    assert report.is_planned
+    assert report.insiders[0].role == "Director"
+
+
+INFORMATION_TABLE = b"""<informationTable xmlns="http://www.sec.gov/edgar/document/thirteenf">
+<infoTable><nameOfIssuer>APPLE INC</nameOfIssuer><titleOfClass>COM</titleOfClass>
+<cusip>37833100</cusip><value>1500</value><shrsOrPrnAmt><sshPrnamt>10000</sshPrnamt>
+<sshPrnamtType>SH</sshPrnamtType></shrsOrPrnAmt><putCall>PUT</putCall></infoTable>
+<infoTable><nameOfIssuer>NONE</nameOfIssuer><cusip>000000000</cusip><value>0</value></infoTable>
+</informationTable>"""
+
+
+@pytest.mark.parametrize(
+    ("filed", "value"), [(date(2023, 1, 2), 1_500_000), (date(2023, 1, 3), 1_500)]
+)
+def test_13f_values_changed_scale_in_2023(filed: date, value: int) -> None:
+    (holding,) = parse_information_table(INFORMATION_TABLE, filed)
+    assert holding.value == value
+    assert holding.key == ("037833100", "SH", "Put")
+
+
+@pytest.mark.parametrize(
+    ("shares", "price", "split"),
+    [(10.02, 0.11, 10), (2.0, 0.52, 2), (1.0, 0.5, 1), (1.4, 1.0, 1), (4.0, 1.0, 1)],
+)
+def test_a_split_needs_price_and_shares_to_agree(shares: float, price: float, split: int) -> None:
+    assert split_among_holders(shares, price) == split
+
+
+def test_a_bad_day_is_not_a_split() -> None:
+    assert split_of_position(drop=2.0, amount=1000, amount_before=1000) == 1
+    assert split_of_position(drop=2.0, amount=2000, amount_before=1000) == 2
+
+
+COVER_1999 = """CUSIP NO. 36467W109   13G
+1. NAME OF REPORTING PERSON
+   Acme Capital Management LLC
+9. AGGREGATE AMOUNT BENEFICIALLY OWNED BY EACH REPORTING PERSON  5,250,000
+11. PERCENT OF CLASS REPRESENTED BY AMOUNT IN ROW (9)  6.3%
+December 31, 1999
+(Date of Event Which Requires Filing of this Statement)"""
+
+
+def test_schedules_from_before_there_was_xml() -> None:
+    (owner,) = parse_stake_text(COVER_1999)
+    assert (owner.shares, owner.percent) == (5_250_000, 6.3)
+    assert person_in(COVER_1999) == "Acme Capital Management LLC"
+    assert cusip_in(COVER_1999) == "36467W109"
+    assert event_in(COVER_1999) == date(1999, 12, 31)
+
+
+def test_names_and_dates_of_bulk_files() -> None:
+    folder = "/files/data/"
+    names = {
+        "01sep2026-30nov2026_form13f.zip": (date(2026, 9, 1), date(2026, 11, 30)),
+        "2023q4_form13f.zip": (date(2023, 10, 1), date(2023, 12, 31)),
+        "2006q1_form345.zip": (date(2006, 1, 1), date(2006, 3, 31)),
+        "cnsfails202402b.zip": (date(2024, 2, 16), date(2024, 2, 29)),
+        "cnsfails201910a_0.zip": (date(2019, 10, 1), date(2019, 10, 15)),
+        "cnsp_sec_fails_2009q2.zip": (date(2009, 4, 1), date(2009, 6, 30)),
+    }
+    links = "".join(f'<a href="{folder}{name}">x</a>' for name in [*names, "readme.zip"])
+    found = {
+        dataset.url.rpartition("/")[2]: (dataset.first, dataset.last)
+        for dataset in parse_dataset_list(links.encode())
+    }
+    assert found == names
+
+
+def _archive(path: Path, **tables: str) -> Path:
+    with ZipFile(path, "w") as bundle:
+        for name, text in tables.items():
+            bundle.writestr(f"folder/{name}.tsv", text)
+    return path
+
+
+def test_rows_are_found_without_loading_the_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sec_filings_mcp.parse.datasets._CHUNK", 7)
+    table = "ID\tCUSIP\tVALUE\n1\tAAA\t5\n2\tBBB\t6\n3\tAAA\t7"
+    archive = _archive(tmp_path / "a.zip", INFOTABLE=table)
+    rows = matching_rows(archive, "INFOTABLE", "AAA")
+    assert [(row["ID"], row["VALUE"]) for row in rows] == [("1", "5"), ("3", "7")]
+
+
+FAILS = """SETTLEMENT DATE|CUSIP|SYMBOL|QUANTITY (FAILS)|DESCRIPTION|PRICE
+20210126|36467W109|GME|2099572|GAMESTOP CORP (HLDG CO) CL A|76.79
+20210127|36467W109|GME|1972862|GAMESTOP CORP (HLDG CO) CL A|147.98
+20210126|874039100|TSM|100|TAIWAN SEMICONDUCTOR SPON ADS|.
+Trailer record count 3
+"""
+
+
+def test_fails_to_deliver(tmp_path: Path) -> None:
+    archive = _archive(tmp_path / "f.zip", cnsfails=FAILS)
+    first, second = read_fails(archive, {"36467W109"})
+    assert (first.day, first.shares, first.price) == (date(2021, 1, 26), 2_099_572, 76.79)
+    assert second.shares == 1_972_862
+    (missing,) = read_fails(archive, {"874039100"})
+    assert missing.price is None
+    assert read_price_ranges(archive) == {"GME": (76.79, 147.98, False)}
+
+
+def test_an_amended_trade_counts_once(tmp_path: Path) -> None:
+    columns = "ACCESSION_NUMBER\tTRANS_CODE\tSECURITY_TITLE\tTRANS_DATE\tTRANS_SHARES"
+    archive = _archive(
+        tmp_path / "i.zip",
+        SUBMISSION="ACCESSION_NUMBER\tFILING_DATE\tISSUERCIK\tISSUERNAME\tAFF10B5ONE\n"
+        "a\t02-JUL-2026\t1\tAcme\t0\nb\t09-JUL-2026\t1\tAcme\t1\n",
+        REPORTINGOWNER="ACCESSION_NUMBER\tRPTOWNERCIK\tRPTOWNER_RELATIONSHIP\n"
+        "a\t7\tDirector\nb\t7\tDirector\n",
+        NONDERIV_TRANS=f"{columns}\tTRANS_PRICEPERSHARE\tSHRS_OWND_FOLWNG_TRANS\n"
+        "a\tS\tCommon\t01-JUL-2026\t100\t5000\t900\n"
+        "b\tS\tCommon\t01-JUL-2026\t100\t50\t900\n"
+        "b\tP\tCommon\t01-JUL-2026\t100\t50\t900\n",
+    )
+    (trade,) = read_market_trades(archive, SALE)
+    assert (trade.price, trade.value, trade.is_planned) == (50, 5000, True)

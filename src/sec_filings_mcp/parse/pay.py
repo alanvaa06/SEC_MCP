@@ -51,7 +51,9 @@ _RATIO = re.compile(
     r"|(?P<times>\d[\d,]*(?:\.\d+)?)\s+times\b",
     re.I,
 )
-_RATIO_TOPIC = re.compile(r"pay\s+ratio|ratio\s+of\s+(?:the\s+)?(?:annual|our|total|CEO)", re.I)
+_RATIO_TOPIC = re.compile(
+    r"pay\s+ratio|ratio\s+of\s+(?:the\s+)?(?:annual|our|total|CEO|pay|compensation)", re.I
+)
 _SENTENCE_START = re.compile(r"\n|(?<!Mr)(?<!Ms)(?<!Dr)(?<!Mrs)\.\s+(?=[A-Z])")
 _RATIO_REACH = 2500
 _SENTENCE = 400

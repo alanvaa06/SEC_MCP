@@ -83,7 +83,9 @@ async def screen_companies(
     ] = None,
     sort_by: Annotated[str | None, Field(description="Default: the first metric.")] = None,
     order: Literal["highest", "lowest"] = "highest",
-    currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")] = "USD",
+    currency: Annotated[
+        str, Field(description="Only companies that report in it.", pattern=r"^[A-Z]{3}$")
+    ] = "USD",
     offset: OffsetArg = 0,
     limit: Annotated[int, Field(ge=1, le=50)] = 15,
 ) -> ScreenResult:

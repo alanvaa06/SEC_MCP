@@ -22,6 +22,9 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         },
     ),
     "filing": ("get_filing", {"filing": APPLE_2025}),
+    "quarterly_report": ("get_filing", {"filing": "0000320193-25-000073"}),
+    "current_report": ("get_filing", {"filing": "0000320193-26-000024"}),
+    "report_from_1996": ("get_filing", {"filing": "0000320193-96-000023"}),
     "risk_factors": ("read_filing", {"filing": APPLE_2025, "section": "1A", "max_chars": 4000}),
     "passages": ("search_in_filing", {"filing": APPLE_2025, "query": "tariffs", "limit": 3}),
     "what_changed": (
@@ -53,6 +56,8 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         },
     ),
     "statement": ("get_statement", {"filing": APPLE_2025, "report": "income statement"}),
+    "statement_from_2010": ("get_statement", {"filing": "0001193125-10-238044"}),
+    "statement_list": ("get_statement", {"filing": APPLE_2025, "report": "list", "limit": 10}),
     "segments": ("get_breakdown", {"filing": APPLE_2025}),
     "revenue_by_product": (
         "get_breakdown",
@@ -99,6 +104,10 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         "get_13f_portfolio",
         {"manager": "1067983", "quarter": "2026Q3", "view": "changes", "limit": 10},
     ),
+    "berkshire_in_thousands": (
+        "get_13f_portfolio",
+        {"manager": "1067983", "quarter": "2022Q3", "limit": 2},
+    ),
     "apple_holders": ("get_13f_holders", {"security": "AAPL", "quarter": "2026Q3", "limit": 5}),
     "fund": ("get_fund_holdings", {"fund": "ARKK", "limit": 10}),
     "fund_changes": ("get_fund_holdings", {"fund": "ARKK", "view": "changes", "limit": 10}),
@@ -109,3 +118,14 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         {"security": "GME", "settled_from": "2021-01-16", "settled_to": "2021-01-31"},
     ),
 }
+
+PAY_TABLES = {
+    "PG": "names over several lines, one column per part",
+    "HD": "titles on rows of their own",
+    "IBM": "years from oldest to newest",
+    "GS": "amounts far from their dollar signs",
+    "EIX": "several years in one cell",
+    "PLUG": "a table that goes on after a page break",
+    "OVLY": "a small company",
+}
+"""Proxies whose pay tables are laid out differently from each other."""

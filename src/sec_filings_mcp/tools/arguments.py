@@ -42,6 +42,14 @@ OffsetArg = Annotated[
 ]
 
 
+def check_window(filed_from: date | None, filed_to: date | None) -> None:
+    """Refuse dates in the wrong order, which would look like a filer without filings."""
+    if filed_from and filed_to and filed_from > filed_to:
+        raise InvalidInputError(
+            f"`filed_from` ({filed_from}) is later than `filed_to` ({filed_to})."
+        )
+
+
 def quarter_ending(quarter: str) -> date:
     """Return the last day of a quarter such as 2026Q3."""
     end = month_end(int(quarter[:4]), int(quarter[5]) * 3)

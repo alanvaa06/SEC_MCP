@@ -18,6 +18,7 @@ import tempfile
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
+from html import escape
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -26,11 +27,16 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import httpx2
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from lxml import etree
 
 from sec_filings_mcp.config import Settings
+from sec_filings_mcp.edgar.services import Services
+from sec_filings_mcp.parse.pay import parse_summary_compensation
+from sec_filings_mcp.parse.tables import html_tables, text_before
+from sec_filings_mcp.sec.client import SecClient
 from sec_filings_mcp.server import build_server
 from tests.replay import FIXTURES, INDEX, fixture_path
-from tests.scenarios import SCENARIOS
+from tests.scenarios import PAY_TABLES, SCENARIOS
 
 LARGEST_COMPANIES = 400
 """The SEC lists companies by market value: the first ones stay."""
@@ -190,7 +196,36 @@ async def record(names: Iterable[str]) -> None:
     INDEX.write_text(json.dumps({"recorded_on": today, "responses": responses}, indent=1) + "\n")
 
 
+async def record_pay_tables() -> None:
+    """Keep only the pay table of some proxy statements."""
+    async with SecClient(Settings.from_env()) as client:
+        services = Services(client)
+        for ticker in PAY_TABLES:
+            opened = await services.filings.open(f"{ticker} DEF 14A")
+            body = await services.filings.body(opened, opened.index.primary)
+            page = _only_pay_table(body)
+            file = FIXTURES / "pay" / f"{ticker}.html.gz"
+            file.parent.mkdir(exist_ok=True)
+            file.write_bytes(gzip.compress(page, 9, mtime=0))
+            print(f"{ticker}: {opened.index.accession}, {len(page):,} bytes", file=sys.stderr)
+
+
+def _only_pay_table(body: bytes) -> bytes:
+    wanted = parse_summary_compensation(body)
+    tables = [
+        f"<p>{escape(text_before(table)[-300:])}</p>".encode() + etree.tostring(table)
+        for table in html_tables(body)
+    ]
+    for count in range(1, 6):
+        for start in range(len(tables) - count + 1):
+            page = b"<html><body>" + b"".join(tables[start : start + count]) + b"</body></html>"
+            if b"alary" in page and parse_summary_compensation(page) == wanted:
+                return page
+    raise ValueError("No run of tables gives the same rows as the whole document.")
+
+
 if __name__ == "__main__":
     for host in ("www.sec.gov", "data.sec.gov", "efts.sec.gov"):
         shutil.rmtree(FIXTURES / host, ignore_errors=True)
     asyncio.run(record(SCENARIOS))
+    asyncio.run(record_pay_tables())

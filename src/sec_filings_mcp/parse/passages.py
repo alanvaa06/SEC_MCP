@@ -39,17 +39,23 @@ def find_passages(text: str, query: str, width: int) -> tuple[list[Passage], int
         return [], 0
     hits = sorted((match.start(), index) for index, pattern in enumerate(patterns)
                   for match in pattern.finditer(text))  # fmt: skip
+    reach = max(0, width - 2 * _MARGIN)
     windows: list[Passage] = []
-    position = 0
+    position = shown_to = 0
     while position < len(hits):
         start = hits[position][0]
         found: set[int] = set()
         last = start
-        while position < len(hits) and hits[position][0] - start <= width - 2 * _MARGIN:
+        while position < len(hits) and hits[position][0] - start <= reach:
             last = hits[position][0]
             found.add(hits[position][1])
             position += 1
         begin, end = _line_bounds(text, start, last, width)
+        while position < len(hits) and hits[position][0] < end:
+            found.add(hits[position][1])
+            position += 1
+        begin = max(begin, shown_to)
+        shown_to = end
         windows.append(Passage(begin, text[begin:end].strip("\n"), len(found)))
     ranked = sorted(windows, key=lambda window: (-window.matched, window.offset))
     return ranked, len(patterns)

@@ -1,0 +1,134 @@
+"""Insiders, large owners, 13F managers, funds and pay, through an MCP client."""
+
+from datetime import date
+
+from tests.conftest import Call
+from tests.helpers import record, records
+
+APPLE_CUSIP = "037833100"
+
+
+async def test_insider_trades(call: Call) -> None:
+    result = await call("insider_trades")
+    (sales,) = records(result["open_market"])
+    assert sales == {
+        "action": "sale",
+        "insiders": 8,
+        "trades": 42,
+        "shares": 503_642,
+        "value": 171_862_146.75,
+    }
+    trade = record(result["rows"], accession="0001140361-26-047716")
+    assert (trade["shares"], trade["price"]) == (-2398, 350.37)
+    assert trade["planned"] is True
+
+
+async def test_trades_of_a_day_are_one_row(call: Call) -> None:
+    result = await call("insider_trades")
+    rows = records(result["rows"])
+    assert sum(row["trades"] or 1 for row in rows) == 42
+    assert round(sum(row["value"] for row in rows), 2) == -171_862_146.75
+    keys = [(row["accession"], row["date"], row["security"], row.get("held")) for row in rows]
+    assert len(keys) == len(set(keys))
+
+
+async def test_all_transactions_include_awards_and_taxes(call: Call) -> None:
+    actions = {row["action"] for row in records((await call("all_insider_transactions"))["rows"])}
+    assert "sale" in actions
+    assert len(actions) > 2
+
+
+async def test_planned_sales_point_out_a_mistyped_value(call: Call) -> None:
+    """The notice says that 218,078 shares are worth $3,329,584: about 15 dollars each."""
+    result = await call("planned_sales")
+    odd = record(result["rows"], accession="0001959173-26-007235")
+    assert (odd["shares"], odd["value"]) == (218_078, 3_329_584)
+    (warning,) = [text for text in result["warnings"] if "mistake" in text]
+    assert "0001959173-26-007235 gives 15.27 a share" in warning
+
+
+async def test_each_large_owner_appears_once(call: Call) -> None:
+    """Ryan Cohen has reported alone and through RC Ventures: only the last report counts."""
+    result = await call("large_owners")
+    owners = records(result["stakes"])
+    (cohen,) = [row for row in owners if "Cohen" in row["owner"] or "RC Ventures" in row["owner"]]
+    assert (cohen["shares"], cohen["percent"], cohen["form"]) == (42_492_652, 8.4, "13D/A")
+    assert result["purposes"][cohen["accession"]]
+
+
+async def test_portfolio(call: Call) -> None:
+    result = await call("berkshire")
+    apple = record(result["holdings"], cusip=APPLE_CUSIP)
+    assert (apple["shares"], apple["value"]) == (227_917_808, 75_901_188_420)
+    assert apple["weight"] == round(apple["value"] / result["total_value"], 4)
+    assert result["filings"]["rows"] == [["0001193125-26-463399", "13F-HR", "2026-11-16"]]
+    assert sum(result["summary"][k] for k in ("new", "added", "reduced", "unchanged")) == 30
+
+
+async def test_portfolio_changes(call: Call) -> None:
+    result = await call("berkshire_changes")
+    rows = records(result["holdings"])
+    assert all(row["status"] != "unchanged" for row in rows)
+    bank = record(result["holdings"], issuer="BANK OF AMER CORP")
+    assert bank["change"] == -27_533_107
+
+
+async def test_values_filed_in_thousands_become_dollars(call: Call) -> None:
+    """In November 2022 the form said 123,661,679 for Apple, in thousands."""
+    result = await call("berkshire_in_thousands")
+    apple = record(result["holdings"], cusip=APPLE_CUSIP)
+    assert apple["value"] == 123_661_679_000
+    assert 138 < apple["value"] / apple["shares"] < 139
+
+
+async def test_holders_of_a_security(call: Call) -> None:
+    result = await call("apple_holders")
+    assert result["cusip"] == APPLE_CUSIP
+    berkshire_paid = 75_901_188_420 / 227_917_808
+    price = record(result["totals"], quarter_end="2026-09-30")["price"]
+    assert abs(price - berkshire_paid) < 0.01
+    first = records(result["holders"])[0]
+    assert (first["manager"], first["cik"]) == ("BlackRock, Inc.", "0002012383")
+    assert first["accession"] == "0002012383-26-003985"
+
+
+async def test_fund(call: Call) -> None:
+    result = await call("fund")
+    assert result["fund"]["series_id"] == "S000042977"
+    assert result["total_assets"] - result["total_liabilities"] == result["net_assets"]
+    tesla = record(result["holdings"], ticker="TSLA")
+    assert abs(tesla["value"] / result["net_assets"] * 100 - tesla["weight"]) < 0.01
+    months = records(result["flows"])
+    assert all(abs(m["sales"] + m["reinvested"] - m["redemptions"] - m["net"]) <= 1 for m in months)
+
+
+async def test_fund_changes(call: Call) -> None:
+    result = await call("fund_changes")
+    assert result["compared_with"] == "2026-07-31"
+    assert record(result["holdings"], ticker="SHOP")["change"] == -855_788
+
+
+async def test_executive_pay(call: Call) -> None:
+    result = await call("pay")
+    cook = record(result["summary"], name="Tim Cook", year=2025)
+    parts = ("salary", "stock_awards", "incentive_plan", "other")
+    assert sum(cook[part] for part in parts) == cook["total"] == 74_294_811
+    assert result["ceo_pay_ratio"]["ceo_to_median"] == 533
+    assert result["source"]["form"] == "DEF 14A"
+
+
+async def test_insider_ranking_leaves_out_ordinary_shares_of_adrs(call: Call) -> None:
+    result = await call("insider_ranking")
+    rows = records(result["companies"])
+    assert rows[0]["ticker"] == "AMRZ"
+    assert "TSM" not in {row["ticker"] for row in rows}
+    assert "TSM (111)" in " ".join(result["warnings"])
+
+
+async def test_fails_to_deliver(call: Call) -> None:
+    result = await call("fails")
+    assert result["cusip"] == "36467W109"
+    (peak,) = records(result["peak"])
+    assert (peak["date"], peak["shares"]) == ("2021-01-26", 2_099_572)
+    days = [date.fromisoformat(row["date"]) for row in records(result["days"])]
+    assert days == sorted(days, reverse=True)

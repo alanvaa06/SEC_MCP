@@ -1,0 +1,109 @@
+"""Finding, reading and comparing filings, through an MCP client."""
+
+from tests.conftest import Call
+from tests.helpers import record, records
+from tests.scenarios import APPLE_2025
+
+
+async def test_find_company_by_name_puts_the_listed_company_first(call: Call) -> None:
+    found = await call("find_apple")
+    assert found["profile"]["cik"] == "0000320193"
+    assert found["profile"]["tickers"] == ["AAPL"]
+    assert {"name": "APPLE COMPUTER INC", "until": "2007-01-04"} in found["profile"]["former_names"]
+    assert record(found["matches"], cik="0001418121")["name"] == "Apple Hospitality REIT, Inc."
+
+
+async def test_find_company_by_cik(call: Call) -> None:
+    found = await call("find_by_cik")
+    assert found["profile"]["name"] == "BERKSHIRE HATHAWAY INC"
+    assert "matches" not in found
+
+
+async def test_find_company_says_what_to_try_next(call: Call) -> None:
+    assert "former name" in (await call("find_nothing"))["note"]
+
+
+async def test_list_filings_by_form(call: Call) -> None:
+    result = await call("annual_reports")
+    rows = records(result["filings"])
+    assert [row["period"] for row in rows] == ["2026-09-26", "2025-09-27", "2024-09-28"]
+    assert rows[1] == {
+        "accession": APPLE_2025,
+        "form": "10-K",
+        "filed": "2025-10-31",
+        "period": "2025-09-27",
+    }
+    assert result["page"] == {"next_offset": 3}
+
+
+async def test_list_filings_by_8k_item(call: Call) -> None:
+    result = await call("earnings_releases")
+    assert all("2.02" in row["items"].split(",") for row in records(result["filings"]))
+    assert result["item_names"]["2.02"] == "Results of Operations and Financial Condition"
+
+
+async def test_search_filings(call: Call) -> None:
+    result = await call("search")
+    assert result["page"] == {"total": 821, "next_offset": 5}
+    rows = records(result["results"])
+    assert len(rows) == 5
+    assert all("2026-01-01" <= row["filed"] <= "2026-06-30" for row in rows)
+    assert all(row["form"] == "10-K" for row in rows)
+
+
+async def test_annual_report_has_every_item(call: Call) -> None:
+    result = await call("filing")
+    sections = records(result["sections"])
+    assert [row["section"] for row in sections] == [
+        "front", "1", "1A", "1B", "1C", "2", "3", "4", "5", "6", "7", "7A", "8", "9", "9A", "9B",
+        "9C", "10", "11", "12", "13", "14", "15", "16",
+    ]  # fmt: skip
+    assert record(result["sections"], section="1A")["characters"] == 67_652
+    assert record(result["documents"], type="EX-21.1")["name"] == "a10-kexhibit21109272025.htm"
+    assert result["accepted"] == "2025-10-31T10:01:26Z"
+    assert "get_financials" in result["hint"]
+
+
+async def test_quarterly_report_names_items_by_part(call: Call) -> None:
+    sections = records((await call("quarterly_report"))["sections"])
+    names = [row["section"] for row in sections]
+    assert names[:5] == ["front", "I-1", "I-2", "I-3", "I-4"]
+    assert "II-1A" in names
+
+
+async def test_current_report_explains_its_items(call: Call) -> None:
+    result = await call("current_report")
+    assert result["items"]["2.02"] == "Results of Operations and Financial Condition"
+    assert record(result["documents"], type="EX-99.1")
+
+
+async def test_report_from_1996_exists_only_as_a_text_submission(call: Call) -> None:
+    result = await call("report_from_1996")
+    assert result["filing"]["period"] == "1996-09-27"
+    assert record(result["sections"], section="7")["characters"] > 50_000
+    assert "hint" not in result  # XBRL began in 2009: there is nothing structured to offer.
+
+
+async def test_read_filing_goes_on_where_it_stopped(call: Call) -> None:
+    page = await call("risk_factors")
+    assert page["section"] == "1A Risk Factors"
+    assert page["text"].startswith("Item 1A. Risk Factors\n")
+    assert len(page["text"]) <= 4000
+    skipped = page["next_offset"] - page["offset"] - len(page["text"])
+    assert skipped == 1  # The line break between the two pages.
+    assert page["end"] - page["offset"] == 67_652
+
+
+async def test_passages_can_be_opened_at_their_offset(call: Call) -> None:
+    found = await call("passages")
+    in_risk_factors = record(found["passages"], section="1A", offset=28_707)
+    assert "tariffs" in in_risk_factors["text"]
+    assert found["page"]["total"] > 3
+
+
+async def test_compare_filings(call: Call) -> None:
+    result = await call("what_changed")
+    assert result["summary"] == {"added": 7, "removed": 16, "reworded": 53}
+    assert result["similarity"] == 0.921
+    assert {row["kind"] for row in records(result["changes"])} >= {"added"}
+    assert result["baseline"]["filed"] < result["filing"]["filed"]

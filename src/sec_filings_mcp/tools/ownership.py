@@ -2,7 +2,9 @@
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date, timedelta
+from statistics import median
 from typing import Annotated, Any, Literal
 
 from fastmcp import Context
@@ -12,7 +14,13 @@ from sec_filings_mcp.errors import NotFoundError
 from sec_filings_mcp.parse.insiders import CODES, InsiderReport, Position
 from sec_filings_mcp.parse.stakes import Stake
 from sec_filings_mcp.parse.submissions import Filing
-from sec_filings_mcp.tools.arguments import CompanyArg, FiledFromArg, FiledToArg, OffsetArg
+from sec_filings_mcp.tools.arguments import (
+    CompanyArg,
+    FiledFromArg,
+    FiledToArg,
+    OffsetArg,
+    check_window,
+)
 from sec_filings_mcp.tools.output import CompanyRef, Output, Page, Table, paginate, table
 from sec_filings_mcp.tools.registry import Toolset, services
 
@@ -21,6 +29,10 @@ toolset = Toolset()
 _MARKET = ("P", "S")
 _PURPOSE_CHARS = 300
 _MUST_REPORT = 5.0
+_FAR = 3
+_NEAR = timedelta(days=21)
+_ENOUGH = 2
+_ODD_SHOWN = 5
 
 Reports = Sequence[tuple[Filing, InsiderReport]]
 
@@ -69,8 +81,9 @@ async def get_insider_activity(
     show: Annotated[
         Literal["trades", "all_transactions", "holdings", "planned_sales"],
         Field(
-            description="trades: open-market purchases and sales only. all_transactions: also "
-            "grants, exercises, tax withholding, gifts. holdings: shares each insider owns after "
+            description="trades: open-market purchases and sales only, those of a day merged into "
+            "one row at their average price. all_transactions: every line, also grants, "
+            "exercises, tax withholding and gifts. holdings: shares each insider owns after "
             "their last report. planned_sales: Form 144 notices, filed before the sale."
         ),
     ] = "trades",
@@ -84,6 +97,7 @@ async def get_insider_activity(
     A price may be the weighted average of several trades: read_filing shows the footnotes. For
     institutions use get_13f_holders; for stakes above 5%, get_large_owners.
     """
+    check_window(filed_from, filed_to)
     tools = services(context)
     subject = await tools.companies.resolve(company)
     forms = ["144"] if show == "planned_sales" else ["3", "4", "5"]
@@ -125,7 +139,19 @@ async def get_insider_activity(
                 ],
             ),
             filings=page,
-            warnings=_not_structured(shown, len(notices)),
+            warnings=[
+                *_not_structured(shown, len(notices)),
+                *_odd_prices(
+                    (
+                        notice.issuer_cik,
+                        filing.accession,
+                        filing.filed,
+                        notice.value / notice.shares,
+                    )
+                    for filing, notice in notices
+                    if notice.value and notice.shares
+                ),
+            ],
         )  # fmt: skip
     reports = await tools.ownership.insider_reports(subject.cik, shown)
     by_person = all(any(i.cik == subject.cik for i in report.insiders) for _, report in reports)
@@ -143,6 +169,12 @@ async def get_insider_activity(
         warnings=[
             *_not_structured(shown, len(reports)),
             *_amendments(reports),
+            *_odd_prices(
+                (f"{report.issuer_cik} {line.security}", filing.accession, line.date, line.price)
+                for filing, report in reports
+                for line in report.positions
+                if line.price and line.date and line.code in _MARKET and not line.is_derivative
+            ),
             *(
                 []
                 if rows.rows
@@ -167,9 +199,8 @@ _NEXT = {
 def _transactions(reports: Reports, *, market_only: bool, show_issuer: bool) -> Table:
     rows = []
     for filing, report in reports:
-        for line in report.positions:
-            if not line.code or (market_only and line.code not in _MARKET):
-                continue
+        lines = [line for line in report.positions if line.code]
+        for line, trades in _by_day(lines) if market_only else ((line, 1) for line in lines):
             rows.append(
                 {
                     "date": line.date,
@@ -178,8 +209,9 @@ def _transactions(reports: Reports, *, market_only: bool, show_issuer: bool) -> 
                     "action": CODES.get(line.code, line.code),
                     "security": line.security,
                     "shares": line.shares,
-                    "price": line.price,
+                    "price": line.price if trades == 1 else _tidy(line.price, 4),
                     "value": _value(line),
+                    "trades": trades if trades > 1 else None,
                     "owned_after": line.owned_after,
                     "held": line.nature or None,
                     "exercise_price": line.exercise_price,
@@ -191,6 +223,26 @@ def _transactions(reports: Reports, *, market_only: bool, show_issuer: bool) -> 
                 }
             )
     return table(tuple(rows[0]) if rows else (), rows)
+
+
+def _by_day(lines: Iterable[Position]) -> list[tuple[Position, int]]:
+    """Merge an insider's trades of one day: a sale is often reported in a dozen parts."""
+    days: dict[tuple[Any, ...], list[Position]] = {}
+    for line in lines:
+        if line.code in _MARKET:
+            whole = line.shares is not None and line.price is not None and not line.is_derivative
+            key = (line.date, line.code, line.security, line.nature, None if whole else id(line))
+            days.setdefault(key, []).append(line)
+    return [(_merged(parts), len(parts)) for parts in days.values()]
+
+
+def _merged(parts: Sequence[Position]) -> Position:
+    if len(parts) == 1:
+        return parts[0]
+    shares = sum(part.shares or 0 for part in parts)
+    value = sum((part.shares or 0) * (part.price or 0) for part in parts)
+    # The parts run in order, so the last one has the final balance.
+    return replace(parts[-1], shares=_tidy(shares), price=value / shares if shares else 0)
 
 
 def _holdings(reports: Reports) -> Table:
@@ -278,8 +330,9 @@ def _value(line: Position) -> float | None:
     return _tidy(line.shares * line.price)
 
 
-def _tidy(value: Any) -> float:
-    return int(value) if value == int(value) else round(float(value), 2)
+def _tidy(value: Any, digits: int = 2) -> float:
+    rounded = round(float(value), digits)
+    return int(rounded) if rounded.is_integer() else rounded
 
 
 def _not_structured(filings: Sequence[Filing], read: int) -> list[str]:
@@ -289,6 +342,32 @@ def _not_structured(filings: Sequence[Filing], read: int) -> list[str]:
             "list_filings and open them with read_filing."
         ]
     return []
+
+
+def _odd_prices(prices: Iterable[tuple[str, str, date, float]]) -> list[str]:
+    """Point out prices, by security and filing, far from those of other trades of those days."""
+    by_security: dict[str, list[tuple[str, date, float]]] = {}
+    for security, accession, day, price in prices:
+        by_security.setdefault(security, []).append((accession, day, price))
+    odd = {}
+    for trades in by_security.values():
+        for accession, day, price in trades:
+            near = [
+                other
+                for its_filing, its_day, other in trades
+                if its_filing != accession and abs(its_day - day) <= _NEAR
+            ]
+            if len(near) < _ENOUGH:
+                continue
+            usual = median(near)
+            if not usual / _FAR < price < usual * _FAR:
+                odd[accession] = f"{accession} gives {price:,.2f} a share; others, {usual:,.2f}"
+    if not odd:
+        return []
+    return [
+        "Copied as filed, but unlike other trades of those weeks, by the filer's mistake or a "
+        f"stock split: {'; '.join(list(odd.values())[:_ODD_SHOWN])}."
+    ]
 
 
 def _amendments(reports: Reports) -> list[str]:
@@ -318,6 +397,7 @@ async def get_large_owners(
     For all institutional holders of any size use get_13f_holders; for directors and officers,
     get_insider_activity.
     """
+    check_window(filed_from, filed_to)
     tools = services(context)
     subject = await tools.companies.resolve(company)
     filings, is_all = await tools.ownership.filed(

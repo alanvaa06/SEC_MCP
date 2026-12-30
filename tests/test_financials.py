@@ -1,0 +1,147 @@
+"""Figures from XBRL, checked against the filings they come from."""
+
+import pytest
+
+from tests.conftest import Call
+from tests.helpers import record, records
+from tests.scenarios import APPLE_2025
+
+APPLE_2025_10Q3 = "0000320193-25-000073"
+
+
+async def test_annual_figures_of_apple(call: Call) -> None:
+    """As printed in the statements of operations and cash flows of the fiscal 2025 10-K."""
+    result = await call("annual")
+    values = result["values"]
+    assert values["columns"] == ["metric", "FY2025", "FY2024", "FY2023"]
+    expected = {
+        "revenue": (416_161_000_000, 391_035_000_000, 383_285_000_000),
+        "gross_profit": (195_201_000_000, 180_683_000_000, 169_148_000_000),
+        "operating_income": (133_050_000_000, 123_216_000_000, 114_301_000_000),
+        "net_income": (112_010_000_000, 93_736_000_000, 96_995_000_000),
+        "eps_diluted": (7.46, 6.08, 6.13),
+        "capital_expenditure": (12_715_000_000, 9_447_000_000, 10_959_000_000),
+    }
+    for metric, figures in expected.items():
+        row = record(values, metric=metric)
+        assert (row["FY2025"], row["FY2024"], row["FY2023"]) == figures, metric
+
+
+async def test_every_period_names_its_filing(call: Call) -> None:
+    result = await call("annual")
+    assert record(result["periods"], period="FY2025") == {
+        "period": "FY2025",
+        "start": "2024-09-29",
+        "end": "2025-09-27",
+        "accession": APPLE_2025,
+        "form": "10-K",
+        "filed": "2025-10-31",
+    }
+    assert result["currency"] == "USD"
+    assert result["concepts"]["revenue"] == "RevenueFromContractWithCustomerExcludingAssessedTax"
+
+
+async def test_fourth_quarter_is_computed_and_says_so(call: Call) -> None:
+    """No 10-Q covers it: it is the year less nine months. EPS does not subtract."""
+    result = await call("quarterly")
+    fourth = result["values"]["columns"][1]
+    assert fourth == "Q4 FY2025"
+    assert record(result["values"], metric="revenue")[fourth] == 102_466_000_000
+    assert record(result["values"], metric="eps_diluted")[fourth] is None
+    (note,) = [
+        row
+        for row in records(result["differences"])
+        if "revenue" in row["metric"] and fourth in row["period"]
+    ]
+    assert note["why"].startswith("computed: year to date minus")
+
+
+async def test_trailing_year_cites_the_latest_quarterly_report(call: Call) -> None:
+    result = await call("trailing")
+    (period,) = records(result["periods"])
+    assert (period["accession"], period["form"]) == (APPLE_2025_10Q3, "10-Q")
+    # Nine months of 2025, plus fiscal 2024, less nine months of 2024.
+    assert 313_695 + 391_035 - 296_105 == 408_625
+    revenue = record(result["values"], metric="revenue")
+    assert revenue[period["period"]] == 408_625_000_000
+
+
+async def test_as_of_returns_what_was_public_then(call: Call) -> None:
+    """NVIDIA split its shares ten for one in June 2024."""
+    before = await call("before_restated")
+    after = await call("split_adjusted")
+    assert record(before["values"], metric="eps_diluted")["FY2024"] == 11.93
+    assert record(after["values"], metric="eps_diluted")["FY2024"] == 1.19
+    assert record(before["values"], metric="net_income")["FY2024"] == 29_760_000_000
+    restated = record(after["differences"], metric="eps_diluted", period="FY2024")
+    assert restated["accession"] == "0001045810-25-000023"
+    assert max(row["filed"] for row in records(before["periods"])) <= "2024-03-31"
+
+
+async def test_foreign_company_reports_in_its_currency(call: Call) -> None:
+    result = await call("foreign")
+    assert result["currency"] == "TWD"
+    assert record(result["periods"], period="FY2025")["form"] == "20-F"
+    assert record(result["values"], metric="revenue")["FY2025"] == 3_809_054_300_000
+
+
+async def test_concept_history(call: Call) -> None:
+    result = await call("concept")
+    assert result["concept"] == "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"
+    assert result["unit"] == "USD"
+    row = record(result["values"], period="FY2025")
+    assert row["value"] == 12_715_000_000
+    assert (row["accession"], row["filed"], row["version"]) == (APPLE_2025, "2025-10-31", 1)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "net_sales", "concept"),
+    [
+        (
+            "statement",
+            [416_161_000_000, 391_035_000_000, 383_285_000_000],
+            "RevenueFromContractWithCustomerExcludingAssessedTax",
+        ),
+        (
+            "statement_from_2010",
+            [65_225_000_000, 42_905_000_000, 37_491_000_000],
+            "SalesRevenueNet",
+        ),
+    ],
+)
+async def test_statement_as_presented(
+    call: Call, scenario: str, net_sales: list[int], concept: str
+) -> None:
+    result = await call(scenario)
+    assert result["title"] == "CONSOLIDATED STATEMENTS OF OPERATIONS"
+    first = result["values"]["rows"][0]
+    assert first == ["Net sales", concept, *net_sales]
+
+
+async def test_statement_list(call: Call) -> None:
+    result = await call("statement_list")
+    assert record(result["reports"], report=5)["title"] == "CONSOLIDATED BALANCE SHEETS"
+    assert result["page"]["total"] == 70
+
+
+async def test_breakdown_lists_axes(call: Call) -> None:
+    axes = [row["axis"] for row in records((await call("segments"))["axes"])]
+    assert "us-gaap:StatementBusinessSegmentsAxis" in axes
+    assert "srt:ProductOrServiceAxis" in axes
+
+
+async def test_breakdown_adds_up_to_the_total(call: Call) -> None:
+    result = await call("revenue_by_product")
+    by_member = {row["member"]: row["12m to 2025-09-27"] for row in records(result["values"])}
+    assert by_member["iPhone"] == 209_586_000_000
+    assert by_member["Products"] + by_member["Services"] == by_member["(total)"]
+    assert by_member["(total)"] == 416_161_000_000
+
+
+async def test_screen_companies(call: Call) -> None:
+    result = await call("screen")
+    rows = records(result["companies"])
+    assert [row["ticker"] for row in rows] == ["WMT", "AMZN", "UNH", "AAPL", "CVS"]
+    apple = record(result["companies"], ticker="AAPL")
+    assert (apple["revenue"], apple["net_income"]) == (391_035_000_000, 93_736_000_000)
+    assert apple["end"] == "2024-09-28"
