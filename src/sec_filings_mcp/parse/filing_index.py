@@ -61,7 +61,7 @@ def parse_filing_index(body: bytes, accession: str, url: str) -> FilingIndex:
     facts = _facts(page)
     if "Filing Date" not in facts:
         raise NotFoundError(f"The SEC's page for {accession} has no filing on it: {url}")
-    form = _text(page.xpath("//*[@id='formName']")).partition(" - ")[0].removeprefix("Form ")
+    form = _text(page.findall(".//*[@id='formName']")).partition(" - ")[0].removeprefix("Form ")
     return FilingIndex(
         accession=accession,
         form=form.strip(),

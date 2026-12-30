@@ -10,11 +10,13 @@ from fastmcp import FastMCP
 from sec_filings_mcp.config import Settings
 from sec_filings_mcp.edgar.services import Services
 from sec_filings_mcp.sec.client import SecClient
-from sec_filings_mcp.tools import companies, filings
+from sec_filings_mcp.tools import companies, filings, financials, screening
 
 logger = logging.getLogger(__name__)
 
-TOOLSETS = {module.toolset.name: module.toolset for module in (companies, filings)}
+TOOLSETS = {
+    module.toolset.name: module.toolset for module in (companies, filings, financials, screening)
+}
 
 INSTRUCTIONS = """\
 Data straight from SEC EDGAR."""

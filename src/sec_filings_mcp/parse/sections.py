@@ -394,12 +394,12 @@ def _from_contents_links(
             "front", "Everything before the first", 0, offsets[starts[0]], "contents_link"
         )
         sections.append(front)
-    for number, (line, following) in enumerate(zip(starts, [*starts[1:], None], strict=True), 1):
-        title = entries[line]
+    for number, (first, following) in enumerate(zip(starts, [*starts[1:], None], strict=True), 1):
+        title = entries[first]
         id_ = _matching_item(title, vocabulary, used) or f"s{number}"
         used.add(id_)
         stop = end if following is None else offsets[following]
-        sections.append(Section(id_, title[:200], offsets[line], stop, "contents_link"))
+        sections.append(Section(id_, title[:200], offsets[first], stop, "contents_link"))
     return sections
 
 

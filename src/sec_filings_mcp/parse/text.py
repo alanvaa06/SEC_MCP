@@ -231,7 +231,8 @@ class _HtmlRenderer:
                 if not _PAGE_NUMBER.fullmatch(text) and _without_number(text) not in footers:
                     break
                 dropped.add(index)
-        new_index, kept = [], []
+        new_index: list[int] = []
+        kept: list[Line] = []
         for index, line in enumerate(self._lines):
             new_index.append(len(kept))
             if index not in dropped:

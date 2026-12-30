@@ -8,7 +8,7 @@ from pydantic import Field
 
 from sec_filings_mcp.edgar.companies import Company
 from sec_filings_mcp.errors import NotFoundError
-from sec_filings_mcp.parse.submissions import FilerHistory
+from sec_filings_mcp.parse.submissions import FilerHistory, Filing
 from sec_filings_mcp.tools.output import Output, Table, table
 from sec_filings_mcp.tools.registry import Toolset, services
 
@@ -104,7 +104,7 @@ def _profile(company: Company, history: FilerHistory) -> CompanyProfile:
     data = history.profile
     business = (data.get("addresses") or {}).get("business") or {}
     year_end = data.get("fiscalYearEnd") or ""
-    newest = {}
+    newest: dict[str, Filing] = {}
     for filing in history.filings:
         if filing.form in _PERIODIC:
             newest.setdefault(filing.form, filing)

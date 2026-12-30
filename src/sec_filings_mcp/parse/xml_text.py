@@ -56,7 +56,9 @@ def render_xml(body: bytes) -> tuple[TextDocument, list[Section]]:
 
 def _outline(element: etree._Element, depth: int, lines: list[Line]) -> None:
     text = " ".join((element.text or "").split())
-    attributes = " ".join(f"{etree.QName(k).localname}={v}" for k, v in element.attrib.items())
+    attributes = " ".join(
+        f"{etree.QName(str(k)).localname}={v!s}" for k, v in element.attrib.items()
+    )
     children = [child for child in element if isinstance(child.tag, str)]
     if not text and not attributes and not children:
         return

@@ -2,6 +2,8 @@
 
 from sec_filings_mcp.edgar.companies import Companies
 from sec_filings_mcp.edgar.filings import Filings
+from sec_filings_mcp.edgar.financials import FinancialData
+from sec_filings_mcp.edgar.screening import Screener
 from sec_filings_mcp.sec.client import SecClient
 
 
@@ -12,3 +14,5 @@ class Services:
         self.client = client
         self.companies = Companies(client)
         self.filings = Filings(client, self.companies)
+        self.financials = FinancialData(client, self.companies, self.filings)
+        self.screener = Screener(client, self.financials)
