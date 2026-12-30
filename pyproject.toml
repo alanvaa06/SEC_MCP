@@ -53,7 +53,7 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "A", "C4", "SIM", "RUF", "PT", "PTH", "TID", "ASYNC", "S", "PL", "D1"]
 ignore = [
-    "PLR0913",  # MCP tools expose their inputs as flat, typed parameters
+    "PLR0913", "PLR0917",  # MCP tools expose their inputs as flat, typed parameters
     "PLR2004",  # thresholds are explained where they are used
     "RUF001", "RUF002", "RUF003",  # filings use typographic quotes and dashes
     "D105", "D107",

@@ -1,0 +1,92 @@
+"""Shapes that tool results share: small, typed, and without empty fields."""
+
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import date
+from typing import Any, TypeVar
+
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
+
+from sec_filings_mcp.edgar.companies import Company
+from sec_filings_mcp.edgar.filings import OpenFiling
+from sec_filings_mcp.parse.identifiers import index_url
+
+T = TypeVar("T")
+
+
+class Output(BaseModel):
+    """A result that leaves out what it has nothing to say about."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_serializer(mode="wrap")
+    def _without_empty_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return {
+            name: value for name, value in handler(self).items() if value not in (None, "", [], {})
+        }
+
+
+class Table(Output):
+    """Rows under shared column names; null means the filing did not report the value."""
+
+    columns: list[str]
+    rows: list[list[Any]] = Field(default_factory=list)
+
+
+class CompanyRef(Output):
+    """Which filer the result is about."""
+
+    cik: str
+    name: str
+    tickers: list[str] = Field(default_factory=list)
+
+    @classmethod
+    def of(cls, company: Company) -> "CompanyRef":
+        """Describe a filer briefly."""
+        return cls(cik=company.cik, name=company.name, tickers=list(company.tickers[:4]))
+
+
+class FilingSource(Output):
+    """The filing a figure or passage comes from."""
+
+    accession: str
+    form: str
+    filed: date
+    period: date | None = None
+    url: str
+
+    @classmethod
+    def of(cls, filing: OpenFiling) -> "FilingSource":
+        """Describe an open filing."""
+        index = filing.index
+        return cls(
+            accession=index.accession,
+            form=index.form,
+            filed=index.filed,
+            period=index.period,
+            url=filing.url,
+        )
+
+
+class Page(Output):
+    """Where a list stands: pass `next_offset` as `offset` to go on."""
+
+    total: int
+    next_offset: int | None = None
+
+
+def paginate(items: Sequence[T], offset: int, limit: int) -> tuple[Sequence[T], Page]:
+    """Cut one page out of a list."""
+    end = offset + limit
+    return items[offset:end], Page(total=len(items), next_offset=end if end < len(items) else None)
+
+
+def table(columns: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> Table:
+    """Build a table, dropping columns that are empty in every row."""
+    rows = list(rows)
+    used = [name for name in columns if any(row.get(name) not in (None, "") for row in rows)]
+    return Table(columns=used, rows=[[row.get(name) for name in used] for row in rows])
+
+
+def source_url(cik: str, accession: str) -> str:
+    """Return the page where a person can check a figure."""
+    return index_url(cik, accession)

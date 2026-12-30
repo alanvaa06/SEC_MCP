@@ -6,6 +6,7 @@ parentheses joined to their number. Hidden XBRL blocks, page numbers and running
 """
 
 import re
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
@@ -35,6 +36,8 @@ _PAGE_BREAK = re.compile(r"(?:page-)?break-(?:before|after)\s*:\s*(?:always|page
 _BOLD = re.compile(r"font-weight\s*:\s*(?:bold|[6-9]00)", re.I)
 _SPACES = re.compile(r"[\s\u200b\ufeff]+")
 _PAGE_NUMBER = re.compile(r"(?:page\s+)?[-–—(\s]*(?:[A-Z]-?)?\d{1,3}[-–—)\s]*|[ivxl]{1,6}", re.I)
+_EDGE_NUMBER = re.compile(r"^\d{1,3}(?=\s*\|)|(?<=[|\s])\d{1,3}$")
+_FOOTER_PAGES = 4
 _CONTENTS_LINK = re.compile(r"(?:back to |return to )?(?:table of )?contents", re.I)
 _CLOSES_PREVIOUS = re.compile(r"[)%\]]+%?")
 _OPENS_NEXT = re.compile(r"[$€£¥(]+|\(?[A-Z]{0,3}\$\(?")
@@ -203,6 +206,15 @@ class _HtmlRenderer:
             self._lines.append(Line(text, self._bold_chars >= len(text) * 0.8, self._link))
         self._parts, self._bold_chars, self._link = [], 0, None
 
+    def _running_lines(self) -> set[str]:
+        """Find footers: lines at the bottom of many pages that differ only in page number."""
+        seen = Counter(
+            _without_number(self._lines[index].text)
+            for position in self._breaks
+            for index in _just_before(position, len(self._lines))
+        )
+        return {text for text, times in seen.items() if "#" in text and times >= _FOOTER_PAGES}
+
     def _without_page_furniture(self) -> TextDocument:
         """Drop page numbers beside page breaks and links back to the contents page."""
         dropped = {
@@ -210,12 +222,15 @@ class _HtmlRenderer:
             for index, line in enumerate(self._lines)
             if line.link_target and _CONTENTS_LINK.fullmatch(line.text)
         }
+        footers = self._running_lines()
         for position in self._breaks:
-            for index in _neighbours(position, len(self._lines)):
-                if index not in dropped:
-                    if _PAGE_NUMBER.fullmatch(self._lines[index].text):
-                        dropped.add(index)
+            for index in _just_before(position, len(self._lines)):
+                if index in dropped:
+                    continue
+                text = self._lines[index].text
+                if not _PAGE_NUMBER.fullmatch(text) and _without_number(text) not in footers:
                     break
+                dropped.add(index)
         new_index, kept = [], []
         for index, line in enumerate(self._lines):
             new_index.append(len(kept))
@@ -225,6 +240,10 @@ class _HtmlRenderer:
         return TextDocument(kept, {name: new_index[at] for name, at in self._anchors.items()})
 
 
-def _neighbours(position: int, count: int) -> Iterator[int]:
-    """Yield the few lines just before a page break, nearest first."""
+def _just_before(position: int, count: int) -> Iterator[int]:
+    """Yield the last few lines of a page, from the bottom up."""
     yield from (index for index in range(position - 1, position - 4, -1) if 0 <= index < count)
+
+
+def _without_number(text: str) -> str:
+    return _EDGE_NUMBER.sub("#", text)

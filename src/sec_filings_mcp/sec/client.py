@@ -7,6 +7,7 @@ import random
 import re
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
@@ -30,11 +31,29 @@ MINUTES_10 = 600.0
 HOURS_6 = 21_600.0
 DAYS_1 = 86_400.0
 
-_MAX_ATTEMPTS = 5
 _MAX_BODY_BYTES = 80_000_000
 _MAX_REDIRECTS = 3
+_DOWNLOAD_ATTEMPTS = 3
 _THROTTLED = re.compile(rb"Request Rate Threshold Exceeded|Undeclared Automated Tool", re.I)
 _THROTTLE_PAUSE_SECONDS = 30.0
+
+
+@dataclass(frozen=True, slots=True)
+class _Patience:
+    """How often to try again, and how long to wait in between."""
+
+    attempts: int
+    first_pause: float
+    growth: float
+
+    def pause(self, attempt: int) -> float:
+        jitter = random.uniform(0.7, 1.3)  # noqa: S311
+        return self.first_pause * self.growth ** (attempt - 1) * jitter
+
+
+_USUAL = _Patience(attempts=5, first_pause=0.8, growth=2.0)
+# Full-text search fails at random in about four requests of ten, and at once when it does.
+_FOR_SEARCH = _Patience(attempts=12, first_pause=0.2, growth=1.25)
 
 
 class SecClient:
@@ -107,7 +126,7 @@ class SecClient:
                 self.bulk_dir.mkdir(parents=True, exist_ok=True)
                 partial = target.with_suffix(f".{random.getrandbits(48):x}.part")
                 try:
-                    await self._stream_to(url, partial)
+                    await self._download_to(url, partial)
                     partial.replace(target)
                 finally:
                     partial.unlink(missing_ok=True)
@@ -121,9 +140,10 @@ class SecClient:
 
     async def _fetch(self, url: str) -> bytes:
         failure = ""
-        for attempt in range(_MAX_ATTEMPTS):
+        patience = _FOR_SEARCH if urlsplit(url).netloc == "efts.sec.gov" else _USUAL
+        for attempt in range(patience.attempts):
             if attempt:
-                await asyncio.sleep(0.4 * 2**attempt * random.uniform(0.7, 1.3))  # noqa: S311
+                await asyncio.sleep(patience.pause(attempt))
             try:
                 status, body, headers = await self._request(url)
             except httpx2.TransportError as error:
@@ -168,11 +188,22 @@ class SecClient:
                 return response.status_code, bytes(body), response.headers
         raise UpstreamError(f"{url} redirected too many times.")
 
+    async def _download_to(self, url: str, path: Path) -> None:
+        for attempt in range(1, _DOWNLOAD_ATTEMPTS + 1):
+            try:
+                return await self._stream_to(url, path)
+            except UpstreamError:
+                if attempt == _DOWNLOAD_ATTEMPTS:
+                    raise
+                await asyncio.sleep(_USUAL.pause(attempt))
+
     async def _stream_to(self, url: str, path: Path) -> None:
         _require_sec_host(url)
         await self._limiter.acquire()
         try:
             async with self._http.stream("GET", url) as response:
+                if response.status_code == httpx2.codes.NOT_FOUND:
+                    raise NotFoundError(f"The SEC has nothing at {url}")
                 if response.status_code != httpx2.codes.OK:
                     raise UpstreamError(f"The SEC answered HTTP {response.status_code} for {url}.")
                 with path.open("wb") as file:

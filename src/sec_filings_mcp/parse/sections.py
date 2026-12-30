@@ -13,7 +13,7 @@ from typing import Literal
 
 from sec_filings_mcp.parse.text import Line, TextDocument
 
-FoundBy = Literal["item_heading", "contents_link", "whole_document"]
+FoundBy = Literal["item_heading", "contents_link", "xml_element", "whole_document"]
 
 
 @dataclass(frozen=True, slots=True)
