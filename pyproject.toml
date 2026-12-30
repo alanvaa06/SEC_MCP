@@ -20,6 +20,7 @@ dependencies = [
     "httpx2>=2.18,<3",
     "lxml>=6.1,<7",
     "pydantic>=2.12,<3",
+    "tzdata>=2025.2; sys_platform == 'win32'",
 ]
 
 [project.scripts]
