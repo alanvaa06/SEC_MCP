@@ -3,16 +3,20 @@
 import asyncio
 import re
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastmcp import Context
 from pydantic import Field
 
-from sec_filings_mcp.edgar.screening import Observation, ingredients
+from sec_filings_mcp.edgar.market import LAST_IFRS_YEAR, Observation
+from sec_filings_mcp.edgar.screening import Peers, ingredients
 from sec_filings_mcp.edgar.services import Services
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
+from sec_filings_mcp.parse.facts import PROXY_FORMS
 from sec_filings_mcp.parse.metrics import BY_NAME, METRICS, RATIOS
+from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.tools.arguments import ManyArg, OffsetArg
 from sec_filings_mcp.tools.output import Output, Page, Table, paginate, table
 from sec_filings_mcp.tools.registry import Toolset, services
@@ -24,15 +28,23 @@ _ANNUAL_REPORTS_ARE_IN = 4
 """By April most companies have filed their report for the year before."""
 
 _COMPUTED = (
-    "`computed` names figures that no filing states for the quarter alone: they are the year to "
-    "date less what came before it. A restatement in between can distort them. Per-share figures "
-    "cannot be derived like that and stay null."
+    "`computed` names figures that no filing states: sums of other lines, given in `concepts`, and "
+    "quarters worked out as the year to date less what came before, which a restatement in between "
+    "can distort. Per-share figures cannot be derived like that and stay null."
+)
+_BY_DECEMBER = (
+    "Companies whose fiscal year ends at another time of the year are ranked and filtered by their "
+    "balance of around December 31, and shown with that of the end of their fiscal year."
+)
+_NO_IFRS = (
+    "Most foreign companies are missing: the SEC's tables of all companies have left out those "
+    "that report under IFRS since 2021. Name them in `companies` to include them."
 )
 _FROM_THE_START_OF_THE_YEAR = {
     name
     for metric in METRICS
     if metric.group == "cash_flow"
-    for name in (metric.name, *(f"us-gaap:{concept}" for concept in metric.concepts))
+    for name in (metric.name, *(f"us-gaap:{concept}" for concept in metric.mentions))
 }
 
 Values = Mapping[str, Mapping[str, Observation]]
@@ -53,7 +65,7 @@ class ScreenResult(Output):
     currency: str
     companies: Table = Field(
         description="`end` is the last day of the company's own period; `accession` and `filed` "
-        "are of the filing the first metric comes from."
+        "are of the filing the first metric comes from, `other_sources` of the rest."
     )
     concepts: dict[str, str] = Field(description="How often each XBRL concept was the source.")
     page: Page
@@ -79,8 +91,9 @@ async def screen_companies(
     period: Annotated[
         str | None,
         Field(
-            description="Calendar year (2025) or quarter (2025Q3) that the companies' own periods "
-            "fall in. Default: the last year most have reported.",
+            description="Calendar year (2025) or quarter (2025Q3) that holds most of the "
+            "companies' own: 2025 takes fiscal years ended from June 30, 2025 to June 29, 2026. "
+            "Default: the last year most have reported.",
             pattern=r"^\d{4}(Q[1-4])?$",
         ),
     ] = None,
@@ -128,24 +141,42 @@ async def screen_companies(
     )
     if peers:
         entity_names = {peer.cik: peer.name for peer in peers}
-        values = await tools.screener.values_of(entity_names, every, period, currency)
+        found = await tools.screener.values_of(entity_names, every, period, currency)
+        values = found.values
     else:
         values, entity_names = await tools.screener.values(every, period, currency)
+        found = Peers(values)
+    others = {cik: own for cik, own in found.currencies.items() if own != currency}
     if not any(values[name] for name in every):
         raise NotFoundError(
             f"No company reports {', '.join(every)} in {currency} for {period}. Check the period; "
-            "quarters exist only for metrics that companies report by quarter, not year to date."
+            "quarters exist only for metrics that companies report by quarter, not year to date. "
+            f"{_in_other_currencies(others, entity_names)}"
         )
+    has_other_balances = any(one.is_provisional for t in values.values() for one in t.values())
     candidates = {peer.cik for peer in peers} or set(values[key])
     if industry is not None:
         candidates &= industry
-    chosen = [cik for cik in candidates if _passes(cik, limits, values)]
-    chosen.sort(key=lambda cik: _rank(cik, values[key], order))
-    shown, page = paginate(chosen, offset, limit)
+    while True:
+        chosen = [cik for cik in candidates if _passes(cik, limits, values)]
+        chosen.sort(key=lambda cik: _rank(cik, values[key], order))
+        shown, page = paginate(chosen, offset, limit)
+        filings = await _filings(tools, shown)
+        dubious = [cik for cik in shown if not peers and _is_dubious(cik, values, filings[cik])]
+        if not dubious:
+            break
+        better = await tools.screener.values_of(dubious, every, period, currency)
+        values = {
+            name: _replaced(known, better.values[name], dubious) for name, known in values.items()
+        }
     rows = await asyncio.gather(
-        *(_row(tools, cik, every, values, entity_names, names[0]) for cik in shown)
+        *(_row(tools, cik, every, values, entity_names, filings[cik]) for cik in shown)
     )
-    without = [c for c in chosen if peers and all(c not in values[n] for n in names)]
+    without = [
+        c for c in chosen
+        if peers and c not in others and not found.gaps.get(c)
+        and all(c not in values[n] for n in names)
+    ]  # fmt: skip
     absent = [entity_names[cik] for cik in without]
     notes = await asyncio.gather(*(tools.companies.succession_note(cik) for cik in without[:3]))
     return ScreenResult(
@@ -162,6 +193,7 @@ async def screen_companies(
                 "industry",
                 "accession",
                 "filed",
+                "other_sources",
             ),
             rows,
         ),
@@ -170,9 +202,17 @@ async def screen_companies(
         warnings=[
             "Figures are as tagged by each company, mistakes included: check an outlier in its "
             "filing.",
+            *([_BY_DECEMBER] if has_other_balances and not peers else []),
             *([_only_first_quarters(partial, values)] if partial else []),
             *([_COMPUTED] if any(row.get("computed") for row in rows) else []),
             *([f"No data for {period}: {', '.join(absent)}."] if absent else []),
+            *filter(None, [_in_other_currencies(others, entity_names)]),
+            *(
+                f"Not computed: {metric} of {entity_names[cik]}. Reason: {reason}."
+                for cik in shown
+                for metric, reason in found.gaps.get(cik, {}).items()
+            ),
+            *([] if peers or int(period[:4]) <= LAST_IFRS_YEAR else [_NO_IFRS]),
             *filter(None, notes),
         ],
     )
@@ -236,32 +276,68 @@ def _rank(cik: str, values: Mapping[str, Observation], order: str) -> tuple[bool
     return False, -found.value if order == "highest" else found.value
 
 
+async def _filings(tools: Services, ciks: Sequence[str]) -> dict[str, dict[str, Filing]]:
+    histories = await asyncio.gather(*(tools.companies.history(cik) for cik in ciks))
+    return {
+        cik: {filing.accession: filing for filing in history.filings}
+        for cik, history in zip(ciks, histories, strict=True)
+    }
+
+
+def _is_dubious(cik: str, values: Values, filings: Mapping[str, Filing]) -> bool:
+    """Recognize figures of another day, or repeated, often rounded, in a proxy statement."""
+    for found in (metric[cik] for metric in values.values() if cik in metric):
+        filing = filings.get(found.accession)
+        if found.is_provisional or (filing and filing.form.startswith(PROXY_FORMS)):
+            return True
+    return False
+
+
+def _replaced(
+    table: Mapping[str, Observation], better: Mapping[str, Observation], ciks: Sequence[str]
+) -> dict[str, Observation]:
+    return {cik: one for cik, one in table.items() if cik not in ciks} | dict(better)
+
+
 async def _row(
     tools: Services,
     cik: str,
     names: Sequence[str],
     values: Values,
     entity_names: Mapping[str, str],
-    main: str,
+    filings: Mapping[str, Filing],
 ) -> dict[str, Any]:
-    found = values[main].get(cik) or next(
-        (values[name][cik] for name in names if cik in values[name]), None
-    )
-    row: dict[str, Any] = {"company": entity_names.get(cik), "cik": cik}
-    for name in names:
-        if cik in values[name]:
-            row[name] = values[name][cik].value
-    row["computed"] = ", ".join(n for n in names if cik in values[n] and values[n][cik].is_computed)
-    history = await tools.companies.history(cik)
-    tickers = history.profile.get("tickers") or []
-    row["ticker"] = tickers[0] if tickers else None
-    row["industry"] = history.profile.get("sicDescription")
-    if found:
-        row["end"], row["accession"] = found.end, found.accession
-        row["filed"] = next(
-            (f.filed for f in history.filings if f.accession == found.accession), None
-        )
+    found = {name: values[name][cik] for name in names if cik in values[name]}
+    profile = (await tools.companies.history(cik)).profile
+    row: dict[str, Any] = {
+        "company": entity_names.get(cik),
+        "ticker": next(iter(profile.get("tickers") or []), None),
+        "cik": cik,
+        **{name: one.value for name, one in found.items()},
+        "computed": ", ".join(name for name, one in found.items() if one.is_computed),
+        "industry": profile.get("sicDescription"),
+    }
+    if not found:
+        return row
+    by_filing: dict[str, list[str]] = {}
+    for name, one in found.items():
+        by_filing.setdefault(one.accession, []).append(name)
+    (main, _), *others = by_filing.items()
+    row["end"], row["accession"] = next(iter(found.values())).end, main
+    if main in filings:
+        row["filed"] = filings[main].filed
+    else:
+        with suppress(NotFoundError):
+            row["filed"] = (await tools.filings.open(main)).index.filed
+    row["other_sources"] = "; ".join(f"{', '.join(of)}: {filing}" for filing, of in others)
     return row
+
+
+def _in_other_currencies(currencies: Mapping[str, str], names: Mapping[str, str]) -> str:
+    if not currencies:
+        return ""
+    listed = ", ".join(f"{names[cik]} in {currency}" for cik, currency in currencies.items())
+    return f"Reported in another currency: {listed}. Pass it as `currency` to see them."
 
 
 def _sources(values: Mapping[str, Observation]) -> str:

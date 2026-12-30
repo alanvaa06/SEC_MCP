@@ -1,14 +1,31 @@
 """Financial metrics that compare across companies, each traced to the concepts behind it.
 
-Companies tag the same line of a statement with different concepts, and change them over the
-years. Each metric lists the concepts that carry it, most specific first; every period uses the
-first one the company reported, and the result says which.
+Companies tag the same line of a statement with different concepts, change them over the years,
+and at times report only the parts of a total. So each metric lists its sources in order of trust,
+one to a line; every period uses the first one the company reported, and the result says which.
+
+A source is a sum of XBRL concepts, or of other metrics, in this notation:
+
+    Assets              the concept; without a prefix it is of the us-gaap taxonomy
+    Cost -Rebate?       a sum: `-` subtracts, `?` marks a part that may be missing
+    A|B                 the first of these that is reported
+    A,B                 the largest of these
+    Total >Part         only if the total is not clearly smaller than this part of it
+    Fees !Other         only if the other one is not reported
+    =Costs Income       only as a check: if one of the metric's own concepts reports the same
+                        amount, it is that one
+
+An indented line continues the one above it.
 """
 
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Literal
+from functools import cached_property
+from textwrap import dedent
+from typing import Literal, Protocol, Self, TypeVar
 
 Group = Literal["income", "balance", "cash_flow", "industry"]
 Unit = Literal["currency", "currency/shares", "shares"]
@@ -22,145 +39,420 @@ class Kind(StrEnum):
     AVERAGE = "average"
 
 
+class Amount(Protocol):
+    """Anything reported for a period that has a value."""
+
+    @property
+    def value(self) -> float:
+        """The amount itself."""
+
+
+A = TypeVar("A", bound=Amount)
+
+
+class UnknownAmountError(Exception):
+    """An amount that the company reported but that cannot be told for the period."""
+
+
 @dataclass(frozen=True, slots=True)
+class Part:
+    """One term of a source: a concept or metric, or a choice between several."""
+
+    names: tuple[str, ...]
+    sign: int = 1
+    is_optional: bool = False
+    is_largest: bool = False
+    """True to take the largest of the names, not the first."""
+
+    @classmethod
+    def parse(cls, text: str) -> Self:
+        """Read one word of a source."""
+        names = text.lstrip("-").rstrip("?")
+        return cls(
+            tuple(re.split("[|,]", names)),
+            -1 if text.startswith("-") else 1,
+            text.endswith("?"),
+            "," in names,
+        )
+
+    def find(self, amount: Callable[[str], A | None]) -> A | None:
+        """Return what is reported for this part."""
+        found = (amount(name) for name in self.names)
+        if self.is_largest:
+            return max(filter(None, found), key=lambda one: one.value, default=None)
+        return next(filter(None, found), None)
+
+    def look(self, amount: Callable[[str], A | None]) -> A | None:
+        """Return what is reported, to compare with: an amount that cannot be told is no help."""
+        with suppress(UnknownAmountError):
+            return self.find(amount)
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """One way to find a metric."""
+
+    parts: tuple[Part, ...]
+    at_least: tuple[Part, ...] = ()
+    without: tuple[Part, ...] = ()
+    is_check: bool = False
+
+    @classmethod
+    def parse(cls, line: str) -> Self:
+        """Read a line of a metric's definition."""
+        words = line.lstrip("=").split()
+        return cls(
+            tuple(Part.parse(word) for word in words if word[0] not in ">!"),
+            tuple(Part.parse(word[1:]) for word in words if word[0] == ">"),
+            tuple(Part.parse(word[1:]) for word in words if word[0] == "!"),
+            line.startswith("="),
+        )
+
+    def terms(self, amount: Callable[[str], A | None]) -> list[tuple[int, A]]:
+        """Return the amounts to add up, with their signs; none if the source does not apply."""
+        found: list[tuple[int, A]] = []
+        for part in self.parts:
+            one = part.find(amount)
+            if one is None:
+                if part.is_optional:
+                    continue
+                return []
+            # Companies may tag one amount with two concepts, such as a loan that is all current.
+            if part.is_optional and any(one.value == other.value for _, other in found):
+                continue
+            found.append((part.sign, one))
+        others = (part.look(amount) for part in self.without)
+        if any(other and other.value for other in others):
+            return []
+        total = add_up(found)
+        for part in self.at_least:
+            other = part.look(amount)
+            if other and total < other.value - _TOLERANCE * abs(other.value):
+                return []
+        return found
+
+
+@dataclass(frozen=True)
 class Metric:
-    """A line of the financial statements and the concepts that report it."""
+    """A line of the financial statements and where to find it."""
 
     name: str
     group: Group
-    concepts: tuple[str, ...]
+    sources: tuple[Source, ...]
     kind: Kind = Kind.FLOW
     unit: Unit = "currency"
-    formulas: tuple[tuple[str, ...], ...] = ()
-    """Ways to compute it when it is not reported: signed names of metrics or concepts."""
     key: bool = False
-    rivals: int = 0
-    """How many of the first concepts may hold only part of the total: the largest one counts."""
+
+    @classmethod
+    def of(cls, concept: str, kind: Kind, unit: Unit = "currency") -> Self:
+        """Treat a bare XBRL concept as a metric."""
+        return cls(concept, "income", (Source((Part((concept,)),)),), kind, unit)
+
+    @cached_property
+    def mentions(self) -> tuple[str, ...]:
+        """Every concept and metric that the sources name."""
+        parts = (part for s in self.sources for part in (*s.parts, *s.at_least, *s.without))
+        return tuple(dict.fromkeys(name for part in parts for name in part.names))
+
+    @cached_property
+    def concepts(self) -> tuple[str, ...]:
+        """The concepts that report the metric by themselves, best first."""
+        single = [source.parts[0].names for source in self.sources if len(source.parts) == 1]
+        return tuple(dict.fromkeys(name for names in single for name in names))
+
+    def find(self, amount: Callable[[str], A | None]) -> list[tuple[int, A]]:
+        """Return the amounts that make the metric up, with their signs, from the first source.
+
+        `amount` returns what is reported under the name of a concept or of another metric.
+        """
+        for source in self.sources:
+            if not source.is_check:
+                terms = source.terms(amount)
+                if len(terms) > 1 and (same := self._reported_as(add_up(terms), amount)):
+                    return [(1, same)]
+                if terms:
+                    return terms
+                continue
+            with suppress(UnknownAmountError):
+                terms = source.terms(amount)
+                if terms and (same := self._reported_as(add_up(terms), amount)):
+                    return [(1, same)]
+        return []
+
+    def _reported_as(self, total: float, amount: Callable[[str], A | None]) -> A | None:
+        for name in self.concepts:
+            one = Part((name,)).look(amount)
+            if one and abs(one.value - total) <= _ROUNDING * abs(total):
+                return one
+        return None
+
+
+def add_up(terms: list[tuple[int, A]]) -> float:
+    """Return the sum of signed amounts."""
+    return sum(sign * one.value for sign, one in terms)
+
+
+def describe(terms: Iterable[tuple[int, str]]) -> str:
+    """Write a sum of concepts out: `Assets - Liabilities`."""
+    signs: dict[str, int] = {}
+    for sign, concept in terms:
+        signs.setdefault(concept.removeprefix("us-gaap:"), sign)
+    parts = (f"{'-' if sign < 0 else '+'} {concept}" for concept, sign in signs.items())
+    return " ".join(parts).removeprefix("+ ")
+
+
+def costs_left_out(gross: float, value: Callable[[str], float | None]) -> float | None:
+    """Tell whether a computed gross profit leaves out costs of doing business.
+
+    Some companies tag as cost of revenue one of several lines that make it up: a restaurant chain
+    its food, but not its staff. Returns the share of revenue that went to such other costs if it
+    is large, else None. `value` returns another metric of the same period.
+    """
+    revenue, profit = value("revenue"), value("operating_income")
+    if profit is None:
+        profit = value("pretax_income")
+    if not revenue or profit is None:
+        return None
+    below = ("selling_general_admin", "research_and_development", "depreciation_amortization")
+    elsewhere = gross - profit - sum(value(name) or 0 for name in below)
+    return elsewhere / revenue if elsewhere > _MOST_LEFT_OUT * revenue else None
+
+
+_TOLERANCE = 0.05
+_ROUNDING = 0.0005
+_MOST_LEFT_OUT = 1 / 3
 
 
 def _metric(
-    name: str, group: Group, concepts: str, kind: Kind = Kind.FLOW, unit: Unit = "currency",
-    formulas: tuple[str, ...] = (), *, key: bool = False, rivals: int = 0,
+    name: str, group: Group, sources: str, kind: Kind = Kind.FLOW, unit: Unit = "currency",
+    *, key: bool = False,
 ) -> Metric:  # fmt: skip
-    return Metric(
-        name, group, tuple(concepts.split()), kind, unit,
-        tuple(tuple(formula.split()) for formula in formulas), key, rivals,
-    )  # fmt: skip
+    lines = dedent(sources).replace("\n ", " ").strip().splitlines()
+    return Metric(name, group, tuple(map(Source.parse, lines)), kind, unit, key)
 
 
 _STOCK, _AVERAGE = Kind.STOCK, Kind.AVERAGE
+_PRETAX = "IncomeLossFromContinuingOperationsBeforeIncomeTaxes"
+_CURRENT_PART = (
+    "LongTermDebtCurrent|LongTermDebtAndCapitalLeaseObligationsCurrent|SeniorNotesCurrent"
+)
+_CURRENT_CONVERTIBLE = "ConvertibleDebtCurrent|ConvertibleNotesPayableCurrent"
+_REDEEMABLE = (
+    "-TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterests"
+    "|TemporaryEquityCarryingAmountAttributableToParent? "
+    "-RedeemableNoncontrollingInterestEquityCarryingAmount"
+    "|RedeemableNoncontrollingInterestEquityPreferredCarryingAmount"
+    "|RedeemableNoncontrollingInterestEquityCommonCarryingAmount"
+    "|RedeemableNoncontrollingInterestEquityOtherCarryingAmount?"
+)
+_DEPRECIATION = (
+    "DepreciationDepletionAndAmortization,DepreciationAmortizationAndAccretionNet,"
+    "DepreciationAndAmortization,OtherDepreciationAndAmortization"
+)
+_AMORTIZATION = "AdjustmentForAmortization|AmortizationOfIntangibleAssets"
+_WELLS = (
+    "PaymentsToAcquireOilAndGasPropertyAndEquipment|PaymentsToExploreAndDevelopOilAndGasProperties"
+)
+_IFRS_WITH_IMPAIRMENT = (
+    "ifrs-full:AdjustmentsForDepreciationAndAmortisationExpenseAndImpairmentLoss"
+    "ReversalOfImpairmentLossRecognisedInProfitOrLoss"
+)
+_IFRS_ALL_FIXED_ASSETS = (
+    "ifrs-full:PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwill"
+    "InvestmentPropertyAndOtherNoncurrentAssets"
+)
+_IFRS_ACQUISITIONS = (
+    "ifrs-full:CashFlowsUsedInObtainingControlOfSubsidiariesOrOtherBusinesses"
+    "ClassifiedAsInvestingActivities"
+)
+_IFRS_CREDIT_LOSS = (
+    "ifrs-full:ImpairmentLossImpairmentGainAndReversalOfImpairmentLossDetermined"
+    "InAccordanceWithIFRS9"
+)
 
 METRICS: tuple[Metric, ...] = (
     _metric(
         "revenue",
         "income",
-        "Revenues RevenueFromContractWithCustomerExcludingAssessedTax SalesRevenueNet "
-        "RegulatedAndUnregulatedOperatingRevenue ElectricUtilityRevenue RealEstateRevenueNet "
-        "HealthCareOrganizationRevenue OilAndGasRevenue SalesRevenueGoodsNet "
-        "SalesRevenueServicesNet ifrs-full:Revenue ifrs-full:RevenueFromContractsWithCustomers "
-        "RevenueFromContractWithCustomerIncludingAssessedTax RevenuesNetOfInterestExpense "
-        "GrossInvestmentIncomeOperating",
-        formulas=("InterestIncomeExpenseNet NoninterestIncome",),
+        """
+        =CostsAndExpenses OperatingIncomeLoss
+        =GrossProfit CostOfRevenue|CostOfGoodsAndServicesSold|CostOfGoodsSold
+        InterestIncomeExpenseNet NoninterestIncome
+        RevenuesNetOfInterestExpense
+        Revenues >RevenueFromContractWithCustomerExcludingAssessedTax >SalesRevenueNet
+        RegulatedAndUnregulatedOperatingRevenue
+        RegulatedOperatingRevenue|RegulatedOperatingRevenueWater
+            >RevenueFromContractWithCustomerExcludingAssessedTax
+        RevenueFromContractWithCustomerExcludingAssessedTax >InterestIncomeExpenseNet
+        SalesRevenueNet
+        RevenueFromContractWithCustomerIncludingAssessedTax >InterestIncomeExpenseNet
+        ElectricUtilityRevenue
+        RealEstateRevenueNet
+        HealthCareOrganizationRevenue
+        OilAndGasRevenue
+        SalesRevenueGoodsNet? SalesRevenueServicesNet?
+        ifrs-full:Revenue >ifrs-full:InsuranceRevenue
+        ifrs-full:RevenueFromContractsWithCustomers >ifrs-full:InterestRevenueExpense
+            >ifrs-full:InsuranceRevenue
+        ifrs-full:RevenueFromSaleOfGoods
+        ifrs-full:RevenueAndOperatingIncome
+        GrossInvestmentIncomeOperating
+        OperatingLeaseLeaseIncome !ResearchAndDevelopmentExpense
+        """,
         key=True,
-        rivals=12,
     ),
     _metric(
         "cost_of_revenue",
         "income",
-        "CostOfRevenue CostOfGoodsAndServicesSold CostOfGoodsSold CostOfServices "
-        "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization "
-        "ifrs-full:CostOfSales",
+        """
+        CostOfRevenue
+        CostOfGoodsAndServicesSold
+        CostOfGoodsSold
+        CostOfServices
+        CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization
+        ifrs-full:CostOfSales
+        """,
     ),
     _metric(
         "gross_profit",
         "income",
-        "GrossProfit ifrs-full:GrossProfit",
-        formulas=("revenue -cost_of_revenue",),
+        """
+        GrossProfit
+        ifrs-full:GrossProfit
+        revenue -cost_of_revenue !PolicyholderBenefitsAndClaimsIncurredNet !ExplorationExpense
+        """,
         key=True,
     ),
     _metric(
         "research_and_development",
         "income",
-        "ResearchAndDevelopmentExpense "
-        "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost "
-        "ResearchAndDevelopmentExpenseSoftwareExcludingAcquiredInProcessCost "
-        "ifrs-full:ResearchAndDevelopmentExpense",
+        """
+        ResearchAndDevelopmentExpense
+        ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost
+        ResearchAndDevelopmentExpenseSoftwareExcludingAcquiredInProcessCost
+        ifrs-full:ResearchAndDevelopmentExpense
+        """,
     ),
     _metric(
         "selling_general_admin",
         "income",
-        "SellingGeneralAndAdministrativeExpense ifrs-full:SellingGeneralAndAdministrativeExpense",
-        formulas=(
-            "SellingAndMarketingExpense GeneralAndAdministrativeExpense",
-            "ifrs-full:SalesAndMarketingExpense ifrs-full:GeneralAndAdministrativeExpense",
-            "ifrs-full:DistributionCosts ifrs-full:AdministrativeExpense",
-        ),
+        """
+        SellingGeneralAndAdministrativeExpense
+        ifrs-full:SellingGeneralAndAdministrativeExpense
+        SellingAndMarketingExpense|MarketingExpense|MarketingAndAdvertisingExpense|SellingExpense?
+            GeneralAndAdministrativeExpense
+        ifrs-full:SalesAndMarketingExpense|ifrs-full:SellingExpense?
+            ifrs-full:GeneralAndAdministrativeExpense
+        ifrs-full:DistributionCosts|ifrs-full:SalesAndMarketingExpense|ifrs-full:SellingExpense?
+            ifrs-full:AdministrativeExpense
+        """,
     ),
     _metric("operating_expenses", "income", "OperatingExpenses"),
     _metric(
         "operating_income",
         "income",
-        "OperatingIncomeLoss ifrs-full:ProfitLossFromOperatingActivities",
+        """
+        OperatingIncomeLoss
+        ifrs-full:ProfitLossFromOperatingActivities
+        """,
         key=True,
     ),
     _metric(
         "interest_expense",
         "income",
-        "InterestExpense InterestExpenseNonoperating InterestExpenseDebt InterestAndDebtExpense "
-        "InterestExpenseOperating ifrs-full:FinanceCosts ifrs-full:InterestExpense",
+        """
+        InterestExpense
+        InterestExpenseNonoperating
+        InterestAndDebtExpense
+        InterestExpenseDebt
+        InterestExpenseOperating
+        InterestExpenseBorrowings !InterestExpenseDeposits
+        ifrs-full:FinanceCosts
+        ifrs-full:InterestExpense
+        """,
     ),
     _metric(
         "pretax_income",
         "income",
-        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItems"
-        "NoncontrollingInterest "
-        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLoss"
-        "FromEquityMethodInvestments ifrs-full:ProfitLossBeforeTax",
+        f"""
+        {_PRETAX}ExtraordinaryItemsNoncontrollingInterest
+        {_PRETAX}MinorityInterestAndIncomeLossFromEquityMethodInvestments
+        IncomeLossIncludingPortionAttributableToNoncontrollingInterest
+        IncomeLossAttributableToParent
+        ifrs-full:ProfitLossBeforeTax
+        """,
     ),
     _metric(
         "income_tax",
         "income",
-        "IncomeTaxExpenseBenefit ifrs-full:IncomeTaxExpenseContinuingOperations",
+        """
+        IncomeTaxExpenseBenefit
+        ifrs-full:IncomeTaxExpenseContinuingOperations
+        """,
     ),
     _metric(
         "discontinued_operations",
         "income",
-        "IncomeLossFromDiscontinuedOperationsNetOfTax "
-        "IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity "
-        "ifrs-full:ProfitLossFromDiscontinuedOperations",
+        """
+        IncomeLossFromDiscontinuedOperationsNetOfTax
+        IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity
+        ifrs-full:ProfitLossFromDiscontinuedOperations
+        """,
     ),
     _metric(
         "noncontrolling_interest",
         "income",
-        "NetIncomeLossAttributableToNoncontrollingInterest "
-        "ifrs-full:ProfitLossAttributableToNoncontrollingInterests",
+        """
+        NetIncomeLossAttributableToNoncontrollingInterest
+        NetIncomeLossAttributableToNonredeemableNoncontrollingInterest
+            NetIncomeLossAttributableToRedeemableNoncontrollingInterest?
+        IncomeLossFromContinuingOperationsAttributableToNoncontrollingEntity
+        ifrs-full:ProfitLossAttributableToNoncontrollingInterests
+        """,
     ),
     _metric(
         "net_income",
         "income",
-        "NetIncomeLoss ProfitLoss NetIncomeLossAvailableToCommonStockholdersBasic "
-        "ifrs-full:ProfitLossAttributableToOwnersOfParent ifrs-full:ProfitLoss",
+        """
+        NetIncomeLoss
+        ProfitLoss -NetIncomeLossAttributableToNoncontrollingInterest
+        NetIncomeLossAvailableToCommonStockholdersBasic
+        ProfitLoss
+        ifrs-full:ProfitLossAttributableToOwnersOfParent
+        ifrs-full:ProfitLoss
+        """,
         key=True,
     ),
     _metric(
         "net_income_to_common",
         "income",
-        "NetIncomeLossAvailableToCommonStockholdersBasic "
-        "ifrs-full:ProfitLossAttributableToOrdinaryEquityHoldersOfParentEntity",
+        """
+        NetIncomeLossAvailableToCommonStockholdersBasic
+        ifrs-full:ProfitLossAttributableToOrdinaryEquityHoldersOfParentEntity
+        """,
     ),
     _metric(
         "eps_basic",
         "income",
-        "EarningsPerShareBasic EarningsPerShareBasicAndDiluted "
-        "IncomeLossFromContinuingOperationsPerBasicShare ifrs-full:BasicEarningsLossPerShare",
+        """
+        EarningsPerShareBasic
+        EarningsPerShareBasicAndDiluted
+        IncomeLossFromContinuingOperationsPerBasicShare
+        ifrs-full:BasicEarningsLossPerShare
+        """,
         _AVERAGE,
         "currency/shares",
     ),
     _metric(
         "eps_diluted",
         "income",
-        "EarningsPerShareDiluted EarningsPerShareBasicAndDiluted "
-        "IncomeLossFromContinuingOperationsPerDilutedShare ifrs-full:DilutedEarningsLossPerShare",
+        """
+        EarningsPerShareDiluted
+        EarningsPerShareBasicAndDiluted
+        IncomeLossFromContinuingOperationsPerDilutedShare
+        ifrs-full:DilutedEarningsLossPerShare
+        """,
         _AVERAGE,
         "currency/shares",
         key=True,
@@ -168,17 +460,22 @@ METRICS: tuple[Metric, ...] = (
     _metric(
         "shares_basic",
         "income",
-        "WeightedAverageNumberOfSharesOutstandingBasic "
-        "WeightedAverageNumberOfShareOutstandingBasicAndDiluted ifrs-full:WeightedAverageShares",
+        """
+        WeightedAverageNumberOfSharesOutstandingBasic
+        WeightedAverageNumberOfShareOutstandingBasicAndDiluted
+        ifrs-full:WeightedAverageShares
+        """,
         _AVERAGE,
         "shares",
     ),
     _metric(
         "shares_diluted",
         "income",
-        "WeightedAverageNumberOfDilutedSharesOutstanding "
-        "WeightedAverageNumberOfShareOutstandingBasicAndDiluted "
-        "ifrs-full:AdjustedWeightedAverageShares",
+        """
+        WeightedAverageNumberOfDilutedSharesOutstanding
+        WeightedAverageNumberOfShareOutstandingBasicAndDiluted
+        ifrs-full:AdjustedWeightedAverageShares
+        """,
         _AVERAGE,
         "shares",
         key=True,
@@ -186,230 +483,375 @@ METRICS: tuple[Metric, ...] = (
     _metric(
         "dividends_per_share",
         "income",
-        "CommonStockDividendsPerShareDeclared CommonStockDividendsPerShareCashPaid "
-        "ifrs-full:DividendsPaidOrdinarySharesPerShare",
+        """
+        CommonStockDividendsPerShareDeclared
+        CommonStockDividendsPerShareCashPaid
+        ifrs-full:DividendsPaidOrdinarySharesPerShare
+        """,
         unit="currency/shares",
     ),
     _metric(
         "cash",
         "balance",
-        "CashAndCashEquivalentsAtCarryingValue CashAndDueFromBanks Cash "
-        "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents "
-        "ifrs-full:CashAndCashEquivalents",
+        """
+        CashAndCashEquivalentsAtCarryingValue
+        CashAndDueFromBanks
+        Cash
+        CashAndCashEquivalentsAtCarryingValueIncludingDiscontinuedOperations
+        CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents
+        ifrs-full:CashAndCashEquivalents
+        ifrs-full:CashAndBankBalancesAtCentralBanks
+        """,
         _STOCK,
         key=True,
     ),
     _metric(
         "short_term_investments",
         "balance",
-        "ShortTermInvestments MarketableSecuritiesCurrent "
-        "AvailableForSaleSecuritiesDebtSecuritiesCurrent AvailableForSaleSecuritiesCurrent "
-        "DebtSecuritiesCurrent",
+        """
+        ShortTermInvestments
+        MarketableSecuritiesCurrent
+        AvailableForSaleSecuritiesDebtSecuritiesCurrent
+        AvailableForSaleSecuritiesCurrent
+        DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent
+        DebtSecuritiesCurrent
+        """,
         _STOCK,
     ),
     _metric(
         "receivables",
         "balance",
-        "AccountsReceivableNetCurrent ReceivablesNetCurrent "
-        "AccountsNotesAndLoansReceivableNetCurrent ifrs-full:TradeAndOtherCurrentReceivables "
-        "ifrs-full:CurrentTradeReceivables",
+        """
+        AccountsReceivableNetCurrent
+        ReceivablesNetCurrent
+        AccountsNotesAndLoansReceivableNetCurrent
+        AccountsAndOtherReceivablesNetCurrent
+        AccountsReceivableNet
+        AccountsAndNotesReceivableNet
+        ifrs-full:TradeAndOtherCurrentReceivables
+        ifrs-full:CurrentTradeReceivables
+        ifrs-full:TradeAndOtherReceivables
+        """,
         _STOCK,
     ),
     _metric(
         "inventory",
         "balance",
-        "InventoryNet InventoryNetOfAllowancesCustomerAdvancesAndProgressBillings "
-        "ifrs-full:Inventories",
+        """
+        InventoryNet
+        InventoryNetOfAllowancesCustomerAdvancesAndProgressBillings
+        InventoryFinishedGoodsNetOfReserves
+        ifrs-full:Inventories
+        ifrs-full:InventoriesTotal
+        """,
         _STOCK,
     ),
-    _metric("current_assets", "balance", "AssetsCurrent ifrs-full:CurrentAssets", _STOCK),
+    _metric(
+        "current_assets",
+        "balance",
+        """
+        AssetsCurrent
+        ifrs-full:CurrentAssets
+        """,
+        _STOCK,
+    ),
     _metric(
         "property_plant_equipment",
         "balance",
-        "PropertyPlantAndEquipmentNet "
-        "PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciation"
-        "AndAmortization ifrs-full:PropertyPlantAndEquipment",
+        """
+        PropertyPlantAndEquipmentNet
+        PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization
+        PublicUtilitiesPropertyPlantAndEquipmentNet
+        RealEstateInvestmentPropertyNet
+        ifrs-full:PropertyPlantAndEquipment
+        ifrs-full:PropertyPlantAndEquipmentIncludingRightofuseAssets
+        """,
         _STOCK,
     ),
-    _metric("goodwill", "balance", "Goodwill ifrs-full:Goodwill", _STOCK),
+    _metric(
+        "goodwill",
+        "balance",
+        """
+        Goodwill
+        ifrs-full:Goodwill
+        """,
+        _STOCK,
+    ),
     _metric(
         "intangible_assets",
         "balance",
-        "IntangibleAssetsNetExcludingGoodwill FiniteLivedIntangibleAssetsNet "
-        "ifrs-full:IntangibleAssetsOtherThanGoodwill",
+        """
+        IntangibleAssetsNetExcludingGoodwill
+        FiniteLivedIntangibleAssetsNet
+        ifrs-full:IntangibleAssetsOtherThanGoodwill
+        """,
         _STOCK,
     ),
-    _metric("total_assets", "balance", "Assets ifrs-full:Assets", _STOCK, key=True),
+    _metric(
+        "total_assets",
+        "balance",
+        """
+        Assets
+        ifrs-full:Assets
+        """,
+        _STOCK,
+        key=True,
+    ),
     _metric(
         "accounts_payable",
         "balance",
-        "AccountsPayableCurrent AccountsPayableTradeCurrent "
-        "AccountsPayableAndAccruedLiabilitiesCurrent ifrs-full:TradeAndOtherCurrentPayables",
+        """
+        AccountsPayableCurrent
+        AccountsPayableTradeCurrent
+        AccountsPayableAndAccruedLiabilitiesCurrent
+        AccountsPayableCurrentAndNoncurrent
+        AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent
+        ifrs-full:TradeAndOtherCurrentPayables
+        ifrs-full:TradeAndOtherCurrentPayablesToTradeSuppliers
+        """,
         _STOCK,
     ),
     _metric(
         "current_liabilities",
         "balance",
-        "LiabilitiesCurrent ifrs-full:CurrentLiabilities",
+        """
+        LiabilitiesCurrent
+        ifrs-full:CurrentLiabilities
+        """,
         _STOCK,
     ),
     _metric(
         "current_debt",
         "balance",
-        "DebtCurrent",
+        f"""
+        DebtCurrent
+        OtherShortTermBorrowings {_CURRENT_PART}? !ShortTermBorrowings >CommercialPaper
+        NotesPayableCurrent {_CURRENT_CONVERTIBLE}? !ShortTermBorrowings !CommercialPaper
+            >{_CURRENT_PART}
+        ShortTermBorrowings|CommercialPaper|LinesOfCreditCurrent? {_CURRENT_PART}?
+            {_CURRENT_CONVERTIBLE}? LoansPayableCurrent?
+        ifrs-full:CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings
+        ifrs-full:ShorttermBorrowings? ifrs-full:CurrentPortionOfLongtermBorrowings?
+        """,
         _STOCK,
-        formulas=(
-            "ShortTermBorrowings LongTermDebtCurrent",
-            "CommercialPaper LongTermDebtCurrent",
-            "ShortTermBorrowings LongTermDebtAndCapitalLeaseObligationsCurrent",
-            "NotesPayableCurrent",
-            "LongTermDebtCurrent",
-            "LongTermDebtAndCapitalLeaseObligationsCurrent",
-            "ShortTermBorrowings",
-            "ifrs-full:CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings",
-        ),
         key=True,
     ),
     _metric(
         "long_term_debt",
         "balance",
-        "LongTermDebtNoncurrent LongTermDebtAndCapitalLeaseObligations LongTermNotesPayable "
-        "LongTermNotesAndLoans SeniorLongTermNotes "
-        "ifrs-full:NoncurrentPortionOfNoncurrentBorrowings ifrs-full:LongtermBorrowings",
+        """
+        LongTermDebtNoncurrent
+        LongTermDebtAndCapitalLeaseObligations
+        LongTermNotesPayable|SeniorLongTermNotes|UnsecuredLongTermDebt?
+            ConvertibleDebtNoncurrent|ConvertibleLongTermNotesPayable?
+            LongTermLoansPayable|LongTermLoansFromBank? LongTermLineOfCredit? SecuredLongTermDebt?
+            OtherLongTermDebtNoncurrent? >LongTermDebt
+        LongTermDebt -LongTermDebtCurrent
+        LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities
+            -LongTermDebtAndCapitalLeaseObligationsCurrent|LongTermDebtCurrent
+        LongTermDebt
+        LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities
+        LongTermNotesAndLoans
+        DebtLongtermAndShorttermCombinedAmount
+        DebtAndCapitalLeaseObligations
+        SeniorNotes !SecuredDebt !UnsecuredDebt !LoansPayable !NotesPayable !ConvertibleNotesPayable
+            !LineOfCredit
+        NotesAndLoansPayable
+        ifrs-full:NoncurrentPortionOfNoncurrentBorrowings
+        ifrs-full:LongtermBorrowings
+        ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued?
+            ifrs-full:NoncurrentPortionOfNoncurrentLoansReceived?
+        ifrs-full:Borrowings -ifrs-full:ShorttermBorrowings?
+        """,
         _STOCK,
-        formulas=(
-            "LongTermDebt -LongTermDebtCurrent",
-            "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities "
-            "-LongTermDebtAndCapitalLeaseObligationsCurrent",
-            "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities -LongTermDebtCurrent",
-            "LongTermDebt",
-            "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
-        ),
         key=True,
     ),
     _metric(
         "total_liabilities",
         "balance",
-        "Liabilities ifrs-full:Liabilities",
+        f"""
+        Liabilities
+        ifrs-full:Liabilities
+        LiabilitiesAndStockholdersEquity
+            -StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest {_REDEEMABLE}
+        LiabilitiesAndStockholdersEquity
+            -PartnersCapitalIncludingPortionAttributableToNoncontrollingInterest {_REDEEMABLE}
+        LiabilitiesAndStockholdersEquity -StockholdersEquity -MinorityInterest? {_REDEEMABLE}
+        ifrs-full:EquityAndLiabilities -ifrs-full:Equity
+        """,
         _STOCK,
-        formulas=(
-            "LiabilitiesAndStockholdersEquity "
-            "-StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest "
-            "-TemporaryEquityCarryingAmountAttributableToParent?",
-            "LiabilitiesAndStockholdersEquity -StockholdersEquity "
-            "-TemporaryEquityCarryingAmountAttributableToParent? -MinorityInterest?",
-        ),
         key=True,
     ),
     _metric(
         "retained_earnings",
         "balance",
-        "RetainedEarningsAccumulatedDeficit ifrs-full:RetainedEarnings",
+        """
+        RetainedEarningsAccumulatedDeficit
+        RetainedEarningsUnappropriated
+        ifrs-full:RetainedEarnings
+        """,
         _STOCK,
     ),
     _metric(
         "shareholders_equity",
         "balance",
-        "StockholdersEquity "
-        "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest PartnersCapital "
-        "MembersEquity ifrs-full:EquityAttributableToOwnersOfParent ifrs-full:Equity",
+        """
+        StockholdersEquity
+        StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest
+        PartnersCapital
+        MembersEquity
+        ifrs-full:EquityAttributableToOwnersOfParent
+        ifrs-full:Equity
+        """,
         _STOCK,
         key=True,
     ),
     _metric(
         "shares_outstanding",
         "balance",
-        "CommonStockSharesOutstanding ifrs-full:NumberOfSharesOutstanding",
+        """
+        CommonStockSharesOutstanding
+        ifrs-full:NumberOfSharesOutstanding
+        """,
         _STOCK,
         "shares",
     ),
     _metric(
         "operating_cash_flow",
         "cash_flow",
-        "NetCashProvidedByUsedInOperatingActivities "
-        "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations "
-        "ifrs-full:CashFlowsFromUsedInOperatingActivities",
+        """
+        NetCashProvidedByUsedInOperatingActivities
+        NetCashProvidedByUsedInOperatingActivitiesContinuingOperations
+        ifrs-full:CashFlowsFromUsedInOperatingActivities
+        ifrs-full:CashFlowsFromUsedInOperatingActivitiesContinuingOperations
+        """,
         key=True,
     ),
     _metric(
         "depreciation_amortization",
         "cash_flow",
-        "DepreciationDepletionAndAmortization DepreciationAmortizationAndAccretionNet "
-        "DepreciationAndAmortization ifrs-full:AdjustmentsForDepreciationAndAmortisationExpense "
-        "ifrs-full:DepreciationAndAmortisationExpense",
+        f"""
+        {_DEPRECIATION} >Depreciation >{_AMORTIZATION}
+        Depreciation {_AMORTIZATION}
+        Depreciation
+        {_DEPRECIATION}
+        ifrs-full:AdjustmentsForDepreciationAndAmortisationExpense
+        ifrs-full:DepreciationAndAmortisationExpense
+        {_IFRS_WITH_IMPAIRMENT}
+        ifrs-full:AdjustmentsForDepreciationExpense ifrs-full:AdjustmentsForAmortisationExpense?
+        """,
     ),
     _metric(
         "stock_compensation",
         "cash_flow",
-        "ShareBasedCompensation AllocatedShareBasedCompensationExpense "
-        "ifrs-full:AdjustmentsForSharebasedPayments",
+        """
+        ShareBasedCompensation
+        AllocatedShareBasedCompensationExpense
+        ifrs-full:AdjustmentsForSharebasedPayments
+        """,
     ),
     _metric(
         "capital_expenditure",
         "cash_flow",
-        "PaymentsToAcquirePropertyPlantAndEquipment PaymentsToAcquireProductiveAssets "
-        "PaymentsToAcquireOtherPropertyPlantAndEquipment PaymentsForCapitalImprovements "
-        "PaymentsToAcquireOtherProductiveAssets "
-        "ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities "
-        "ifrs-full:PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwill"
-        "InvestmentPropertyAndOtherNoncurrentAssets",
+        f"""
+        PaymentsToAcquirePropertyPlantAndEquipment >{_WELLS}
+        PaymentsToAcquireProductiveAssets >{_WELLS}
+        {_WELLS} PaymentsToAcquireOtherPropertyPlantAndEquipment?
+        PaymentsToAcquireOtherPropertyPlantAndEquipment
+        PaymentsForCapitalImprovements
+        PaymentsToAcquireMachineryAndEquipment
+        PaymentsToAcquireOtherProductiveAssets
+        PaymentsForProceedsFromProductiveAssets
+        ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities
+        {_IFRS_ALL_FIXED_ASSETS}
+        """,
         key=True,
     ),
-    _metric(
-        "free_cash_flow",
-        "cash_flow",
-        "",
-        formulas=("operating_cash_flow -capital_expenditure",),
-        key=True,
-    ),
+    _metric("free_cash_flow", "cash_flow", "operating_cash_flow -capital_expenditure", key=True),
     _metric(
         "acquisitions",
         "cash_flow",
-        "PaymentsToAcquireBusinessesNetOfCashAcquired "
-        "PaymentsToAcquireBusinessesAndInterestInAffiliates",
+        f"""
+        PaymentsToAcquireBusinessesNetOfCashAcquired
+        PaymentsToAcquireBusinessesAndInterestInAffiliates
+        PaymentsToAcquireBusinessesGross
+        {_IFRS_ACQUISITIONS}
+        """,
     ),
     _metric(
         "investing_cash_flow",
         "cash_flow",
-        "NetCashProvidedByUsedInInvestingActivities "
-        "NetCashProvidedByUsedInInvestingActivitiesContinuingOperations "
-        "ifrs-full:CashFlowsFromUsedInInvestingActivities",
+        """
+        NetCashProvidedByUsedInInvestingActivities
+        NetCashProvidedByUsedInInvestingActivitiesContinuingOperations
+        ifrs-full:CashFlowsFromUsedInInvestingActivities
+        ifrs-full:CashFlowsFromUsedInInvestingActivitiesContinuingOperations
+        """,
     ),
     _metric(
         "financing_cash_flow",
         "cash_flow",
-        "NetCashProvidedByUsedInFinancingActivities "
-        "NetCashProvidedByUsedInFinancingActivitiesContinuingOperations "
-        "ifrs-full:CashFlowsFromUsedInFinancingActivities",
+        """
+        NetCashProvidedByUsedInFinancingActivities
+        NetCashProvidedByUsedInFinancingActivitiesContinuingOperations
+        ifrs-full:CashFlowsFromUsedInFinancingActivities
+        ifrs-full:CashFlowsFromUsedInFinancingActivitiesContinuingOperations
+        """,
     ),
     _metric(
         "share_buybacks",
         "cash_flow",
-        "PaymentsForRepurchaseOfCommonStock PaymentsForRepurchaseOfEquity "
-        "ifrs-full:PaymentsToAcquireOrRedeemEntitysShares",
+        """
+        PaymentsForRepurchaseOfCommonStock
+        PaymentsForRepurchaseOfEquity
+        ifrs-full:PaymentsToAcquireOrRedeemEntitysShares
+        """,
         key=True,
     ),
     _metric(
         "dividends_paid",
         "cash_flow",
-        "PaymentsOfDividends PaymentsOfDividendsCommonStock PaymentsOfOrdinaryDividends "
-        "ifrs-full:DividendsPaidClassifiedAsFinancingActivities "
-        "ifrs-full:DividendsPaidToEquityHoldersOfParentClassifiedAsFinancingActivities",
+        """
+        PaymentsOfDividends
+        PaymentsOfDividendsCommonStock
+        PaymentsOfOrdinaryDividends
+        DistributionMadeToLimitedPartnerCashDistributionsPaid
+        PaymentsOfCapitalDistribution
+        ifrs-full:DividendsPaidClassifiedAsFinancingActivities
+        ifrs-full:DividendsPaidToEquityHoldersOfParentClassifiedAsFinancingActivities
+        """,
         key=True,
     ),
     _metric(
         "debt_issued",
         "cash_flow",
-        "ProceedsFromIssuanceOfLongTermDebt ProceedsFromIssuanceOfDebt "
-        "ProceedsFromDebtMaturingInMoreThanThreeMonths "
-        "ifrs-full:ProceedsFromBorrowingsClassifiedAsFinancingActivities",
+        """
+        ProceedsFromIssuanceOfLongTermDebt
+        ProceedsFromIssuanceOfDebt
+        ProceedsFromDebtMaturingInMoreThanThreeMonths
+        ProceedsFromDebtNetOfIssuanceCosts
+        ProceedsFromIssuanceOfSeniorLongTermDebt|ProceedsFromIssuanceOfUnsecuredDebt?
+            ProceedsFromIssuanceOfSecuredDebt? ProceedsFromConvertibleDebt?
+            ProceedsFromNotesPayable? ProceedsFromIssuanceOfOtherLongTermDebt?
+        ifrs-full:ProceedsFromBorrowingsClassifiedAsFinancingActivities
+        ifrs-full:ProceedsFromNoncurrentBorrowings
+        """,
     ),
     _metric(
         "debt_repaid",
         "cash_flow",
-        "RepaymentsOfLongTermDebt RepaymentsOfDebt "
-        "RepaymentsOfDebtMaturingInMoreThanThreeMonths "
-        "ifrs-full:RepaymentsOfBorrowingsClassifiedAsFinancingActivities",
+        """
+        RepaymentsOfLongTermDebt
+        RepaymentsOfDebt
+        RepaymentsOfDebtMaturingInMoreThanThreeMonths
+        RepaymentsOfLongTermDebtAndCapitalSecurities
+        RepaymentsOfDebtAndCapitalLeaseObligations
+        RepaymentsOfSeniorDebt|RepaymentsOfUnsecuredDebt? RepaymentsOfSecuredDebt?
+            RepaymentsOfConvertibleDebt? RepaymentsOfNotesPayable? RepaymentsOfOtherLongTermDebt?
+            RepaymentsOfOtherDebt?
+        ifrs-full:RepaymentsOfBorrowingsClassifiedAsFinancingActivities
+        ifrs-full:RepaymentsOfNoncurrentBorrowings
+        """,
     ),
     _metric("net_interest_income", "industry", "InterestIncomeExpenseNet"),
     _metric("noninterest_income", "industry", "NoninterestIncome"),
@@ -417,20 +859,42 @@ METRICS: tuple[Metric, ...] = (
     _metric(
         "credit_loss_provision",
         "industry",
-        "ProvisionForLoanLeaseAndOtherLosses ProvisionForCreditLosses "
-        "ProvisionForLoanAndLeaseLosses ProvisionForLoanLossesExpensed "
-        "FinancingReceivableExcludingAccruedInterestCreditLossExpenseReversal "
-        "FinancingReceivableCreditLossExpenseReversal",
+        f"""
+        ProvisionForLoanLeaseAndOtherLosses
+        ProvisionForLoanAndLeaseLosses
+        ProvisionForLoanLossesExpensed
+        FinancingReceivableExcludingAccruedInterestCreditLossExpenseReversal
+        {_IFRS_CREDIT_LOSS}
+        """,
     ),
     _metric(
         "loans",
         "industry",
-        "FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss "
-        "LoansAndLeasesReceivableNetReportedAmount NotesReceivableNet "
-        "LoansAndLeasesReceivableNetOfDeferredIncome",
+        """
+        FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss
+        LoansAndLeasesReceivableNetReportedAmount
+        LoansAndLeasesReceivableNetOfDeferredIncome
+        NotesReceivableNet >FinancingReceivableBeforeAllowanceForCreditLossAndFee
+        FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss
+            -FinancingReceivableAllowanceForCreditLossExcludingAccruedInterest
+        FinancingReceivableBeforeAllowanceForCreditLossAndFee
+            -FinancingReceivableAllowanceForCreditLosses
+        NotesReceivableNet
+        ifrs-full:LoansAndAdvancesToCustomers
+        ifrs-full:LoansAndAdvancesToCustomersAtAmortisedCost
+        """,
         _STOCK,
     ),
-    _metric("deposits", "industry", "Deposits", _STOCK),
+    _metric(
+        "deposits",
+        "industry",
+        """
+        Deposits
+        ifrs-full:DepositsFromCustomers
+        ifrs-full:DepositsFromCustomersAtAmortisedCost
+        """,
+        _STOCK,
+    ),
     _metric("premiums_earned", "industry", "PremiumsEarnedNet"),
     _metric("claims_incurred", "industry", "PolicyholderBenefitsAndClaimsIncurredNet"),
 )

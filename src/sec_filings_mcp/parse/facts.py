@@ -19,7 +19,7 @@ from typing import Any
 from sec_filings_mcp.parse.fiscal import FiscalCalendar, calendar_year, year_end_after
 
 _WORDS_IN_NAME = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z]+|\d+")
-_PAY_FORMS = ("DEF", "PRE")
+PROXY_FORMS = ("DEF", "PRE")
 """Proxy statements repeat net income in the pay-versus-performance table, often unscaled."""
 _ANNUAL_FORMS = frozenset({"10-K", "10-KT", "20-F", "40-F", "10-K405"})
 _QUARTER_NAMES = {"Q1": 1, "Q2": 2, "Q3": 3}
@@ -129,7 +129,7 @@ class Concept:
                 Source(row["accn"], row["form"], date.fromisoformat(row["filed"])),
             )
             for row in self.units.get(unit, ())
-            if self.taxonomy == "ecd" or not row["form"].startswith(_PAY_FORMS)
+            if self.taxonomy == "ecd" or not row["form"].startswith(PROXY_FORMS)
         ]
         known = [fact for fact in facts if as_of is None or fact.source.filed <= as_of]
         return sorted(known, key=lambda fact: (fact.source.filed, fact.source.accession))
@@ -218,7 +218,7 @@ class CompanyFacts:
                 continue
             for rows in concept.units.values():
                 for row in rows:
-                    if row["form"].startswith(_PAY_FORMS):
+                    if row["form"].startswith(PROXY_FORMS):
                         continue
                     filed = date.fromisoformat(row["filed"])
                     source = Source(row["accn"], row["form"], filed)

@@ -212,3 +212,31 @@ def test_two_currencies_with_one_sign_have_their_own_scale() -> None:
     )
     values = parse_report(page.encode(), "R4.htm").rows[0].values
     assert values == (943_638_000, 52_000_000, 869_220_000)
+
+
+def test_a_gross_profit_left_behind_by_a_restatement_is_computed_anew() -> None:
+    """The company sold a business: later reports restate its sales and costs, and no more."""
+    books = Books()
+    year = ("2025-01-01", "2025-12-31")
+    books.file(
+        "10-K", "2026-02-10", 2025, "FY",
+        (REVENUE, *year, 100), ("CostOfRevenue", *year, 60), ("GrossProfit", *year, 40),
+    )  # fmt: skip
+    assert _figures(books.read(), "gross_profit", "annual") == {"FY2025": 40}
+    books.file(
+        "10-K/A", "2026-09-10", 2025, "FY", (REVENUE, *year, 50), ("CostOfRevenue", *year, 35)
+    )
+    assert _figures(books.read(), "gross_profit", "annual") == {"FY2025": 15}
+    assert _figures(books.read(original=True), "gross_profit", "annual") == {"FY2025": 40}
+
+
+def test_a_gross_profit_that_leaves_costs_out_is_not_given() -> None:
+    books = Books()
+    year = ("2025-01-01", "2025-12-31")
+    books.file(
+        "10-K", "2026-02-10", 2025, "FY",
+        (REVENUE, *year, 100), ("CostOfRevenue", *year, 30), ("OperatingIncomeLoss", *year, 5),
+    )  # fmt: skip
+    financials = books.read()
+    assert _figures(financials, "gross_profit", "annual") == {"FY2025": None}
+    assert "65% of revenue" in financials.gaps["gross_profit", "FY2025"]

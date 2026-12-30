@@ -151,6 +151,33 @@ async def test_screen_companies(call: Call) -> None:
     assert apple["end"] == "2024-09-28"
 
 
+async def test_a_screen_shows_the_balance_of_the_year_end(call: Call) -> None:
+    """Of September 27, 2025 for Apple and January 25, 2026 for Nvidia, not of December."""
+    result = await call("screen_of_balances")
+    shown = [(r["ticker"], r["total_assets"], r["end"]) for r in records(result["companies"])]
+    assert shown == [
+        ("NVDA", 206_803_000_000, "2026-01-25"),
+        ("AAPL", 359_241_000_000, "2025-09-27"),
+    ]
+    assert any("December 31" in warning for warning in result["warnings"])
+
+
+async def test_a_screen_reads_profits_from_the_annual_report(call: Call) -> None:
+    """FedEx's proxy statement tags its net income of $4,433 million as $4,433."""
+    result = await call("screen_of_a_profit_in_a_proxy")
+    fedex = record(result["companies"], ticker="FDX")
+    assert fedex["net_income"] == 4_433_000_000
+    assert fedex["accession"] == "0001048911-26-000105"
+    assert "computed" not in fedex
+
+
+async def test_a_screen_leaves_out_wrong_gross_profits(call: Call) -> None:
+    """Cracker Barrel would lead with 69%: it tags its food as cost of revenue, not its staff."""
+    result = await call("screen_of_gross_margins")
+    assert {"META", "MSFT", "KO"} <= {row["ticker"] for row in records(result["companies"])}
+    assert not [row for row in records(result["companies"]) if row["ticker"] == "CBRL"]
+
+
 async def test_a_bank_has_lines_and_ratios_of_its_own(call: Call) -> None:
     result = await call("bank")
     values = result["values"]

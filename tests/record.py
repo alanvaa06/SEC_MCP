@@ -1,7 +1,8 @@
 """Record what the SEC answers to the calls in `tests.scenarios`.
 
-    SEC_USER_AGENT='Jane Doe jane@example.com' uv run python -m tests.record
+    SEC_USER_AGENT='Jane Doe jane@example.com' uv run python -m tests.record [scenario ...]
 
+Without names it records everything anew, and the values the tests expect may have changed since.
 Bodies are kept as they came, except for the files that cover the whole market: those keep the
 real rows of the companies the tests ask about. Files already in the local cache of bulk files
 are read from there instead of being downloaded again.
@@ -47,6 +48,15 @@ FUND_COMPANIES = (b"ARK ETF Trust", b"SPDR S&P 500", b"ProShares UltraPro QQQ")
 CUSIPS = {"037833100", "36467W109"}
 BERKSHIRE = "0001067983"
 HOLDERS = 40
+# Large companies, several with fiscal years that do not end in December; then some that a proxy
+# statement gives a wrong profit for, and a chain of restaurants.
+IN_FRAMES = {
+    320193, 789019, 1018724, 1652044, 1326801, 1045810, 1067983, 104169, 731766, 64803, 34088,
+    93410, 909832, 927653, 1140859, 721371, 19617, 70858, 831001, 72971, 354950, 56873, 37996,
+    1467858, 40545, 732717, 732712, 1166691, 200406, 78003, 80424, 21344, 77476, 1744489, 50863,
+    51143, 18230,
+    1048911, 1004980, 1613103, 316709, 1596532, 1067294,
+}  # fmt: skip
 
 
 class Recorder(httpx2.AsyncBaseTransport):
@@ -99,7 +109,7 @@ def trim(url: str, body: bytes) -> bytes:
         return json.dumps(data).encode()
     if "/api/xbrl/frames/" in url:
         data = json.loads(body)
-        data["data"] = sorted(data["data"], key=lambda row: -abs(row["val"]))[:LARGEST_COMPANIES]
+        data["data"] = [row for row in data["data"] if row["cik"] in IN_FRAMES]
         return json.dumps(data).encode()
     if name.startswith("investment-company-series-class") and name.endswith(".csv"):
         header, *rows = body.splitlines(keepends=True)
@@ -202,7 +212,8 @@ async def record(names: Iterable[str]) -> None:
     for file in FIXTURES.rglob("*.gz"):
         if contact in gzip.decompress(file.read_bytes()):
             sys.exit(f"{file} holds the contact details of SEC_USER_AGENT: do not commit it.")
-    responses = dict(sorted(recorder.responses.items()))
+    known = json.loads(INDEX.read_text())["responses"] if INDEX.exists() else {}
+    responses = dict(sorted({**known, **recorder.responses}.items()))
     today = datetime.now(UTC).date().isoformat()
     INDEX.write_text(json.dumps({"recorded_on": today, "responses": responses}, indent=1) + "\n")
 
@@ -237,7 +248,11 @@ def _only_pay_table(body: bytes) -> bytes:
 
 
 if __name__ == "__main__":
-    for host in ("www.sec.gov", "data.sec.gov", "efts.sec.gov"):
-        shutil.rmtree(FIXTURES / host, ignore_errors=True)
-    asyncio.run(record(SCENARIOS))
-    asyncio.run(record_pay_tables())
+    if chosen := sys.argv[1:]:
+        asyncio.run(record(chosen))
+    else:
+        for host in ("www.sec.gov", "data.sec.gov", "efts.sec.gov"):
+            shutil.rmtree(FIXTURES / host, ignore_errors=True)
+        INDEX.unlink(missing_ok=True)
+        asyncio.run(record(SCENARIOS))
+        asyncio.run(record_pay_tables())

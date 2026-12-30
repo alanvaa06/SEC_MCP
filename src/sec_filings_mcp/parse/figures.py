@@ -1,6 +1,7 @@
 """A company's figures for its own periods: as reported, or computed from what is reported."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import cached_property
@@ -8,7 +9,16 @@ from typing import Literal
 
 from sec_filings_mcp.parse.facts import CompanyFacts, Concept, Fact, Period, Source, Span
 from sec_filings_mcp.parse.fiscal import FiscalLabel
-from sec_filings_mcp.parse.metrics import BY_NAME, RATIOS, Kind, Metric
+from sec_filings_mcp.parse.metrics import (
+    BY_NAME,
+    RATIOS,
+    Kind,
+    Metric,
+    UnknownAmountError,
+    add_up,
+    costs_left_out,
+    describe,
+)
 from sec_filings_mcp.parse.splits import Split, splits_in
 
 
@@ -37,13 +47,14 @@ class Figure:
         return len(self.terms) == 1 and self.terms[0].sign == 1
 
     @property
+    def newest(self) -> Source:
+        """The latest of the filings it comes from."""
+        return max((term.fact.source for term in self.terms), key=lambda source: source.filed)
+
+    @property
     def basis(self) -> str:
         """The concept, or the sum of concepts, behind the value."""
-        signs: dict[str, int] = {}
-        for term in self.terms:
-            signs.setdefault(term.concept.removeprefix("us-gaap:"), term.sign)
-        parts = (f"{'-' if sign < 0 else '+'} {concept}" for concept, sign in signs.items())
-        return " ".join(parts).removeprefix("+ ")
+        return describe((term.sign, term.concept) for term in self.terms)
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,30 +190,56 @@ class Financials:
         return MetricSeries(metric, unit, [self.figure(metric, column) for column in columns])
 
     def figure(self, metric: Metric, column: Column) -> Figure | None:
-        """Return a metric for one period: as reported if possible, else by formula."""
+        """Return a metric for one period: as reported if possible, else computed."""
         try:
             return self._figure(metric, column)
-        except _DifferentBasesError as problem:
+        except UnknownAmountError as problem:
             self.gaps[metric.name, column.label] = str(problem)
             return None
 
     def _figure(self, metric: Metric, column: Column) -> Figure | None:
-        rivals = [
-            found
-            for concept in self._concepts(metric.concepts[: metric.rivals])
-            if (found := self._from_concept(metric, concept, column))
-        ]
-        if rivals:
-            return max(rivals, key=lambda figure: figure.value)
-        for concept in self._concepts(metric.concepts[metric.rivals :]):
-            if found := self._from_concept(metric, concept, column):
-                return found
-        for formula in metric.formulas:
-            if found := self._from_formula(metric, formula, column):
-                return found
+        def amount(name: str) -> Figure | None:
+            if name in BY_NAME:
+                return self._figure(BY_NAME[name], column)
+            concepts = self._concepts((name,))
+            return self._from_concept(metric, concepts[0], column) if concepts else None
+
+        terms = metric.find(amount)
+        if terms:
+            figure = _added_up(terms)
+            if metric.name == "gross_profit":
+                figure = self._checked_gross_profit(figure, metric, amount)
+            return figure
         if column.is_trailing and metric.kind is Kind.FLOW:
             return self._sum_of_quarters(metric, column)
         return None
+
+    @staticmethod
+    def _checked_gross_profit(
+        figure: Figure, metric: Metric, amount: Callable[[str], Figure | None]
+    ) -> Figure:
+        def value(name: str) -> float | None:
+            with suppress(UnknownAmountError):
+                found = amount(name)
+                return found.value if found else None
+            return None
+
+        computed = figure
+        if figure.is_reported:
+            # Its parts may have been restated since, and it not: it is optional on statements.
+            with suppress(UnknownAmountError):
+                if terms := metric.sources[-1].terms(amount):
+                    computed = _added_up(terms)
+            is_newer = all(t.fact.source.filed > figure.newest.filed for t in computed.terms)
+            if not is_newer or abs(_change(figure.value, computed.value)) <= _MATERIAL:
+                return figure
+        if share := costs_left_out(computed.value, value):
+            raise UnknownAmountError(
+                f"costs equal to {share:.0%} of revenue stand outside the cost of revenue that the "
+                "company tags, so what is left of revenue is not its gross profit; see "
+                "get_statement"
+            )
+        return computed
 
     def _sum_of_quarters(self, metric: Metric, column: Column) -> Figure | None:
         """Add up four quarters when no single concept spans the trailing year."""
@@ -220,27 +257,6 @@ class Financials:
     @cached_property
     def _quarters(self) -> list[Column]:
         return self.columns("quarterly", 40)
-
-    def _from_formula(
-        self, metric: Metric, formula: tuple[str, ...], column: Column
-    ) -> Figure | None:
-        value, terms = 0.0, []
-        for part in formula:
-            sign = -1 if part.startswith("-") else 1
-            optional = part.endswith("?")
-            name = part.strip("-?")
-            if name in BY_NAME:
-                figure = self._figure(BY_NAME[name], column)
-            else:
-                concepts = self._concepts((name,))
-                figure = self._from_concept(metric, concepts[0], column) if concepts else None
-            if figure is None:
-                if optional:
-                    continue
-                return None
-            value += sign * figure.value
-            terms += [Term(t.concept, t.fact, sign * t.sign) for t in figure.terms]
-        return Figure(value, tuple(terms))
 
     def _from_concept(self, metric: Metric, concept: Concept, column: Column) -> Figure | None:
         unit = self._unit(metric, concept)
@@ -400,7 +416,7 @@ _SHARE_COUNTS = ("shares_diluted", "shares_basic")
 _MAIN_METRICS = ("net_income", "revenue", "operating_cash_flow", "eps_diluted", "pretax_income")
 
 
-class _DifferentBasesError(Exception):
+class _DifferentBasesError(UnknownAmountError):
     """Totals that should be subtracted come from before and after a restatement or a split."""
 
     def __init__(self, change: Source | Split | None) -> None:
@@ -413,7 +429,14 @@ class _DifferentBasesError(Exception):
                 f"{change.form} {change.accession}, filed {change.filed}, restated earlier "
                 "periods, but not all of those to compute it from"
             )
-        super().__init__(reason)
+        super().__init__(f"{reason}. basis='original' may have it")
+
+
+def _added_up(terms: list[tuple[int, Figure]]) -> Figure:
+    if len(terms) == 1 and terms[0][0] == 1:
+        return terms[0][1]
+    parts = (Term(t.concept, t.fact, sign * t.sign) for sign, one in terms for t in one.terms)
+    return Figure(add_up(terms), tuple(parts))
 
 
 def _as_known(versions: Sequence[Fact], filed: date) -> Fact:

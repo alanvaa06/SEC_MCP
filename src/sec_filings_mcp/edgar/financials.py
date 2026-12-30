@@ -21,7 +21,7 @@ from sec_filings_mcp.parse.instance import (
 )
 from sec_filings_mcp.parse.reports import Report, ReportEntry, parse_filing_summary, parse_report
 from sec_filings_mcp.parse.submissions import Filing
-from sec_filings_mcp.sec.client import FOREVER, HOURS_6, SecClient
+from sec_filings_mcp.sec.client import DAYS_1, FOREVER, HOURS_6, SecClient
 
 _FACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
 _FRAMES = "https://data.sec.gov/api/xbrl/frames/{taxonomy}/{name}/{unit}/{period}.json"
@@ -131,10 +131,10 @@ class FinancialData:
             period=period,
         )
         try:
-            rows: list[dict[str, Any]] = (await self._client.get_json(url, ttl=HOURS_6))["data"]
+            rows: list[dict[str, Any]] = (await self._client.get_json(url, ttl=DAYS_1))["data"]
         except NotFoundError:
             # Many concepts have no frame for a period: remember it, or each screen asks again.
-            self._client.cache.put(url, b'{"data": []}', HOURS_6)
+            self._client.cache.put(url, b'{"data": []}', DAYS_1)
             return []
         return rows
 

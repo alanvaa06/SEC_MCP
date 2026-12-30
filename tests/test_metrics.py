@@ -1,0 +1,157 @@
+"""How a metric is found among the concepts a company reported."""
+
+import re
+from dataclasses import dataclass
+
+import pytest
+
+from sec_filings_mcp.parse.metrics import (
+    BY_NAME,
+    METRICS,
+    RATIOS,
+    Metric,
+    Source,
+    UnknownAmountError,
+    add_up,
+    costs_left_out,
+    describe,
+)
+
+CONTRACTS = "RevenueFromContractWithCustomerExcludingAssessedTax"
+WITH_OTHERS = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+
+
+@dataclass(frozen=True)
+class Reported:
+    """An amount under the name of its concept."""
+
+    name: str
+    value: float
+
+
+def _find(metric: Metric, **amounts: float | None) -> tuple[float, str] | None:
+    def amount(name: str) -> Reported | None:
+        if name in BY_NAME:
+            terms = BY_NAME[name].find(amount)
+            return Reported(name, add_up(terms)) if terms else None
+        if name not in amounts:
+            return None
+        value = amounts[name]
+        if value is None:
+            raise UnknownAmountError("restated")
+        return Reported(name, value)
+
+    terms = metric.find(amount)
+    return (add_up(terms), describe((s, a.name) for s, a in terms)) if terms else None
+
+
+def _metric(*lines: str) -> Metric:
+    return Metric("test", "income", tuple(map(Source.parse, lines)))
+
+
+@pytest.mark.parametrize(
+    ("lines", "amounts", "expected"),
+    [
+        (["A", "B"], {"B": 2}, (2, "B")),
+        (["A B"], {"A": 1}, None),
+        (["A -B?"], {"A": 5, "B": 2}, (3, "A - B")),
+        (["A -B?"], {"A": 5}, (5, "A")),
+        (["A|B C"], {"B": 2, "C": 3}, (5, "B + C")),
+        (["A,B"], {"A": 2, "B": 3}, (3, "B")),
+        # A total that is smaller than one of its parts is the total of something else.
+        (["A >B", "B"], {"A": 1, "B": 10}, (10, "B")),
+        (["A >B", "B"], {"A": 9.9, "B": 10}, (9.9, "A")),
+        (["A !B", "C"], {"A": 1, "B": 1, "C": 3}, (3, "C")),
+        (["A !B"], {"A": 1, "B": 0}, (1, "A")),
+        # The same amount under two concepts is one amount.
+        (["A B?"], {"A": 7, "B": 7}, (7, "A")),
+        # A sum is only cited as such if no concept reports it.
+        (["A B", "C"], {"A": 1, "B": 2, "C": 3}, (3, "C")),
+        (["=A B", "C", "D"], {"A": 1, "B": 2, "C": 9, "D": 3}, (3, "D")),
+        (["=A B", "C", "D"], {"A": 1, "B": 2, "C": 9}, (9, "C")),
+        # What cannot be told does not count against a figure that can.
+        (["A !B >B"], {"A": 1, "B": None}, (1, "A")),
+        (["=A B", "C"], {"A": 1, "B": None, "C": 9}, (9, "C")),
+    ],
+)
+def test_sources_are_tried_in_order(
+    lines: list[str], amounts: dict[str, float | None], expected: tuple[float, str] | None
+) -> None:
+    assert _find(_metric(*lines), **amounts) == expected
+
+
+def test_an_amount_that_cannot_be_told_is_not_replaced_by_another() -> None:
+    with pytest.raises(UnknownAmountError):
+        _find(_metric("A", "B"), A=None, B=1)
+
+
+@pytest.mark.parametrize(
+    ("name", "amounts", "expected"),
+    [
+        # A bank: its fees are contracts with customers, its interest is not.
+        (
+            "revenue",
+            {CONTRACTS: 1_562, "InterestIncomeExpenseNet": 5_000, "NoninterestIncome": 2_100},
+            (7_100, "InterestIncomeExpenseNet + NoninterestIncome"),
+        ),
+        # A utility that tags only a region's sales as revenue.
+        ("revenue", {"Revenues": 11, CONTRACTS: 18}, (18, CONTRACTS)),
+        # Two totals on the same statement: costs and profit tell which one is meant.
+        (
+            "revenue",
+            {"Revenues": 90, CONTRACTS: 120, "CostsAndExpenses": 70, "OperatingIncomeLoss": 20},
+            (90, "Revenues"),
+        ),
+        (
+            "total_liabilities",
+            {
+                "LiabilitiesAndStockholdersEquity": 100,
+                WITH_OTHERS: 40,
+                "RedeemableNoncontrollingInterestEquityCarryingAmount": 5,
+            },
+            (
+                55,
+                f"LiabilitiesAndStockholdersEquity - {WITH_OTHERS} - "
+                "RedeemableNoncontrollingInterestEquityCarryingAmount",
+            ),
+        ),
+        (
+            "long_term_debt",
+            {"LongTermDebt": 50, "LongTermDebtCurrent": 8},
+            (42, "LongTermDebt - LongTermDebtCurrent"),
+        ),
+        # Shares paid in preferred dividends come off before what is left for the parent.
+        (
+            "net_income",
+            {"ProfitLoss": 10, "NetIncomeLossAvailableToCommonStockholdersBasic": 8},
+            (8, "NetIncomeLossAvailableToCommonStockholdersBasic"),
+        ),
+        (
+            "free_cash_flow",
+            {
+                "NetCashProvidedByUsedInOperatingActivities": 9,
+                "PaymentsToAcquirePropertyPlantAndEquipment": 4,
+            },
+            (5, "operating_cash_flow - capital_expenditure"),
+        ),
+    ],
+)
+def test_metrics(name: str, amounts: dict[str, float], expected: tuple[float, str]) -> None:
+    assert _find(BY_NAME[name], **amounts) == expected
+
+
+def test_a_chain_of_restaurants_has_no_gross_profit() -> None:
+    """Its cost of revenue is the food: staff and rent are on lines of their own."""
+    values = {"revenue": 100, "operating_income": 2, "selling_general_admin": 6}
+    assert costs_left_out(70, values.get) == pytest.approx(0.62)
+    assert costs_left_out(30, values.get) is None
+    assert costs_left_out(70, {"revenue": 100}.get) is None
+
+
+def test_every_name_in_a_definition_is_a_concept_or_a_metric() -> None:
+    for metric in METRICS:
+        for name in metric.mentions:
+            assert name in BY_NAME or name.removeprefix("ifrs-full:")[0].isupper(), name
+    for formula, compute in RATIOS.values():
+        words = set(re.split(r"\W+", formula))
+        compute(dict.fromkeys(words & set(BY_NAME), 1.0))

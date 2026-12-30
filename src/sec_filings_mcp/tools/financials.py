@@ -146,6 +146,7 @@ async def get_financials(
             *_scale_warnings(financials, columns),
             *_missing(shown, absent, columns),
             *_not_computed(financials, chosen),
+            *_blank_lately(financials, shown, columns[0]),
             *_before_splits(financials, shown, columns),
             *_changed_years(columns),
             *_loading_notes(loaded),
@@ -214,7 +215,7 @@ def _differences(
         for column, figure, source in zip(columns, one.figures, main, strict=True):
             if figure is None or source is None:
                 continue
-            newest = max((term.fact for term in figure.terms), key=lambda f: f.source.filed).source
+            newest = figure.newest
             elsewhere = newest.accession != source.source.accession
             accession = newest.accession if elsewhere else None
             filed = newest.filed if elsewhere else None
@@ -270,9 +271,10 @@ def _restated_for_split(financials: Financials, metric: Metric, figure: Figure) 
 
 
 def _how_computed(metric: Metric, column: Column, figure: Figure) -> str:
-    if metric.kind is Kind.FLOW and column.span is Span.QUARTER and len(figure.terms) > 1:
+    repeats = len({term.concept for term in figure.terms}) < len(figure.terms)
+    if metric.kind is Kind.FLOW and column.span is Span.QUARTER and repeats:
         return "computed: year to date minus the year to date a quarter earlier"
-    if metric.kind is Kind.FLOW and column.is_trailing and len(figure.terms) > 1:
+    if metric.kind is Kind.FLOW and column.is_trailing and repeats:
         return "computed: last fiscal year plus this year to date minus last year to date"
     return "computed: see concepts"
 
@@ -326,8 +328,25 @@ def _not_computed(financials: Financials, metrics: Sequence[Metric]) -> list[str
     notes = []
     for reason, by_period in by_reason.items():
         what = "; ".join(f"{', '.join(of)} for {period}" for period, of in by_period.items())
-        notes.append(f"Not computed: {what}. Reason: {reason}. basis='original' may have it.")
+        notes.append(f"Not computed: {what}. Reason: {reason}.")
     return notes
+
+
+def _blank_lately(
+    financials: Financials, series: Sequence[MetricSeries], newest: Column
+) -> list[str]:
+    """Warn of figures that the newest report does not have but earlier ones do."""
+    blank = [
+        s.metric.name for s in series
+        if s.figures[0] is None and (s.metric.name, newest.label) not in financials.gaps
+        and not (s.metric.kind is Kind.AVERAGE and newest.span is Span.QUARTER)
+    ]  # fmt: skip
+    if not blank:
+        return []
+    return [
+        f"Blank for {newest.label} but not before: {', '.join(blank)}. The company had none, or "
+        "used a concept of its own: get_statement shows which."
+    ]
 
 
 def _before_splits(

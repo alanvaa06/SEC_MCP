@@ -99,6 +99,30 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         "screen_companies",
         {"metrics": ["revenue", "eps_diluted"], "period": "2024Q4", "limit": 5},
     ),
+    "screen_of_balances": (
+        "screen_companies",
+        {
+            "metrics": ["net_income", "total_assets", "return_on_assets"],
+            "period": "2025",
+            "filters": [{"metric": "net_income", "min": 105e9, "max": 125e9}],
+        },
+    ),
+    "screen_of_a_profit_in_a_proxy": (
+        "screen_companies",
+        {
+            "metrics": ["net_income"],
+            "period": "2025",
+            "filters": [{"metric": "net_income", "min": 4.4e9, "max": 4.5e9}],
+        },
+    ),
+    "screen_of_gross_margins": (
+        "screen_companies",
+        {
+            "metrics": ["gross_margin"],
+            "period": "2025",
+            "filters": [{"metric": "gross_margin", "min": 0.6}],
+        },
+    ),
     "peers": (
         "screen_companies",
         {

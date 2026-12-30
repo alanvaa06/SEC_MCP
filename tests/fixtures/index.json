@@ -1,7 +1,15 @@
 {
  "recorded_on": "2026-12-30",
  "responses": {
+  "https://data.sec.gov/api/xbrl/companyfacts/CIK0000104169.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/companyfacts/CIK0001018724.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -13,60 +21,112 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/companyfacts/CIK0001048911.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/companyfacts/CIK0001431567.json": {
    "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/DilutedEarningsLossPerShare/USD-per-shares/CY2024Q4.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/AdjustmentForAmortization/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/ProfitLoss/USD/CY2024.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/AmortizationOfIntangibleAssets/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/ProfitLossAttributableToOwnersOfParent/USD/CY2024.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/Assets/USD/CY2025Q4I.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/Revenue/USD/CY2024.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/Revenue/USD/CY2024Q1.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostOfGoodsAndServicesSold/USD/CY2024.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/Revenue/USD/CY2024Q2.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostOfGoodsAndServicesSold/USD/CY2024Q1.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/Revenue/USD/CY2024Q3.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostOfGoodsAndServicesSold/USD/CY2024Q2.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/Revenue/USD/CY2024Q4.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostOfGoodsAndServicesSold/USD/CY2024Q3.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/RevenueFromContractsWithCustomers/USD/CY2024.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostOfGoodsAndServicesSold/USD/CY2024Q4.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/RevenueFromContractsWithCustomers/USD/CY2024Q1.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostOfGoodsAndServicesSold/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/RevenueFromContractsWithCustomers/USD/CY2024Q2.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostOfRevenue/USD/CY2024.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/RevenueFromContractsWithCustomers/USD/CY2024Q3.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostOfRevenue/USD/CY2024Q4.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/ifrs-full/RevenueFromContractsWithCustomers/USD/CY2024Q4.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostOfRevenue/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostsAndExpenses/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostsAndExpenses/USD/CY2024Q1.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostsAndExpenses/USD/CY2024Q2.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostsAndExpenses/USD/CY2024Q3.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostsAndExpenses/USD/CY2024Q4.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostsAndExpenses/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/Depreciation/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/DepreciationAmortizationAndAccretionNet/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/DepreciationAndAmortization/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/DepreciationDepletionAndAmortization/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/EarningsPerShareBasic/USD-per-shares/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/EarningsPerShareBasic/USD-per-shares/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/EarningsPerShareBasicAndDiluted/USD-per-shares/CY2024Q4.json": {
@@ -77,39 +137,15 @@
    "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/ElectricUtilityRevenue/USD/CY2024.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ExplorationExpense/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/ElectricUtilityRevenue/USD/CY2024Q1.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/ElectricUtilityRevenue/USD/CY2024Q2.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/ElectricUtilityRevenue/USD/CY2024Q3.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/ElectricUtilityRevenue/USD/CY2024Q4.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/GeneralAndAdministrativeExpense/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/GrossInvestmentIncomeOperating/USD/CY2024.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/GrossInvestmentIncomeOperating/USD/CY2024Q1.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/GrossInvestmentIncomeOperating/USD/CY2024Q2.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/GrossInvestmentIncomeOperating/USD/CY2024Q3.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -117,27 +153,51 @@
    "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/HealthCareOrganizationRevenue/USD/CY2024.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/GrossInvestmentIncomeOperating/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/HealthCareOrganizationRevenue/USD/CY2024Q1.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/GrossProfit/USD/CY2024.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/HealthCareOrganizationRevenue/USD/CY2024Q2.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/GrossProfit/USD/CY2024Q1.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/HealthCareOrganizationRevenue/USD/CY2024Q3.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/GrossProfit/USD/CY2024Q2.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/HealthCareOrganizationRevenue/USD/CY2024Q4.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/GrossProfit/USD/CY2024Q3.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/GrossProfit/USD/CY2024Q4.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/GrossProfit/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/IncomeLossAttributableToParent/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/IncomeLossFromContinuingOperationsPerDilutedShare/USD-per-shares/CY2024Q4.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/IncomeLossIncludingPortionAttributableToNoncontrollingInterest/USD/CY2025.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -145,19 +205,27 @@
    "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/InterestIncomeExpenseNet/USD/CY2024Q1.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/InterestIncomeExpenseNet/USD/CY2024Q2.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/InterestIncomeExpenseNet/USD/CY2024Q3.json": {
-   "status": 200,
-   "type": "application/json"
-  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/InterestIncomeExpenseNet/USD/CY2024Q4.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/InterestIncomeExpenseNet/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/MarketingAndAdvertisingExpense/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/MarketingExpense/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/NetCashProvidedByUsedInOperatingActivities/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/NetCashProvidedByUsedInOperatingActivities/USD/CY2025.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -165,7 +233,23 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/NetIncomeLoss/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/NetIncomeLossAttributableToNoncontrollingInterest/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/NetIncomeLossAttributableToNoncontrollingInterest/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/NetIncomeLossAvailableToCommonStockholdersBasic/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/NetIncomeLossAvailableToCommonStockholdersBasic/USD/CY2025.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -173,83 +257,131 @@
    "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/NoninterestIncome/USD/CY2024Q1.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/NoninterestIncome/USD/CY2024Q2.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/NoninterestIncome/USD/CY2024Q3.json": {
-   "status": 200,
-   "type": "application/json"
-  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/NoninterestIncome/USD/CY2024Q4.json": {
    "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/OilAndGasRevenue/USD/CY2024.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/NoninterestIncome/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/OilAndGasRevenue/USD/CY2024Q1.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingIncomeLoss/USD/CY2024.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/OilAndGasRevenue/USD/CY2024Q2.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingIncomeLoss/USD/CY2024Q1.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/OilAndGasRevenue/USD/CY2024Q3.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingIncomeLoss/USD/CY2024Q2.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/OilAndGasRevenue/USD/CY2024Q4.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingIncomeLoss/USD/CY2024Q3.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingIncomeLoss/USD/CY2024Q4.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingIncomeLoss/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingLeaseLeaseIncome/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingLeaseLeaseIncome/USD/CY2024Q4.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingLeaseLeaseIncome/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OtherDepreciationAndAmortization/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/PolicyholderBenefitsAndClaimsIncurredNet/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/ProfitLoss/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RealEstateRevenueNet/USD/CY2024.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RealEstateRevenueNet/USD/CY2024Q1.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RealEstateRevenueNet/USD/CY2024Q2.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RealEstateRevenueNet/USD/CY2024Q3.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RealEstateRevenueNet/USD/CY2024Q4.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ProfitLoss/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedAndUnregulatedOperatingRevenue/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedAndUnregulatedOperatingRevenue/USD/CY2024Q1.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedAndUnregulatedOperatingRevenue/USD/CY2024Q2.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedAndUnregulatedOperatingRevenue/USD/CY2024Q3.json": {
-   "status": 200,
-   "type": "application/json"
-  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedAndUnregulatedOperatingRevenue/USD/CY2024Q4.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedAndUnregulatedOperatingRevenue/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedOperatingRevenue/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedOperatingRevenue/USD/CY2024Q4.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedOperatingRevenue/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedOperatingRevenueWater/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedOperatingRevenueWater/USD/CY2024Q4.json": {
+   "status": 404,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedOperatingRevenueWater/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ResearchAndDevelopmentExpense/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ResearchAndDevelopmentExpense/USD/CY2024Q1.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ResearchAndDevelopmentExpense/USD/CY2024Q2.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ResearchAndDevelopmentExpense/USD/CY2024Q3.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ResearchAndDevelopmentExpense/USD/CY2024Q4.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ResearchAndDevelopmentExpense/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ResearchAndDevelopmentExpenseSoftwareExcludingAcquiredInProcessCost/USD/CY2025.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -273,23 +405,19 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenueFromContractWithCustomerExcludingAssessedTax/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenueFromContractWithCustomerIncludingAssessedTax/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenueFromContractWithCustomerIncludingAssessedTax/USD/CY2024Q1.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenueFromContractWithCustomerIncludingAssessedTax/USD/CY2024Q2.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenueFromContractWithCustomerIncludingAssessedTax/USD/CY2024Q3.json": {
-   "status": 200,
-   "type": "application/json"
-  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenueFromContractWithCustomerIncludingAssessedTax/USD/CY2024Q4.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenueFromContractWithCustomerIncludingAssessedTax/USD/CY2025.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -313,19 +441,11 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/Revenues/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenuesNetOfInterestExpense/USD/CY2024.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenuesNetOfInterestExpense/USD/CY2024Q1.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenuesNetOfInterestExpense/USD/CY2024Q2.json": {
-   "status": 200,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenuesNetOfInterestExpense/USD/CY2024Q3.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -333,64 +453,32 @@
    "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueGoodsNet/USD/CY2024.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenuesNetOfInterestExpense/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueGoodsNet/USD/CY2024Q1.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/SellingAndMarketingExpense/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueGoodsNet/USD/CY2024Q2.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/SellingExpense/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueGoodsNet/USD/CY2024Q3.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/SellingGeneralAndAdministrativeExpense/USD/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueGoodsNet/USD/CY2024Q4.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/WeightedAverageNumberOfSharesOutstandingBasic/shares/CY2024.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueNet/USD/CY2024.json": {
-   "status": 404,
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/WeightedAverageNumberOfSharesOutstandingBasic/shares/CY2025.json": {
+   "status": 200,
    "type": "application/json"
   },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueNet/USD/CY2024Q1.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueNet/USD/CY2024Q2.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueNet/USD/CY2024Q3.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueNet/USD/CY2024Q4.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueServicesNet/USD/CY2024.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueServicesNet/USD/CY2024Q1.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueServicesNet/USD/CY2024Q2.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueServicesNet/USD/CY2024Q3.json": {
-   "status": 404,
-   "type": "application/json"
-  },
-  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueServicesNet/USD/CY2024Q4.json": {
-   "status": 404,
+  "https://data.sec.gov/submissions/CIK0000021344.json": {
+   "status": 200,
    "type": "application/json"
   },
   "https://data.sec.gov/submissions/CIK0000034088.json": {
@@ -401,11 +489,19 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0000078003.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0000081593.json": {
    "status": 200,
    "type": "application/json"
   },
   "https://data.sec.gov/submissions/CIK0000104169.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000200406.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -422,6 +518,10 @@
    "type": "application/json"
   },
   "https://data.sec.gov/submissions/CIK0000734198.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000789019.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -454,6 +554,10 @@
    "type": "application/json"
   },
   "https://data.sec.gov/submissions/CIK0001046179.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001048911.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -493,6 +597,10 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0001326801.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0001350694.json": {
    "status": 200,
    "type": "application/json"
@@ -518,6 +626,14 @@
    "type": "application/json"
   },
   "https://data.sec.gov/submissions/CIK0001593426.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001596532.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001613103.json": {
    "status": 200,
    "type": "application/json"
   },
