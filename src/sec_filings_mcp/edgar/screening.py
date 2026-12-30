@@ -123,8 +123,9 @@ def _ratio(name: str, found: Mapping[str, dict[str, Observation]]) -> dict[str, 
     formula, compute = RATIOS[name]
     parts = ingredients(name)
     values = {}
-    for cik in set.intersection(*(set(found[part]) for part in parts)):
-        first = found[parts[0]][cik]
+    for cik, first in found[parts[0]].items():
+        if any(cik not in found[part] for part in parts):
+            continue
         try:
             value = compute({part: found[part][cik].value for part in parts})
         except ZeroDivisionError:

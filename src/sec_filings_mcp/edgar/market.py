@@ -5,6 +5,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from itertools import chain
 from typing import Any
 
 from sec_filings_mcp.edgar.financials import FinancialData
@@ -77,8 +78,12 @@ class Market:
         quarter = QUARTER.fullmatch(period)
         self._year = int(period[:4])
         self._quarter = int(quarter[2]) if quarter else None
-        self.names: dict[str, str] = {}
-        """The companies' names by CIK."""
+        self._named: dict[str, tuple[str, str]] = {}
+
+    @property
+    def names(self) -> dict[str, str]:
+        """The companies' names by CIK, as in the last of the reports seen."""
+        return {cik: name for cik, (_, name) in self._named.items()}
 
     async def metric(self, name: str) -> dict[str, Observation]:
         """Return a metric, or a bare XBRL concept, by CIK."""
@@ -124,7 +129,8 @@ class Market:
         found = {}
         for row in rows:
             cik = str(row["cik"]).zfill(10)
-            self.names.setdefault(cik, " ".join(row["entityName"].split()))
+            named = (row["accn"][11:], " ".join(row["entityName"].split()))
+            self._named[cik] = max(named, self._named.get(cik, named))
             found[cik] = Observation(
                 row["val"],
                 row["accn"],
@@ -233,7 +239,7 @@ def _evaluate(
         return lambda name: tables[name].get(cik)
 
     found = {}
-    for cik in {cik for table in tables.values() for cik in table}:
+    for cik in dict.fromkeys(chain.from_iterable(tables.values())):
         if terms := metric.find(amounts(cik)):
             first = terms[0][1]
             found[cik] = first if len(terms) == 1 and terms[0][0] > 0 else _total(terms)

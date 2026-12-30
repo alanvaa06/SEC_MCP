@@ -160,7 +160,7 @@ async def screen_companies(
     owners: dict[str, str] = {}
     while True:
         chosen = [
-            cik for cik in candidates
+            cik for cik in sorted(candidates)
             if (peers or cik in values[key]) and _passes(cik, limits, values)
         ]  # fmt: skip
         chosen.sort(key=lambda cik: _rank(cik, values[key], order))

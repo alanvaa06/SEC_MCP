@@ -15,7 +15,7 @@ from fastmcp.client.client import CallToolResult
 
 from sec_filings_mcp.config import Settings
 from sec_filings_mcp.server import build_server
-from tests.helpers import record
+from tests.helpers import record, records
 from tests.replay import Recordings
 from tests.scenarios import SCENARIOS
 
@@ -59,3 +59,13 @@ async def test_figures_have_not_moved(live: Client[Any]) -> None:
     assert isinstance(result.structured_content, dict)
     revenue = record(result.structured_content["values"], metric="revenue")
     assert revenue["FY2025"] == 416_161_000_000
+
+
+async def test_companies_with_the_same_figure_have_one_order(live: Client[Any]) -> None:
+    """Pages of a list only fit together if every process sorts it alike."""
+    result = await live.call_tool(*SCENARIOS["screen_of_gross_margins"])
+    assert isinstance(result.structured_content, dict)
+    rows = records(result.structured_content["companies"])
+    ranked = [(-row["gross_margin"], row["cik"]) for row in rows]
+    assert len({margin for margin, _ in ranked}) < len(rows)
+    assert ranked == sorted(ranked)
