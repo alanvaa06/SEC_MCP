@@ -1,17 +1,26 @@
 """Bulk files the SEC publishes, looked up by the period they cover."""
 
 import asyncio
+import json
+import re
 from collections import defaultdict
 from collections.abc import Callable, Collection
 from datetime import date, timedelta
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from sec_filings_mcp.errors import NotFoundError
 from sec_filings_mcp.parse.datasets import Dataset, parse_dataset_list
-from sec_filings_mcp.parse.fails import Fail, plain_symbol, read_fails, read_symbols
+from sec_filings_mcp.parse.fails import (
+    Fail,
+    PriceRange,
+    plain_symbol,
+    read_fails,
+    read_price_ranges,
+    read_symbols,
+)
 from sec_filings_mcp.parse.splits import largest_drop
-from sec_filings_mcp.sec.client import DAYS_1, SecClient
+from sec_filings_mcp.sec.client import DAYS_1, FOREVER, SecClient
 
 T = TypeVar("T")
 
@@ -20,6 +29,7 @@ THIRTEEN_F = f"{_PAGES}/form-13f-data-sets"
 INSIDER_TRADES = f"{_PAGES}/insider-transactions-data-sets"
 FAILS = f"{_PAGES}/fails-deliver-data"
 
+_CUSIP = re.compile(r"(?=.*\d)[0-9A-Z]{9}")
 _FILES_TO_TRY = 6
 
 
@@ -41,6 +51,29 @@ class BulkData:
         """Apply a function to the downloaded file, in a thread."""
         path = await self._client.download(dataset.url)
         return await asyncio.to_thread(reader, path)
+
+    async def extract(self, key: str, dataset: Dataset, reader: Callable[[Path], Any]) -> Any:
+        """Read part of a file, or take it from the cache if that was done before. The part must
+        survive a trip through JSON."""
+        key = f"{key}:{dataset.url}"
+        stored = await asyncio.to_thread(self._client.cache.get, key)
+        if stored is None:
+            stored = json.dumps(await self.read(dataset, reader)).encode()
+            await asyncio.to_thread(self._client.cache.put, key, stored, FOREVER)
+        return json.loads(stored)
+
+    async def price_ranges(self, first: date, last: date) -> dict[str, PriceRange]:
+        """Return the prices of every listed security over some days, by plain symbol."""
+        files = [d for d in await self.datasets(FAILS) if d.first <= last and d.last >= first]
+        parts = await asyncio.gather(
+            *(self.extract("price-ranges", dataset, read_price_ranges) for dataset in files)
+        )
+        ranges: dict[str, PriceRange] = {}
+        for part in parts:
+            for symbol, values in part.items():
+                this = PriceRange(*values)
+                ranges[symbol] = ranges.get(symbol, this).including(this)
+        return ranges
 
     async def fails(self, cusips: Collection[str], first: date, last: date) -> list[Fail]:
         """Return the fails to deliver of some securities, oldest first. The SEC publishes the
@@ -65,22 +98,24 @@ class BulkData:
                 prices[fail.cusip].append((fail.day, fail.price))
         return {cusip: largest_drop(days) for cusip, days in prices.items()}
 
-    async def cusip(self, ticker: str, around: date) -> str:
-        """Find a ticker's CUSIP, which EDGAR does not list, as of a day.
+    async def cusip(self, security: str, around: date) -> str:
+        """Return a CUSIP as it is, or a ticker's, which EDGAR does not list, as of a day.
 
         The fails-to-deliver files name both for every security with a failed trade, which in
         two weeks is nearly every listed one.
         """
+        if _CUSIP.fullmatch(text := security.strip().upper()):
+            return text
         files = await self.datasets(FAILS)
         nearby = sorted(files, key=lambda d: abs((d.last - around).days))[:_FILES_TO_TRY]
-        symbol = plain_symbol(ticker)
+        symbol = plain_symbol(security)
         for dataset in nearby:
             symbols = await self.read(dataset, read_symbols)
             if cusip := symbols.get(symbol):
                 return cusip
         raise NotFoundError(
-            f"Could not find the CUSIP of {ticker}. Pass the CUSIP itself: get_large_owners shows "
-            "it, and so does the cover page of any Schedule 13G about the company."
+            f"Could not find the CUSIP of {security}. Pass the CUSIP itself: get_large_owners "
+            "shows it, and so does the cover page of any Schedule 13G about the company."
         )
 
 

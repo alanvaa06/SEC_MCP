@@ -17,6 +17,7 @@ from sec_filings_mcp.tools import (
     funds,
     governance,
     institutions,
+    market,
     ownership,
     screening,
 )
@@ -34,6 +35,7 @@ TOOLSETS = {
         institutions,
         funds,
         governance,
+        market,
     )
 }
 

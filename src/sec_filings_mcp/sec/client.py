@@ -3,10 +3,12 @@
 import asyncio
 import json
 import logging
+import os
 import random
 import re
+import time
 from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -36,6 +38,7 @@ _MAX_REDIRECTS = 3
 _DOWNLOAD_ATTEMPTS = 3
 _THROTTLED = re.compile(rb"Request Rate Threshold Exceeded|Undeclared Automated Tool", re.I)
 _THROTTLE_PAUSE_SECONDS = 30.0
+_IN_USE_SECONDS = 900.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +66,7 @@ class SecClient:
         self, settings: Settings, *, transport: httpx2.AsyncBaseTransport | None = None
     ) -> None:
         settings.cache_dir.mkdir(parents=True, exist_ok=True)
+        self._max_bytes = settings.cache_max_bytes
         self.bulk_dir = settings.cache_dir / "bulk"
         self.cache = ResponseCache(settings.cache_dir / "cache.sqlite3", settings.cache_max_bytes)
         self._limiter = RateLimiter(
@@ -122,12 +126,15 @@ class SecClient:
         """Fetch a bulk file to disk once and return where it is."""
         target = self.bulk_dir / Path(urlsplit(url).path).name
         async with self._only_once(url):
-            if not target.exists():
+            try:
+                os.utime(target)
+            except FileNotFoundError:
                 self.bulk_dir.mkdir(parents=True, exist_ok=True)
                 partial = target.with_suffix(f".{random.getrandbits(48):x}.part")
                 try:
                     await self._download_to(url, partial)
                     partial.replace(target)
+                    await asyncio.to_thread(_make_room, self.bulk_dir, self._max_bytes)
                 finally:
                     partial.unlink(missing_ok=True)
         return target
@@ -208,6 +215,8 @@ class SecClient:
             async with self._http.stream("GET", url) as response:
                 if response.status_code == httpx2.codes.NOT_FOUND:
                     raise NotFoundError(f"The SEC has nothing at {url}")
+                if response.status_code in {httpx2.codes.TOO_MANY_REQUESTS, httpx2.codes.FORBIDDEN}:
+                    await self._limiter.back_off(_retry_after(response.headers))
                 if response.status_code != httpx2.codes.OK:
                     raise UpstreamError(f"The SEC answered HTTP {response.status_code} for {url}.")
                 with path.open("wb") as file:
@@ -238,3 +247,15 @@ def _retry_after(headers: httpx2.Headers) -> float:
         return min(float(headers.get("retry-after", "")), 600.0)
     except ValueError:
         return _THROTTLE_PAUSE_SECONDS
+
+
+def _make_room(folder: Path, max_bytes: int) -> None:
+    """Delete the bulk files unused for longest, down to a size, sparing those in use."""
+    with suppress(FileNotFoundError):  # Another server on this machine may be deleting too.
+        files = sorted(((f.stat(), f) for f in folder.iterdir()), key=lambda item: item[0].st_mtime)
+        total = sum(stat.st_size for stat, _ in files)
+        for stat, file in files:
+            if total <= max_bytes or time.time() - stat.st_mtime < _IN_USE_SECONDS:
+                return
+            file.unlink()
+            total -= stat.st_size

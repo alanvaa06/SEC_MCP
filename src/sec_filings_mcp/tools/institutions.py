@@ -1,9 +1,8 @@
 """Institutional managers' holdings, from Form 13F."""
 
 import asyncio
-import re
 from collections.abc import Mapping, Sequence
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Annotated, Any, Literal
 
 from fastmcp import Context
@@ -11,8 +10,7 @@ from pydantic import Field
 
 from sec_filings_mcp.edgar.bulk import quarter_end
 from sec_filings_mcp.edgar.institutions import HeldBy, Holders, split_between
-from sec_filings_mcp.errors import InvalidInputError, NotFoundError
-from sec_filings_mcp.parse.datasets import month_end
+from sec_filings_mcp.errors import NotFoundError
 from sec_filings_mcp.parse.holdings import (
     Holding,
     Report,
@@ -21,21 +19,17 @@ from sec_filings_mcp.parse.holdings import (
 )
 from sec_filings_mcp.parse.splits import may_be_split, split_name, split_of_position
 from sec_filings_mcp.parse.submissions import Filing
-from sec_filings_mcp.tools.arguments import AsOfArg, OffsetArg
+from sec_filings_mcp.tools.arguments import (
+    AsOfArg,
+    OffsetArg,
+    QuarterArg,
+    quarter_ending,
+)
 from sec_filings_mcp.tools.output import CompanyRef, Output, Page, Table, paginate, table
 from sec_filings_mcp.tools.registry import Toolset, services
 
 toolset = Toolset("institutions")
 
-QuarterArg = Annotated[
-    str | None,
-    Field(
-        description="Calendar quarter at whose end the positions were held: 2026Q3. Default: the "
-        "latest available.",
-        pattern=r"^\d{4}Q[1-4]$",
-    ),
-]
-_CUSIP = re.compile(r"(?=.*\d)[0-9A-Z]{9}")
 _LIMITS = (
     "13F covers long positions in US-listed shares and options over them: no shorts, cash, bonds "
     "or foreign listings."
@@ -111,7 +105,7 @@ async def get_13f_portfolio(
             f"{filer.name} has no 13F filings{f' by {as_of}' if as_of else ''}. A group often "
             "files under one entity: find_company lists others with a similar name."
         )
-    period = _quarter(quarter) if quarter else next(iter(quarters))
+    period = quarter_ending(quarter) if quarter else next(iter(quarters))
     if period not in quarters:
         raise NotFoundError(
             f"{filer.name} has no 13F for {quarter}. It has {_quarters_text(quarters)}."
@@ -186,14 +180,6 @@ async def _reports_or_none(reading: Any) -> list[Report] | None:
         return await reading or None
     except NotFoundError:
         return None
-
-
-def _quarter(text: str) -> date:
-    year, quarter = int(text[:4]), int(text[5])
-    period = month_end(year, quarter * 3)
-    if period >= datetime.now(UTC).date():
-        raise InvalidInputError(f"{text} has not ended yet.")
-    return period
 
 
 def _quarters_text(quarters: Mapping[date, Sequence[Filing]]) -> str:
@@ -309,9 +295,8 @@ async def get_13f_holders(
     more than 5%, with percentages, use get_large_owners.
     """
     tools = services(context)
-    period = _quarter(quarter) if quarter else await tools.institutions.latest_quarter()
-    text = security.strip().upper()
-    cusip = text if _CUSIP.fullmatch(text) else await tools.bulk.cusip(text, period)
+    period = quarter_ending(quarter) if quarter else await tools.institutions.latest_quarter()
+    cusip = await tools.bulk.cusip(security, period)
     before = quarter_end(period - timedelta(days=1))
     position = "" if option == "none" else option
     now, then = await asyncio.gather(

@@ -1,9 +1,8 @@
 """Form 13F both ways: what a manager holds, and which managers hold a security."""
 
 import asyncio
-import json
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -14,7 +13,7 @@ from sec_filings_mcp.edgar.bulk import THIRTEEN_F, BulkData, quarter_end
 from sec_filings_mcp.edgar.companies import Companies
 from sec_filings_mcp.edgar.filings import Filings
 from sec_filings_mcp.errors import NotFoundError
-from sec_filings_mcp.parse.datasets import Dataset, matching_rows, read_table
+from sec_filings_mcp.parse.datasets import matching_rows, read_table
 from sec_filings_mcp.parse.holdings import (
     DOLLARS_SINCE,
     CoverPage,
@@ -26,7 +25,7 @@ from sec_filings_mcp.parse.holdings import (
 from sec_filings_mcp.parse.identifiers import index_url
 from sec_filings_mcp.parse.splits import split_among_holders
 from sec_filings_mcp.parse.submissions import Filing
-from sec_filings_mcp.sec.client import FOREVER, SecClient
+from sec_filings_mcp.sec.client import SecClient
 
 _DUE = timedelta(days=45)
 """Managers report within 45 days after a quarter ends."""
@@ -128,20 +127,12 @@ class Institutions:
                 "get_13f_portfolio reads single managers as soon as they file."
             )
         quarter = period.isoformat()
-        rows = await self._extract(
-            f"13f-holders:{dataset.url}:{cusip}", dataset, lambda path: _lines_about(path, cusip)
+        rows = await self._bulk.extract(
+            f"13f-holders:{cusip}", dataset, lambda path: _lines_about(path, cusip)
         )
-        filers = await self._extract(f"13f-full-reports:{dataset.url}", dataset, _filers)
+        filers = await self._bulk.extract("13f-full-reports", dataset, _filers)
         lines = [row for row in rows if row["period"] == quarter and row["put_call"] == position]
         return _holders(period, lines, frozenset(filers.get(quarter, ())))
-
-    async def _extract(self, key: str, dataset: Dataset, reader: Callable[[Path], Any]) -> Any:
-        """Read part of a bulk file, or take it from the cache if that was done before."""
-        stored = await asyncio.to_thread(self._client.cache.get, key)
-        if stored is None:
-            stored = json.dumps(await self._bulk.read(dataset, reader)).encode()
-            await asyncio.to_thread(self._client.cache.put, key, stored, FOREVER)
-        return json.loads(stored)
 
 
 def _filers(path: Path) -> dict[str, list[str]]:

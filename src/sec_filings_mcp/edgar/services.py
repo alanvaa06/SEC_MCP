@@ -5,6 +5,7 @@ from sec_filings_mcp.edgar.companies import Companies
 from sec_filings_mcp.edgar.filings import Filings
 from sec_filings_mcp.edgar.financials import FinancialData
 from sec_filings_mcp.edgar.funds import Funds
+from sec_filings_mcp.edgar.insider_market import InsiderMarket
 from sec_filings_mcp.edgar.institutions import Institutions
 from sec_filings_mcp.edgar.ownership import Ownership
 from sec_filings_mcp.edgar.pay import ExecutivePay
@@ -24,5 +25,6 @@ class Services:
         self.pay = ExecutivePay(self.companies, self.filings, self.financials)
         self.bulk = BulkData(client)
         self.institutions = Institutions(client, self.companies, self.filings, self.bulk)
+        self.insider_market = InsiderMarket(self.companies, self.bulk)
         self.funds = Funds(client, self.companies)
         self.screener = Screener(client, self.financials)

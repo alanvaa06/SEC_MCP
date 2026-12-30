@@ -10,10 +10,12 @@ from pathlib import Path
 from zipfile import ZipFile
 
 _CHUNK = 1 << 22
-_BY_DATES = re.compile(r"(\d{2}[a-z]{3}\d{4})-(\d{2}[a-z]{3}\d{4})_form13f\.zip")
-_BY_QUARTER = re.compile(r"(\d{4})q([1-4])_(?:form13f|form345)\.zip")
-_OLD_FAILS = re.compile(r"cnsp_sec_fails_(\d{4})q([1-4])\.zip")
-_HALF_MONTH = re.compile(r"cnsfails(\d{4})(\d{2})([ab])\.zip")
+_BY_DATES = re.compile(r"(\d{2}[a-z]{3}\d{4})-(\d{2}[a-z]{3}\d{4})_form13f")
+_BY_QUARTER = re.compile(r"(\d{4})q([1-4])_(?:form13f|form345)")
+_OLD_FAILS = re.compile(r"cnsp_sec_fails_(\d{4})q([1-4])")
+_HALF_MONTH = re.compile(r"cnsfails(\d{4})(\d{2})([ab])")
+# A file uploaded again gets a suffix: cnsfails201910a_0.zip.
+_FILE_NAME = re.compile(r"(\w[\w-]*?)(?:_\d)?\.zip", re.I)
 _LINK = re.compile(r'href="(/files/[^"]+\.zip)"')
 
 
@@ -30,7 +32,8 @@ def parse_dataset_list(page: bytes) -> list[Dataset]:
     """Read the links on one of the SEC's dataset pages, newest first."""
     found = []
     for path in dict.fromkeys(_LINK.findall(page.decode("utf-8", "replace"))):
-        if days := _days_covered(path.rpartition("/")[2].lower()):
+        name = _FILE_NAME.fullmatch(path.rpartition("/")[2])
+        if name and (days := _days_covered(name[1].lower())):
             found.append(Dataset(f"https://www.sec.gov{path}", *days))
     return sorted(found, key=lambda dataset: dataset.first, reverse=True)
 

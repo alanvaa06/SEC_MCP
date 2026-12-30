@@ -1,0 +1,182 @@
+"""Data about the whole market, from the SEC's bulk files."""
+
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated, Any, Literal
+
+from fastmcp import Context
+from pydantic import Field
+
+from sec_filings_mcp.edgar.bulk import FAILS
+from sec_filings_mcp.edgar.insider_market import CompanyTrades
+from sec_filings_mcp.errors import InvalidInputError, NotFoundError
+from sec_filings_mcp.parse.fails import Fail
+from sec_filings_mcp.parse.insider_market import PURCHASE, SALE
+from sec_filings_mcp.tools.arguments import OffsetArg, QuarterArg, SecurityArg, quarter_ending
+from sec_filings_mcp.tools.output import Output, Page, Table, paginate, table
+from sec_filings_mcp.tools.registry import Toolset, services
+
+toolset = Toolset("market")
+
+_USUAL_WINDOW = timedelta(days=60)
+_LONGEST_WINDOW = timedelta(days=366)
+
+
+class InsiderRanking(Output):
+    """Companies by what their insiders bought or sold in the open market."""
+
+    filed_from: date
+    filed_to: date
+    companies: Table = Field(
+        description="`insiders` counts people, a group filing together as one. `value` is in US "
+        "dollars. `planned_pct` is the part of it under Rule 10b5-1 plans, decided in advance."
+    )
+    page: Page
+    warnings: list[str] = Field(default_factory=list)
+
+
+class FailsToDeliver(Output):
+    """Shares not delivered by the settlement date."""
+
+    security: str
+    cusip: str
+    symbol: str
+    days: Table = Field(
+        description="`shares` is the balance still owed that day, old and new, not the day's new "
+        "fails; `value` is at `price`, the previous close. A day without a row had none."
+    )
+    peak: Table
+    published_through: date
+    page: Page
+
+
+@toolset.tool("Insider buying and selling across the market")
+async def rank_insider_trades(
+    context: Context,
+    action: Annotated[
+        Literal["purchases", "sales"], Field(description="Open-market trades to rank.")
+    ] = "purchases",
+    sort_by: Annotated[
+        Literal["insiders", "value"],
+        Field(description="insiders: most people trading, a cluster. value: most dollars."),
+    ] = "insiders",
+    who: Annotated[
+        Literal["officers_directors", "all"],
+        Field(description="all: also owners of over 10% who are neither, often funds."),
+    ] = "officers_directors",
+    quarter: QuarterArg = None,
+    offset: OffsetArg = 0,
+    limit: Annotated[int, Field(ge=1, le=100)] = 25,
+) -> InsiderRanking:
+    """Find the listed companies whose insiders bought or sold most, from all Forms 4 filed in a
+    quarter.
+
+    The SEC publishes the file after the quarter ends. For the trades behind a row, or anything
+    newer, use get_insider_activity on that company.
+    """
+    tools = services(context)
+    view = await tools.insider_market.trades(
+        PURCHASE if action == "purchases" else SALE,
+        quarter_ending(quarter) if quarter else None,
+        everyone=who == "all",
+    )
+
+    def rank(company: CompanyTrades) -> tuple[float, float]:
+        by_value = (company.value, float(company.insiders))
+        return by_value if sort_by == "value" else by_value[::-1]
+
+    shown, page = paginate(sorted(view.companies, key=rank, reverse=True), offset, limit)
+    return InsiderRanking(
+        filed_from=view.first,
+        filed_to=view.last,
+        companies=table(
+            (
+                "ticker", "company", "cik", "insiders", "trades", "shares", "average_price",
+                "value", "planned_pct", "last_trade",
+            ),
+            [_company_row(company) for company in shown],
+        ),
+        page=page,
+        warnings=_left_out(view.left_out),
+    )  # fmt: skip
+
+
+def _left_out(trades: Mapping[str, int]) -> list[str]:
+    if not trades:
+        return []
+    most = sorted(trades.items(), key=lambda item: item[1], reverse=True)[:5]
+    return [
+        f"Left out {sum(trades.values())} trades that do not match the listed security: ordinary "
+        "shares of companies that trade here as ADSs, preferred stock, and prices mistyped in the "
+        f"form. Most are in {', '.join(f'{ticker} ({count})' for ticker, count in most)}."
+    ]
+
+
+def _company_row(company: CompanyTrades) -> dict[str, Any]:
+    return {
+        "ticker": company.ticker,
+        "company": company.name,
+        "cik": company.cik,
+        "insiders": company.insiders,
+        "trades": len(company.trades),
+        "shares": round(company.shares),
+        "average_price": round(company.value / company.shares, 2),
+        "value": round(company.value),
+        "planned_pct": round(company.planned * 100),
+        "last_trade": max(trade.day for trade in company.trades),
+    }
+
+
+@toolset.tool("Fails to deliver")
+async def get_fails_to_deliver(
+    context: Context,
+    security: SecurityArg,
+    settled_from: Annotated[
+        date | None, Field(description="First settlement date. Default: the last two months out.")
+    ] = None,
+    settled_to: Annotated[date | None, Field(description="Last settlement date.")] = None,
+    offset: OffsetArg = 0,
+    limit: Annotated[int, Field(description="Days to list, newest first.", ge=1, le=260)] = 45,
+) -> FailsToDeliver:
+    """Show how many shares of a security sellers owed and had not delivered, day by day.
+
+    Published twice a month, two to four weeks late; from 2004 on. Fails come from long as well as
+    short sales, so alone they do not prove short selling. Windows of up to a year.
+    """
+    tools = services(context)
+    newest = (await tools.bulk.datasets(FAILS))[0].last
+    last = min(settled_to or newest, newest)
+    first = settled_from or last - _USUAL_WINDOW
+    if first > last:
+        raise InvalidInputError(
+            f"Nothing to show from {first} to {last}: the SEC has published through {newest}."
+        )
+    if last - first > _LONGEST_WINDOW:
+        raise InvalidInputError("Ask for a year at most: move `settled_from` or `settled_to`.")
+    cusip = await tools.bulk.cusip(security, min(last, datetime.now(UTC).date()))
+    fails = await tools.bulk.fails({cusip}, first, last)
+    if not fails:
+        raise NotFoundError(
+            f"No fails to deliver of {security} (CUSIP {cusip}) from {first} to {last}. That is "
+            "good news for its settlement, or the CUSIP was another one then."
+        )
+    shown, page = paginate(fails[::-1], offset, limit)
+    columns = ("date", "shares", "price", "value")
+    return FailsToDeliver(
+        security=fails[-1].name,
+        cusip=cusip,
+        symbol=fails[-1].symbol,
+        days=table(columns, map(_fail_row, shown)),
+        peak=table(columns, [_fail_row(max(fails, key=lambda fail: fail.shares))]),
+        published_through=newest,
+        page=page,
+    )
+
+
+def _fail_row(fail: Fail) -> dict[str, Any]:
+    return {
+        "date": fail.day,
+        "shares": fail.shares,
+        "price": fail.price,
+        "value": round(fail.shares * fail.price) if fail.price else None,
+    }

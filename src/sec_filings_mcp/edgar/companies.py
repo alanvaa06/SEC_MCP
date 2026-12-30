@@ -2,7 +2,7 @@
 
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -190,6 +190,10 @@ class Companies:
     async def listed(self, ticker: str) -> Company | None:
         """Return the company a ticker stands for, without trying anything else."""
         return (await self._load_listings()).by_ticker.get(_ticker(ticker))
+
+    async def listed_ciks(self) -> Mapping[str, Company]:
+        """Return every listed company by CIK."""
+        return (await self._load_listings()).by_cik
 
     async def fund_share_class(self, symbol: str) -> FundShareClass | None:
         """Return the fund share class a symbol stands for."""
