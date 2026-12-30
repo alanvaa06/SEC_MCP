@@ -1,0 +1,187 @@
+"""EDGAR full-text search, with its answers checked.
+
+The service caches results under a key that leaves out the 8-K item and SIC filters, so it can
+answer one query with another query's results, and nothing in the hits gives that away. Two
+defences: a location type that carries those filters into the key, and a comparison of the query
+the service says it ran with the one we sent.
+"""
+
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Literal
+
+from sec_filings_mcp.errors import InvalidInputError, UpstreamError
+from sec_filings_mcp.sec.client import MINUTES_10, SecClient
+
+SEARCH_URL = "https://efts.sec.gov/LATEST/search-index"
+EARLIEST = date(2001, 1, 1)
+PAGE_SIZE = 100
+MAX_RESULTS = 10_000
+_ATTEMPTS = 6
+_WORDS = re.compile(r"\w+")
+
+
+@dataclass(frozen=True, slots=True)
+class SearchQuery:
+    """What to look for. Every field narrows the results."""
+
+    text: str = ""
+    forms: tuple[str, ...] = ()
+    ciks: tuple[str, ...] = ()
+    filed_from: date = EARLIEST
+    filed_to: date = date.max
+    items: tuple[str, ...] = ()
+    sics: tuple[str, ...] = ()
+    order: Literal["relevance", "newest", "oldest"] = "relevance"
+    page: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class SearchHit:
+    """One matching document."""
+
+    accession: str
+    document: str
+    document_type: str
+    form: str
+    filed: date
+    period: str | None
+    ciks: tuple[str, ...]
+    names: tuple[str, ...]
+    items: tuple[str, ...]
+    sics: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SearchPage:
+    """One page of hits and how many there are in all."""
+
+    total: int
+    total_is_exact: bool
+    hits: list[SearchHit]
+
+
+async def search(client: SecClient, query: SearchQuery) -> SearchPage:
+    """Run a full-text search and return only an answer to that same search."""
+    params = _params(query)
+    cache_key = f"{SEARCH_URL}?verified&{json.dumps(params, sort_keys=True)}"
+    if (cached := client.cache.get(cache_key)) is not None:
+        return _parse(json.loads(cached))
+    for _ in range(_ATTEMPTS):
+        body = await client.get_uncached(SEARCH_URL, params)
+        answer = json.loads(body)
+        if "query" not in answer:
+            raise InvalidInputError(
+                'EDGAR rejected the search. Simplify the text: words, "exact phrases", OR, '
+                "-exclusions and a trailing * are supported."
+            )
+        if _is_answer_to(answer["query"], params):
+            client.cache.put(cache_key, body, MINUTES_10)
+            return _parse(answer)
+    raise UpstreamError(
+        "EDGAR full-text search kept answering a different query, so its results were discarded. "
+        "Try again shortly, or use list_filings for a single company."
+    )
+
+
+async def find_filer(client: SecClient, accession: str) -> str | None:
+    """Return the CIK of whoever an accession number belongs to (filings since 2001)."""
+    answer = json.loads(await client.get_uncached(SEARCH_URL, {"q": accession}))
+    for hit in answer.get("hits", {}).get("hits", []):
+        if hit["_source"].get("adsh") == accession:
+            return str(hit["_source"]["ciks"][0])
+    return None
+
+
+async def suggest_entities(client: SecClient, typed: str) -> list[tuple[str, str]]:
+    """Return (CIK, name) pairs for names that start like what was typed."""
+    answer = await client.get_json(SEARCH_URL, {"keysTyped": typed}, ttl=MINUTES_10)
+    return [
+        (str(hit["_id"]).zfill(10), hit["_source"]["entity"])
+        for hit in answer.get("hits", {}).get("hits", [])
+    ]
+
+
+def _params(query: SearchQuery) -> dict[str, str]:
+    params = {
+        "dateRange": "custom",
+        "startdt": max(query.filed_from, EARLIEST).isoformat(),
+        "enddt": min(query.filed_to, date.today()).isoformat(),
+    }
+    # The service searches for a literal "AND"; words are already combined that way.
+    if text := " ".join(word for word in query.text.split() if word != "AND"):
+        params["q"] = text
+    for name, values in (
+        ("forms", query.forms),
+        ("ciks", query.ciks),
+        ("items", query.items),
+        ("sics", query.sics),
+    ):
+        if values:
+            params[name] = ",".join(values)
+    # Without a location this selects nothing, but it is part of the service's cache key.
+    params["locationType"] = "-".join(["any", *query.items, *query.sics])
+    if query.page:
+        params["page"] = str(query.page + 1)
+        params["from"] = str(query.page * PAGE_SIZE)
+    if query.order != "relevance":
+        params["sort"] = "desc" if query.order == "newest" else "asc"
+    return params
+
+
+def _is_answer_to(echo: Mapping[str, Any], params: Mapping[str, str]) -> bool:
+    """Compare the query the service reports having run with the one we sent."""
+    clauses = echo["query"]["bool"]
+    applied: dict[str, Any] = {}
+    for clause in clauses["filter"]:
+        for condition in clause.values():
+            applied |= condition
+    applied.pop("sequence", None)
+    dates = applied.pop("file_date", {})
+    expected = {
+        field: set(params[name].split(","))
+        for field, name in (
+            ("root_forms", "forms"),
+            ("ciks", "ciks"),
+            ("items", "items"),
+            ("sics", "sics"),
+        )
+        if name in params
+    }
+    text = json.dumps([clauses["must"], clauses["should"], clauses["must_not"]]).lower()
+    words = _WORDS.findall(params.get("q", "").lower())
+    return (
+        {field: set(values) for field, values in applied.items()} == expected
+        and dates == {"gte": params["startdt"], "lte": params["enddt"]}
+        and echo["from"] == int(params.get("from", 0))
+        and all(word in text for word in words if word not in {"or", "not"})
+        and bool(words) == ("doc_text" in text)
+    )
+
+
+def _parse(answer: Mapping[str, Any]) -> SearchPage:
+    hits = answer["hits"]
+    return SearchPage(
+        total=hits["total"]["value"],
+        total_is_exact=hits["total"]["relation"] == "eq",
+        hits=[_hit(hit) for hit in hits["hits"]],
+    )
+
+
+def _hit(hit: Mapping[str, Any]) -> SearchHit:
+    source = hit["_source"]
+    return SearchHit(
+        accession=source["adsh"],
+        document=hit["_id"].partition(":")[2],
+        document_type=source.get("file_type") or "",
+        form=source["form"],
+        filed=date.fromisoformat(source["file_date"]),
+        period=source.get("period_ending"),
+        ciks=tuple(source["ciks"]),
+        names=tuple(name.partition("  (")[0] for name in source["display_names"]),
+        items=tuple(source.get("items") or ()),
+        sics=tuple(source.get("sics") or ()),
+    )

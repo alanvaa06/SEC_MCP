@@ -1,0 +1,195 @@
+"""The only door to the SEC: every request of this server goes through `SecClient`."""
+
+import asyncio
+import json
+import logging
+import random
+import re
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Self
+from urllib.parse import urlencode, urljoin, urlsplit
+from weakref import WeakValueDictionary
+
+import httpx2
+
+from sec_filings_mcp.config import Settings
+from sec_filings_mcp.errors import NotFoundError, UpstreamError
+from sec_filings_mcp.sec.cache import ResponseCache
+from sec_filings_mcp.sec.limiter import RateLimiter
+
+logger = logging.getLogger(__name__)
+
+ALLOWED_HOSTS = frozenset({"www.sec.gov", "data.sec.gov", "efts.sec.gov"})
+
+FOREVER = None
+"""TTL of a filed document: it never changes."""
+MINUTES_10 = 600.0
+HOURS_6 = 21_600.0
+DAYS_1 = 86_400.0
+
+_MAX_ATTEMPTS = 5
+_MAX_BODY_BYTES = 80_000_000
+_MAX_REDIRECTS = 3
+_THROTTLED = re.compile(rb"Request Rate Threshold Exceeded|Undeclared Automated Tool", re.I)
+_THROTTLE_PAUSE_SECONDS = 30.0
+
+
+class SecClient:
+    """Fetches from the SEC within its rules, caching what it can."""
+
+    def __init__(
+        self, settings: Settings, *, transport: httpx2.AsyncBaseTransport | None = None
+    ) -> None:
+        settings.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.bulk_dir = settings.cache_dir / "bulk"
+        self.cache = ResponseCache(settings.cache_dir / "cache.sqlite3", settings.cache_max_bytes)
+        self._limiter = RateLimiter(
+            settings.cache_dir / "limiter.sqlite3", settings.requests_per_second
+        )
+        self._http = httpx2.AsyncClient(
+            headers={"User-Agent": settings.user_agent, "Accept-Encoding": "gzip, deflate"},
+            timeout=httpx2.Timeout(30.0, read=60.0),
+            limits=httpx2.Limits(max_connections=10),
+            follow_redirects=False,
+            transport=transport,
+        )
+        self._in_flight: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+    async def __aenter__(self) -> Self:
+        """Nothing to open: connections are made on first use."""
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Close the connections and the database files."""
+        await self._http.aclose()
+        self.cache.close()
+        self._limiter.close()
+
+    async def get(
+        self, url: str, params: Mapping[str, str] | None = None, *, ttl: float | None
+    ) -> bytes:
+        """Return a body, from the cache if it is there and still fresh.
+
+        Concurrent calls for one URL share a single request.
+        """
+        if params:
+            url = f"{url}?{urlencode(params)}"
+        async with self._only_once(url):
+            if (cached := await asyncio.to_thread(self.cache.get, url)) is not None:
+                return cached
+            body = await self._fetch(url)
+            await asyncio.to_thread(self.cache.put, url, body, ttl)
+            return body
+
+    async def get_json(
+        self, url: str, params: Mapping[str, str] | None = None, *, ttl: float | None
+    ) -> Any:
+        """Return a parsed JSON body."""
+        return json.loads(await self.get(url, params, ttl=ttl))
+
+    async def get_uncached(self, url: str, params: Mapping[str, str]) -> bytes:
+        """Fetch without reading or writing the cache, for answers that need checking first."""
+        return await self._fetch(f"{url}?{urlencode(params)}")
+
+    async def download(self, url: str) -> Path:
+        """Fetch a bulk file to disk once and return where it is."""
+        target = self.bulk_dir / Path(urlsplit(url).path).name
+        async with self._only_once(url):
+            if not target.exists():
+                self.bulk_dir.mkdir(parents=True, exist_ok=True)
+                partial = target.with_suffix(f".{random.getrandbits(48):x}.part")
+                try:
+                    await self._stream_to(url, partial)
+                    partial.replace(target)
+                finally:
+                    partial.unlink(missing_ok=True)
+        return target
+
+    @asynccontextmanager
+    async def _only_once(self, url: str) -> AsyncIterator[None]:
+        lock = self._in_flight.setdefault(url, asyncio.Lock())
+        async with lock:
+            yield
+
+    async def _fetch(self, url: str) -> bytes:
+        failure = ""
+        for attempt in range(_MAX_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(0.4 * 2**attempt * random.uniform(0.7, 1.3))  # noqa: S311
+            try:
+                status, body, headers = await self._request(url)
+            except httpx2.TransportError as error:
+                failure = type(error).__name__
+                continue
+            if status == httpx2.codes.OK:
+                return body
+            if status == httpx2.codes.TOO_MANY_REQUESTS or (
+                status == httpx2.codes.FORBIDDEN and _THROTTLED.search(body)
+            ):
+                await self._limiter.back_off(_retry_after(headers))
+                logger.warning("The SEC throttled %s", urlsplit(url).path)
+                failure = "throttled"
+                continue
+            if status in {httpx2.codes.NOT_FOUND, httpx2.codes.FORBIDDEN}:
+                # Archives answer 403, not 404, for some paths that do not exist.
+                raise NotFoundError(f"The SEC has nothing at {url}")
+            failure = f"HTTP {status}"
+            if status < httpx2.codes.INTERNAL_SERVER_ERROR:
+                break
+        raise UpstreamError(
+            f"The SEC did not answer {urlsplit(url).netloc}{urlsplit(url).path} ({failure}). "
+            "This is usually temporary: try the same call again shortly."
+        )
+
+    async def _request(self, url: str) -> tuple[int, bytes, httpx2.Headers]:
+        for _ in range(_MAX_REDIRECTS):
+            _require_sec_host(url)
+            await self._limiter.acquire()
+            async with self._http.stream("GET", url) as response:
+                if response.is_redirect:
+                    url = urljoin(url, response.headers.get("location", ""))
+                    continue
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body += chunk
+                    if len(body) > _MAX_BODY_BYTES:
+                        raise UpstreamError(
+                            f"{url} is over {_MAX_BODY_BYTES // 1_000_000} MB, too large to read "
+                            "here. Read one of the filing's smaller documents instead."
+                        )
+                return response.status_code, bytes(body), response.headers
+        raise UpstreamError(f"{url} redirected too many times.")
+
+    async def _stream_to(self, url: str, path: Path) -> None:
+        _require_sec_host(url)
+        await self._limiter.acquire()
+        try:
+            async with self._http.stream("GET", url) as response:
+                if response.status_code != httpx2.codes.OK:
+                    raise UpstreamError(f"The SEC answered HTTP {response.status_code} for {url}.")
+                with path.open("wb") as file:
+                    async for chunk in response.aiter_bytes(1 << 20):
+                        await asyncio.to_thread(file.write, chunk)
+        except httpx2.TransportError as error:
+            raise UpstreamError(f"Downloading {url} failed: {type(error).__name__}.") from error
+
+
+def _require_sec_host(url: str) -> None:
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.netloc not in ALLOWED_HOSTS:
+        raise UpstreamError(f"Refusing to fetch {url}: this server only reads sec.gov.")
+
+
+def _retry_after(headers: httpx2.Headers) -> float:
+    try:
+        return min(float(headers.get("retry-after", "")), 600.0)
+    except ValueError:
+        return _THROTTLE_PAUSE_SECONDS
