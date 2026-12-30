@@ -393,7 +393,15 @@
    "status": 404,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0000034088.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0000064803.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000081593.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -410,6 +418,22 @@
    "type": "application/json"
   },
   "https://data.sec.gov/submissions/CIK0000731766.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000734198.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000791908.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000909832-submissions-001.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000909832.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -441,7 +465,43 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0001074404.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001166766.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001178391.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001183012.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001215379.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001318626.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0001326380.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001350694.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001393231.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001418121.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -449,7 +509,47 @@
    "status": 200,
    "type": "application/json"
   },
-  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2026-01-01&enddt=2026-06-30&q=%22substantial+doubt%22+tariffs&forms=10-K&locationType=any": {
+  "https://data.sec.gov/submissions/CIK0001505485.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001564547.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001593426.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001642400.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001657573.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001710119.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001788661.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0002115436.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0002135883.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2001-01-01&enddt=2026-12-30&q=caf%C3%A9&forms=10-K%2FA%2C10-K405%2FA&locationType=any": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2026-01-01&enddt=2026-06-30&q=%22substantial+doubt%22+tariffs&forms=10-K%2C10-K405&locationType=any": {
    "status": 200,
    "type": "application/json"
   },
@@ -461,11 +561,27 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://efts.sec.gov/LATEST/search-index?keysTyped=ExxonMobil+Holdings+Corp": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?keysTyped=XOM": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://efts.sec.gov/LATEST/search-index?keysTyped=apple": {
    "status": 200,
    "type": "application/json"
   },
+  "https://efts.sec.gov/LATEST/search-index?keysTyped=costco": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://efts.sec.gov/LATEST/search-index?keysTyped=zzxqj+nonexistent": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?q=0000051143-25-000015": {
    "status": 200,
    "type": "application/json"
   },
@@ -496,6 +612,10 @@
   "https://efts.sec.gov/LATEST/search-index?q=0001959173-26-007235": {
    "status": 200,
    "type": "application/json"
+  },
+  "https://www.sec.gov/Archives/edgar/cik-lookup-data.txt": {
+   "status": 200,
+   "type": "text/plain"
   },
   "https://www.sec.gov/Archives/edgar/data/102909/000110465923016010/tv0961-gamestopcorpclassa.htm": {
    "status": 200,
@@ -706,6 +826,30 @@
    "type": "text/xml"
   },
   "https://www.sec.gov/Archives/edgar/data/1326380/000206357126000001/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1350694/000135069426000003/0001350694-26-000003-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1350694/000135069426000003/infotable.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1350694/000135069426000003/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1350694/000135069426000004/0001350694-26-000004-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1350694/000135069426000004/infotable.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1350694/000135069426000004/primary_doc.xml": {
    "status": 200,
    "type": "text/xml"
   },
@@ -985,9 +1129,21 @@
    "status": 200,
    "type": "text/xml"
   },
+  "https://www.sec.gov/Archives/edgar/data/51143/000005114325000015/0000051143-25-000015-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/51143/000005114325000015/ibm-20241231.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
   "https://www.sec.gov/Archives/edgar/data/934639/000119312522042029/d254393dsc13ga.htm": {
    "status": 200,
    "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/full-index/2026/QTR4/form.gz": {
+   "status": 200,
+   "type": "binary/octet-stream"
   },
   "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=S000024908&type=NPORT-P&count=10&output=atom": {
    "status": 200,

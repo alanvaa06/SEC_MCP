@@ -42,6 +42,7 @@ LARGEST_COMPANIES = 400
 """The SEC lists companies by market value: the first ones stay."""
 FUNDS = {"ARKK", "SPY", "VOO", "VFIAX", "TQQQ"}
 TICKERS = {"AAPL", "GME", "NVDA", "BRK-B", "BRKB", "TSM", "JEF", "SPG", "KOD", "AMRZ", "OVLY"}
+NAMES = (b"APPLE", b"BRIDGEWATER", b"COSTCO", b"EXXON", b"NVIDIA", b"ZZXQJ")
 FUND_COMPANIES = (b"ARK ETF Trust", b"SPDR S&P 500", b"ProShares UltraPro QQQ")
 CUSIPS = {"037833100", "36467W109"}
 BERKSHIRE = "0001067983"
@@ -103,6 +104,16 @@ def trim(url: str, body: bytes) -> bytes:
     if name.startswith("investment-company-series-class") and name.endswith(".csv"):
         header, *rows = body.splitlines(keepends=True)
         return header + b"".join(row for row in rows if any(f in row for f in FUND_COMPANIES))
+    if name == "cik-lookup-data.txt":
+        return b"".join(row for row in body.splitlines(keepends=True) if row.startswith(NAMES))
+    if "/full-index/" in url:
+        rows = gzip.decompress(body).splitlines(keepends=True)
+        wanted = (
+            row
+            for row in rows
+            if row.startswith(b"13F-HR") and any(n in row.upper() for n in NAMES)
+        )
+        return gzip.compress(b"".join(wanted), 9, mtime=0)
     if name.endswith(".zip"):
         return _trim_archive(name, body)
     return body

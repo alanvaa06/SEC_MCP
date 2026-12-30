@@ -7,13 +7,13 @@ back to the links of their contents page.
 """
 
 import re
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
-from typing import Literal
+from itertools import pairwise
+from typing import Self
 
 from sec_filings_mcp.parse.text import Line, TextDocument
-
-FoundBy = Literal["item_heading", "contents_link", "xml_element", "whole_document"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +24,10 @@ class Section:
     title: str
     start: int
     end: int
-    found_by: FoundBy
+    through: str | None = None
+    """The last of the sections listed after this one that are parts of it."""
+    also: tuple[str, ...] = ()
+    """Other Items its heading covers, as in `Items 7 and 7A`."""
 
     @property
     def length(self) -> int:
@@ -72,6 +75,7 @@ QUARTERLY: Mapping[str, str] = {
     "II-5": "Other Information",
     "II-6": "Exhibits",
 }
+SHAREHOLDER_REPORT: Mapping[str, str] = {id_: ANNUAL[id_] for id_ in ("7", "8")}
 FOREIGN_ANNUAL: Mapping[str, str] = {
     "1": "Identity of Directors, Senior Management and Advisers",
     "2": "Offer Statistics and Expected Timetable",
@@ -139,10 +143,25 @@ CURRENT_REPORT: Mapping[str, str] = {
     "7.01": "Regulation FD Disclosure",
     "8.01": "Other Events",
     "9.01": "Financial Statements and Exhibits",
+    # The numbers used until August 2004.
+    "1": "Changes in Control of Registrant",
+    "2": "Acquisition or Disposition of Assets",
+    "3": "Bankruptcy or Receivership",
+    "4": "Changes in Registrant's Certifying Accountant",
+    "5": "Other Events and Regulation FD Disclosure",
+    "6": "Resignations of Registrant's Directors",
+    "7": "Financial Statements, Pro Forma Financial Information and Exhibits",
+    "8": "Change in Fiscal Year",
+    "9": "Regulation FD Disclosure",
+    "10": "Amendments to the Registrant's Code of Ethics",
+    "11": "Temporary Suspension of Trading Under Employee Benefit Plans",
+    "12": "Results of Operations and Financial Condition",
 }
 _VOTE = "Submission of Matters to a Vote of Security Holders"
-_FORMER_TITLES: Mapping[str, tuple[str, ...]] = {
+_OTHER_TITLES: Mapping[str, tuple[str, ...]] = {
     "4": (_VOTE,),
+    "7": ("Management Discussion", "Financial Review"),
+    "8": ("Consolidated Financial Statements", "Audited Financial Statements"),
     "10": ("Directors and Executive Officers of the Registrant",),
     "13": ("Certain Relationships and Related Transactions",),
     "II-2": ("Changes in Securities and Use of Proceeds",),
@@ -152,7 +171,8 @@ _FORMER_TITLES: Mapping[str, tuple[str, ...]] = {
 _ITEM_LINE = re.compile(
     r"^\W*(?:PART\s+(?:I{1,3}|IV)\b[\s.,:|\-–—]*)?"
     r"ITEMS?[\s|\-–—]*(?P<number>\d{1,2}(?:\.\d{2})?)[\s|]*(?:\(?(?P<letter>[A-K])\)?(?![A-Za-z']))?"
-    r"(?:\s*\(T\))?(?:(?:\s*(?:,|and|&|through|[-–])\s*(?:Items?\s*)?\d{1,2}[A-C]?(?![\d.]))*)"
+    r"(?:\s*\(T\))?(?P<others>(?:[\s.]*(?:,|and|&|through|[-–])\s*(?:Items?\s*)?\d{1,2}[A-C]?"
+    r"(?!\d|\.\d))*)"
     r"[\s.:|\-–—]*(?P<title>.*)$",
     re.I,
 )
@@ -164,9 +184,45 @@ _REFERENCE = re.compile(
     r"\b(?:of|in) (?:this|our|the) (?:annual|quarterly|form|report)|incorporated by reference$"
 )
 
-_PAGE_REFERENCE = re.compile(r"[\s|.]*(?:[A-Z]-?)?[\divx]*(?:[-–,\s]+[\divx]+)*$")
+_PAGE_REFERENCE = re.compile(
+    r"(?:^|[\s|.,]|(?<=\d)[-–])(?:[A-Z]-?)?[\divx]+$|\|\s*(?:\d+[A-C]|[IVX]+)$"
+)
+_PAGES = re.compile(r"(?:[A-Z]-?)?\d{1,3}(?:\s*[-–,]\s*(?:[A-Z]-?)?\d{1,3})*|[ivx]+")
+_PAGE_WORD = re.compile(r"\s*\|?\s*Pages?$", re.I)
+_DISCUSSION = re.compile(
+    r"\W*(?:combined\s+)?management(?:['’]s)?\s+discussion(?:\s+(?:and|&)\s+analysis)?"
+    r"(?:\s+of\s+.{0,120})?|financial review",
+    re.I,
+)
+_KINDS = tuple(
+    re.compile(names)
+    for names in ("income|operations|earnings|profit|loss", "balance|position|condition", "cash")
+)
+_REPORTS = re.compile(
+    r"\W*(?:(?:index to|audited|condensed|unaudited)\s+)*(?:consolidated\s+)?financial statements"
+    r"(?: and (?:supplementary data|notes))?\W*"
+    r"|\W*reports? of (?:independent registered|independent auditor|management).{0,80}"
+    r"|\W*management['’]s (?:annual )?(?:report on|responsibility for).{0,100}",
+    re.I,
+)
+_STATEMENT = re.compile(
+    r"(?:.{0,90}\bsubsidiaries\s+)?"
+    r"(?:\(?(?:condensed|unaudited|interim|consolidated)\)?\s+)*"
+    r"(?:(?:income |cash flow )?statements?|balance sheets?)"
+    r"(?:\s+(?:of|in|\(|as|at|–|-|—)\b(?!.*\b(?:analysis|highlights)\b).{0,80}|\W{0,3})"
+    r"(?<![.;])",
+    re.I,
+)
 
 _LONG_SECTION = 1_500
+_LONGEST_TITLE = 400
+_LABEL = 10  # Characters of `Item 1C.`, or of a note's letter.
+_LONGEST_HEADING = 240
+_THREE_STATEMENTS = 30_000
+_LONG_STATEMENT = 15_000
+_LONG_STATEMENTS = 6_000
+_LONG_REPORT = 40_000
+_LEAST_LIKENESS = 0.6
 _LISTED_WITHIN = 400
 _MIN_LISTED = 4
 _MIN_ITEMS = 3
@@ -180,6 +236,7 @@ class _Candidate:
     order: int
     title: str
     score: float
+    also: str = ""
 
 
 def find_sections(document: TextDocument, form: str) -> list[Section]:
@@ -189,21 +246,24 @@ def find_sections(document: TextDocument, form: str) -> list[Section]:
     vocabulary = vocabulary_of(form)
     if vocabulary is None:
         return _from_contents_links(document, offsets, end, {})
+    if vocabulary is SHAREHOLDER_REPORT:
+        sections = _from_contents_links(document, offsets, end, vocabulary)
+        return _with_main_parts(document, offsets, sections, vocabulary)
     chosen = _best_sequence(_item_candidates(document, offsets, vocabulary), end)
-    sections = _spans(chosen, end)
+    sections = _spans(chosen, end, vocabulary)
     if vocabulary is CURRENT_REPORT:
         return sections or [_whole(end)]
     if len(chosen) < _MIN_ITEMS or _is_only_an_index(sections, end):
         linked = _from_contents_links(document, offsets, end, vocabulary)
         if len(linked) > 1 or not sections:
-            return linked
-    return sections
+            sections = linked
+    return _with_main_parts(document, offsets, sections, vocabulary)
 
 
 def _is_only_an_index(sections: list[Section], end: int) -> bool:
     """Tell a cross-reference table at the end of a long report from real headings."""
-    inside = sum(section.length for section in sections[1:-1])
-    return end > 100_000 and inside < 0.15 * end
+    lengths = sorted(section.length for section in sections[1:])
+    return end > 100_000 and sum(lengths[:-1]) < 0.05 * end
 
 
 def vocabulary_of(form: str) -> Mapping[str, str] | None:
@@ -217,6 +277,8 @@ def vocabulary_of(form: str) -> Mapping[str, str] | None:
         return FOREIGN_ANNUAL
     if base.startswith("8-K"):
         return CURRENT_REPORT
+    if base.startswith("EX-13"):
+        return SHAREHOLDER_REPORT
     return None
 
 
@@ -226,12 +288,14 @@ def _item_candidates(
     order = {id_: index for index, id_ in enumerate(vocabulary)}
     best: dict[tuple[int, str], _Candidate] = {}
 
-    def add(line: int, title: str, readings: list[tuple[str, float]], bonus: float) -> None:
+    def add(
+        line: int, title: str, also: str, readings: list[tuple[str, float]], bonus: float
+    ) -> None:
         for id_, score in readings:
             known = best.get((line, id_))
             if score + bonus > (known.score if known else 0.0):
                 best[line, id_] = _Candidate(
-                    line, offsets[line], id_, order[id_], title, score + bonus
+                    line, offsets[line], id_, order[id_], title, score + bonus, also
                 )
 
     part = "I"
@@ -246,12 +310,20 @@ def _item_candidates(
         readings = _readings(number, title, part, vocabulary)
         target = document.anchors.get(line.link_target or "", index)
         if target <= index:
-            add(index, title, readings, 0.2 * line.bold)
+            add(index, title, match["others"], readings, 0.2 * line.bold)
         elif index < target < len(offsets) and not _is_labelled(document.lines, target):
             # A contents entry that links to a heading without its Item number.
-            add(target, _PAGE_REFERENCE.sub("", title), readings, 0.2)
+            add(target, _without_page(title), match["others"], readings, 0.2)
     ordered = sorted(best.values(), key=lambda candidate: (candidate.line, candidate.order))
     return _without_contents_page(ordered, offsets)
+
+
+def _without_page(title: str) -> str:
+    """Drop the pages a contents entry ends with: `Risk Factors | 14, 30-51`."""
+    title = title[:_LONGEST_TITLE].rstrip(" |.,-–")
+    while shorter := _PAGE_REFERENCE.search(title):
+        title = title[: shorter.start()].rstrip(" |.,-–")
+    return title
 
 
 def _is_labelled(lines: list[Line], index: int) -> bool:
@@ -273,10 +345,8 @@ def _readings(
     if _REFERENCE.search(lowered):
         return []
     readings = []
-    for id_, expected in vocabulary.items():
-        overlap = max(
-            _overlap(lowered, title) for title in (expected, *_FORMER_TITLES.get(id_, ()))
-        )
+    for id_ in vocabulary:
+        overlap = max(_overlap(lowered, title) for title in _titles(id_, vocabulary))
         id_part, _, id_number = id_.rpartition("-")
         if id_number == number:
             if any(word in lowered for word in ("reserved", "removed", "omitted")):
@@ -339,7 +409,7 @@ def _best_sequence(candidates: list[_Candidate], end: int) -> list[_Candidate]:
         this = candidates[i]
         value, following = this.score + _reward(end - this.offset), None
         for j in range(i + 1, len(candidates)):
-            if candidates[j].order > this.order:
+            if candidates[j].order > this.order and candidates[j].line > this.line:
                 total = this.score + _reward(candidates[j].offset - this.offset) + best[j][0]
                 if total > value:
                     value, following = total, j
@@ -358,20 +428,38 @@ def _reward(gap: int) -> float:
     return min(gap, _LONG_SECTION) / _LONG_SECTION
 
 
-def _spans(chosen: list[_Candidate], end: int) -> list[Section]:
+def _spans(chosen: list[_Candidate], end: int, vocabulary: Mapping[str, str]) -> list[Section]:
     bounds = [*(candidate.offset for candidate in chosen), end]
     sections = [
-        Section(candidate.id, candidate.title[:200], start, stop, "item_heading")
+        Section(
+            candidate.id,
+            candidate.title[:200],
+            start,
+            stop,
+            also=tuple(_also(candidate, vocabulary)) if candidate.also else (),
+        )
         for candidate, start, stop in zip(chosen, bounds, bounds[1:], strict=False)
     ]
     if bounds[0] > 0 and chosen:
-        front = Section("front", "Everything before the first Item", 0, bounds[0], "item_heading")
+        front = Section("front", "Everything before the first Item", 0, bounds[0])
         sections.insert(0, front)
     return sections
 
 
+def _also(candidate: _Candidate, vocabulary: Mapping[str, str]) -> Iterator[str]:
+    """List the other Items of a heading such as `Items 7 and 7A` or `Items 10 through 14`."""
+    part, dash, _ = candidate.id.rpartition("-")
+    numbers = re.findall(r"\d{1,2}[A-C]?", candidate.also.upper())
+    last = f"{part}{dash}{numbers[-1]}"
+    is_range = re.search(r"through|[-–]", candidate.also, re.I) and last in vocabulary
+    for order, id_ in enumerate(vocabulary):
+        within = candidate.order < order <= list(vocabulary).index(last) if is_range else False
+        if within or (id_ != candidate.id and id_ in {f"{part}{dash}{n}" for n in numbers}):
+            yield id_
+
+
 def _whole(end: int) -> Section:
-    return Section("all", "Whole document", 0, end, "whole_document")
+    return Section("all", "Whole document", 0, end)
 
 
 def _from_contents_links(
@@ -379,34 +467,259 @@ def _from_contents_links(
 ) -> list[Section]:
     """Use the contents page's own links, for filers who do not print Item headings."""
     entries: dict[int, str] = {}
+    indexed: dict[str, tuple[int, str]] = {}
+    item, item_title = "", ""
+    linking = [line.text.split(" | ") for line in document.lines if line.links]
+    page_first = 2 * sum(bool(_PAGES.fullmatch(cells[0])) for cells in linking) > len(linking)
     for line in document.lines:
-        target = document.anchors.get(line.link_target or "")
-        title = _PAGE_REFERENCE.sub("", line.text)
-        if target is not None and target < len(offsets) and len(title) > 2:
-            entries.setdefault(target, title)
+        for words, link in _contents_entries(line, page_first=page_first):
+            target = document.anchors.get(link, len(offsets))
+            title = _PAGE_WORD.sub("", words)
+            entry = _ITEM_LINE.match(title)
+            if entry and vocabulary:
+                item = entry["number"] + (entry["letter"] or "").upper()
+                item_title = title = entry["title"].strip(" |.:") or title
+            elif title == words:
+                item = ""
+            if target >= len(offsets):
+                continue
+            if item in vocabulary:
+                # A cross-reference index: the first page of an Item may be on any of its rows.
+                indexed[item] = min(indexed.get(item, (target, item_title)), (target, item_title))
+            elif len(title) > 2 and not _PART_LINE.fullmatch(title):
+                entries.setdefault(target, title)
+    ids = _identified(entries, indexed, vocabulary)
     if len(entries) < _MIN_ITEMS:
         return [_whole(end)]
     starts = sorted(entries)
-    used: set[str] = set()
     sections = []
     if offsets[starts[0]] > 0:
-        front = Section(
-            "front", "Everything before the first", 0, offsets[starts[0]], "contents_link"
-        )
-        sections.append(front)
+        sections.append(Section("front", "Everything before the first", 0, offsets[starts[0]]))
     for number, (first, following) in enumerate(zip(starts, [*starts[1:], None], strict=True), 1):
-        title = entries[first]
-        id_ = _matching_item(title, vocabulary, used) or f"s{number}"
-        used.add(id_)
         stop = end if following is None else offsets[following]
-        sections.append(Section(id_, title[:200], offsets[first], stop, "contents_link"))
+        id_ = ids.get(first) or f"s{number}"
+        sections.append(Section(id_, entries[first][:200], offsets[first], stop))
     return sections
 
 
-def _matching_item(title: str, vocabulary: Mapping[str, str], used: set[str]) -> str | None:
-    words = set(_WORD.findall(title.lower())) - _STOP_WORDS - {"item"}
-    for id_, expected in vocabulary.items():
-        wanted = set(_WORD.findall(expected.lower())) - _STOP_WORDS
-        if id_ not in used and words and len(words & wanted) / len(words | wanted) >= 0.6:
-            return id_
-    return None
+def _contents_entries(line: Line, *, page_first: bool) -> list[tuple[str, str]]:
+    """Return each title in a line of contents and where it links, or nothing if it does not.
+
+    Two entries may share a line, side by side, and the link may be on the page number alone.
+    """
+    if not line.links:
+        return [(_without_page(line.text), "")]
+    cells = line.text.split(" | ")
+    links = list(line.links)
+    entries: list[tuple[str, str]] = []
+    titles: list[str] = []
+    linked: Counter[str] = Counter()
+
+    def close() -> None:
+        title = _without_page(" | ".join(titles))
+        # A few linked words of many are a reference in the prose, not an entry.
+        clear = (target for target, count in linked.most_common(1) if 2 * count > len(title))
+        entries.append((title, next(clear, "")))
+        titles.clear()
+        linked.clear()
+
+    for cell in cells:
+        in_index = re.match(r"Pages? (?=.)", cell)
+        is_page = bool(_PAGES.fullmatch(cell[in_index.end() if in_index else 0 :]))
+        mine: Counter[str] = Counter()
+        while links and links[0][1] in cell:
+            target, words = links.pop(0)
+            mine[target] += _LONGEST_TITLE if is_page else len(words)
+        another = mine and not is_page and not mine.keys() & linked.keys()
+        if titles and ((is_page and page_first) or (another and len(titles[-1]) > _LABEL)):
+            close()
+        linked.update(mine)
+        if not is_page:
+            titles.append(cell)
+        elif titles and not page_first:
+            close()
+            if in_index:
+                entries[-1] = (f"{entries[-1][0]} | Pages", entries[-1][1])
+    if titles:
+        close()
+    return entries
+
+
+def _identified(
+    entries: dict[int, str], indexed: Mapping[str, tuple[int, str]], vocabulary: Mapping[str, str]
+) -> dict[int, str]:
+    """Say which contents entries are Items, by their titles first and then by the index."""
+    likely = sorted(
+        ((-score, start, id_) for start, title in entries.items() for id_ in vocabulary
+         if (score := _likeness(title, id_, vocabulary)) >= _LEAST_LIKENESS)
+    )  # fmt: skip
+    ids: dict[int, str] = {}
+    for _, start, id_ in likely:
+        if start not in ids and id_ not in ids.values():
+            ids[start] = id_
+    discussion = next((start for start, id_ in ids.items() if id_ in {"7", "I-2"}), None)
+    if discussion is not None and "8" in vocabulary and "8" not in ids.values():
+        after = (s for s in sorted(entries) if s > discussion and _REPORTS.fullmatch(entries[s]))
+        if (statements := next(after, None)) is not None:
+            ids[statements] = "8"
+    for id_, (start, title) in indexed.items():
+        if start not in ids and id_ not in ids.values():
+            ids[start] = id_
+            entries.setdefault(start, title)
+    return ids
+
+
+def _titles(id_: str, vocabulary: Mapping[str, str]) -> tuple[str, ...]:
+    """Return the titles an Item goes by."""
+    others = _OTHER_TITLES.get(id_, ()) if vocabulary[id_] == ANNUAL.get(id_) else ()
+    return (vocabulary[id_], *others)
+
+
+def _likeness(title: str, id_: str, vocabulary: Mapping[str, str]) -> float:
+    """Return how alike a title and an Item's own are, by the words in both."""
+    if title.lower().startswith("note"):
+        return 0.0
+    alike = 0.0
+    for cells in {title, title.partition(" | ")[0]}:
+        words = set(_WORD.findall(cells.lower())) - _STOP_WORDS - {"item"}
+        for expected in _titles(id_, vocabulary):
+            wanted = set(_WORD.findall(expected.lower())) - _STOP_WORDS
+            alike = max(alike, len(words & wanted) / len(words | wanted))
+    # "Other information" is what many a heading is about.
+    return alike if id_ not in {"9B", "II-5"} or alike == 1 else 0.0
+
+
+def _with_main_parts(
+    document: TextDocument,
+    offsets: list[int],
+    sections: list[Section],
+    vocabulary: Mapping[str, str],
+) -> list[Section]:
+    """Give the discussion and the financial statements their whole text.
+
+    Their Items may hold only a title, with the text under subtitles, or only refer to other
+    pages of the document, often the last ones.
+    """
+    discussion, statements = "7", "8"
+    if vocabulary is QUARTERLY:
+        discussion, statements = "I-2", "I-1"
+    elif vocabulary is FOREIGN_ANNUAL:
+        discussion, statements = "5", "18"
+    roles = (discussion, statements)
+    sections = [
+        _with_subtitles(sections, position, vocabulary)
+        if section.id in {"1", *roles} and vocabulary is not FOREIGN_ANNUAL
+        else section
+        for position, section in enumerate(sections)
+    ]
+    fewest = {discussion: _LONG_SECTION, statements: _LONG_STATEMENTS}
+    pointers = {
+        s.id: s
+        for s in sections
+        if s.length < fewest.get(s.id, 0)
+        or (s.id == discussion and _likeness(s.title, s.id, vocabulary) < _LEAST_LIKENESS)
+    }
+    missing = {role for role in roles if role in pointers or all(s.id != role for s in sections)}
+    headings = _Headings.of(document, offsets)
+    after = pointers[discussion].end if discussion in pointers else 0
+    found: dict[str, int | None] = {}
+    if statements in missing:
+        found[statements] = headings.statements(sections)
+    if discussion in missing:
+        found[discussion] = headings.discussion(after) or headings.discussion(0)
+    starts = {id_: start for id_, start in found.items() if start is not None}
+    kept = [s for s in sections if s.id not in starts]
+    named = [s.start for s in kept if not _is_unnamed(s)]
+    for id_, start in starts.items():
+        stop = min(
+            (other for other in [*named, *starts.values()] if other > start),
+            default=sections[-1].end,
+        )
+        inside = [s.id for s in kept if start <= s.start < stop]
+        kept = [replace(s, end=start) if s.start < start < s.end else s for s in kept]
+        also = next((s.also for s in sections if s.id == id_), ())
+        through = inside[-1] if inside else None
+        kept.append(Section(id_, vocabulary[id_], start, stop, through, also))
+    return sorted((s for s in kept if s.length), key=lambda section: (section.start, -section.end))
+
+
+@dataclass(frozen=True, slots=True)
+class _Headings:
+    """Where the lines are that may open the main parts of a report."""
+
+    discussions: list[int]
+    reports: list[int]
+    statement_names: list[tuple[int, str]]
+    """The headings that name a financial statement, and which."""
+
+    @classmethod
+    def of(cls, document: TextDocument, offsets: list[int]) -> Self:
+        """Find them, leaving out the entries of a contents page."""
+        headings = cls([], [], [])
+        for index, line in enumerate(document.lines):
+            if len(line.text) > _LONGEST_HEADING or (
+                document.anchors.get(line.link_target or "", 0) > index
+            ):
+                continue
+            if _DISCUSSION.fullmatch(line.text):
+                headings.discussions.append(offsets[index])
+            elif _REPORTS.fullmatch(line.text):
+                headings.reports.append(offsets[index])
+            elif _STATEMENT.fullmatch(line.text):
+                headings.statement_names.append((offsets[index], line.text.lower()))
+        return headings
+
+    def discussion(self, after: int) -> int | None:
+        """Return where management's discussion starts, past the Item that refers to it."""
+        others = [*self.reports, *(start for start, _ in self.statement_names)]
+        for start in self.discussions:
+            listed = any(start < other < start + _LONG_SECTION for other in others)
+            if start >= after and not listed:
+                return start
+        return None
+
+    def statements(self, sections: list[Section]) -> int | None:
+        """Return where the statements follow each other, or the reports on them before."""
+        consolidated = [name for name in self.statement_names if "consolidated" in name[1]]
+        for names in (consolidated, self.statement_names):
+            for (start, name), (second, _) in pairwise(names):
+                if not start + _LISTED_WITHIN < second < start + _LONG_STATEMENT:
+                    continue  # The names in an index, or the last of them.
+                together = [name] + [
+                    other
+                    for place, other in names
+                    if start + _LISTED_WITHIN < place < start + _THREE_STATEMENTS
+                ]
+                kinds = sum(any(kind.search(name) for name in together) for kind in _KINDS)
+                if len(together) > 2 and kinds > 1:
+                    before = (s.start for s in sections if s.start <= start and not _is_unnamed(s))
+                    floor = max(max(before, default=0), start - _LONG_REPORT)
+                    return next((place for place in self.reports if floor <= place < start), start)
+        return None
+
+
+def _is_unnamed(section: Section) -> bool:
+    return section.id.startswith("s")
+
+
+def _with_subtitles(
+    sections: list[Section], position: int, vocabulary: Mapping[str, str]
+) -> Section:
+    """Extend an Item that is little more than a title over the parts that follow it."""
+
+    def is_part(other: Section) -> bool:
+        if other.id in {"I-1", "I-2", "7", "8"}:
+            return False
+        return (
+            _is_unnamed(other)
+            or other.id == "6"  # Selected financial data was often in the discussion.
+            or _likeness(other.title, other.id, vocabulary) < _LEAST_LIKENESS
+        )
+
+    section = sections[position]
+    following = position + 1
+    if any(_is_unnamed(other) for other in sections):
+        while following < len(sections) and is_part(sections[following]):
+            following += 1
+    last = sections[following - 1]
+    return replace(section, end=last.end, through=last.id) if last is not section else section

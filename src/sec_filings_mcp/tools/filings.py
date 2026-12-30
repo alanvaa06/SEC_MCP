@@ -1,8 +1,9 @@
 """Finding filings and reading what they say."""
 
+import asyncio
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import replace
 from datetime import date
 from textwrap import shorten
@@ -25,6 +26,7 @@ from sec_filings_mcp.tools.arguments import (
     FiledFromArg,
     FiledToArg,
     FilingArg,
+    ManyArg,
     OffsetArg,
     check_window,
 )
@@ -42,14 +44,14 @@ from sec_filings_mcp.tools.registry import Toolset, services
 toolset = Toolset()
 
 FormsArg = Annotated[
-    list[str] | None,
+    ManyArg | None,
     Field(
         description="Form types, e.g. ['10-K', '8-K', 'DEF 14A', '13D']. Amendments (/A) are "
         "included; ask for '10-K/A' to get only those."
     ),
 ]
 ItemsArg = Annotated[
-    list[str] | None,
+    ManyArg | None,
     Field(
         description="8-K Item codes: 1.01 agreement, 1.05 cyber incident, 2.01 acquisition, "
         "2.02 results, 4.02 non-reliance, 5.02 officers and directors, 7.01 Reg FD, 8.01 other."
@@ -58,7 +60,7 @@ ItemsArg = Annotated[
 DocumentArg = Annotated[
     str,
     Field(description="Which file of the filing: its type (EX-99.1), name or sequence number. "
-          "Default: the main document."),
+          "Default: the main document.", max_length=100),
 ]  # fmt: skip
 
 _ATTACHED_DATA = re.compile(r"EX-10[01]\.|GRAPHIC|XML|ZIP|EXCEL|JSON")
@@ -70,7 +72,17 @@ _SECTION_NICKNAMES = {
     "legal": "legal proceedings",
     "risks": "risk factors",
 }
+_ITEM_NUMBER = re.compile(r"(?:i{1,3}|iv)-\d{1,2}[a-c]?|\d{1,2}[a-k]?|\d\.\d\d|s\d{1,3}")
+_ELSEWHERE = re.compile(
+    r"incorporated\b.{0,60}\bby reference|\b(?:see|refer to|set forth|included|contained|found"
+    r"|appears?|presented|captions?|pages?)\b", re.I
+)  # fmt: skip
+_POINTER = 1_500
 _FORMS_SHOWN = 10
+_PARTIES_SHOWN = 12
+_DOCUMENTS_SHOWN = 60
+_SECTIONS_SHOWN = 80
+_MOST_COMPARED = 600_000
 _FIRST_XBRL = date(2009, 6, 1)
 _BETTER_TOOL = {
     "3": "get_insider_activity",
@@ -118,8 +130,12 @@ class FilingOutline(Output):
     items: dict[str, str] = Field(default_factory=dict)
     parties: Table
     documents: Table
-    sections: Table | None = Field(None, description="Sections of the main document.")
-    hint: str | None = None
+    sections: Table | None = Field(
+        None,
+        description="Sections of the main document. A section with `through` holds the ones after "
+        "it up to that id.",
+    )
+    notes: list[str] = Field(default_factory=list)
 
 
 class FilingText(Output):
@@ -131,6 +147,7 @@ class FilingText(Output):
     offset: int
     next_offset: int | None = Field(None, description="Pass as `offset` to continue.")
     end: int = Field(description="Offset where the section or document ends.")
+    note: str | None = None
     text: str
 
 
@@ -150,7 +167,9 @@ class Comparison(Output):
     baseline: FilingSource
     filing: FilingSource
     section: str
-    similarity: float = Field(description="1.0 when the text is identical.")
+    characters: list[int] = Field(description="How long the text is in each of the two.")
+    similarity: float = Field(description="Share of words in common: 1.0 when all are.")
+    note: str | None = None
     summary: dict[str, int]
     changes: Table
     page: Page
@@ -208,7 +227,7 @@ async def list_filings(
         )
         if shown
         else None,
-        item_names=_names(code for filing in shown for code in filing.items),
+        item_names=_names(code for f in shown if f.form.startswith("8-K") for code in f.items),
         page=page,
         note=None if found else await _what_there_is(companies, filer.cik),
     )
@@ -235,16 +254,17 @@ async def search_filings(
         str,
         Field(
             description='Words that must all appear, "exact phrases", OR between terms, -word to '
-            "exclude, word* for a prefix. Leave empty to browse by the other filters."
+            "exclude, word* for a prefix. Leave empty to browse by the other filters.",
+            max_length=500,
         ),
     ] = "",
     forms: FormsArg = None,
     company: Annotated[
-        str, Field(description="Limit to one filer: ticker, CIK or full name.")
+        str, Field(description="Limit to one filer: ticker, CIK or full name.", max_length=150)
     ] = "",
     items: ItemsArg = None,
     sic: Annotated[
-        list[str] | None, Field(description="Industry SIC codes, e.g. ['7372'] for software.")
+        ManyArg | None, Field(description="Industry SIC codes, e.g. ['7372'] for software.")
     ] = None,
     filed_from: FiledFromArg = None,
     filed_to: FiledToArg = None,
@@ -316,9 +336,9 @@ async def search_filings(
         )
         if shown
         else None,
-        item_names=_names(code for hit in shown for code in hit.items),
+        item_names=_names(code for h in shown if h.form.startswith("8-K") for code in h.items),
         page=Page(total=total, next_offset=end if end < min(total, MAX_RESULTS) else None),
-        note=_about_total(total, exact),
+        note=_about_total(total, is_exact=exact, query=query, filed_from=filed_from),
     )
 
 
@@ -341,16 +361,16 @@ async def get_filing(filing: FilingArg, context: Context) -> FilingOutline:
     except NotFoundError:
         pass  # A paper or PDF filing still has a header worth returning.
     readable = [d for d in index.documents if not _ATTACHED_DATA.match(d.type)]
-    better = _BETTER_TOOL.get(index.form.removesuffix("/A"))
-    if better == "get_financials" and index.filed < _FIRST_XBRL:
-        better = None
     return FilingOutline(
         filing=FilingSource.of(opened),
         accepted=index.accepted,
         items=_names(index.items),
         parties=table(
             ("cik", "name", "role"),
-            ({"cik": p.cik, "name": p.name, "role": p.role} for p in index.parties[:12]),
+            (
+                {"cik": p.cik, "name": p.name, "role": p.role}
+                for p in index.parties[:_PARTIES_SHOWN]
+            ),
         ),
         documents=table(
             ("sequence", "type", "description", "name", "bytes"),
@@ -362,26 +382,47 @@ async def get_filing(filing: FilingArg, context: Context) -> FilingOutline:
                     "name": d.name,
                     "bytes": d.size or None,
                 }
-                for d in readable[:60]
+                for d in readable[:_DOCUMENTS_SHOWN]
             ),
         ),
         sections=table(
-            ("section", "title", "characters"),
+            ("section", "title", "characters", "through"),
             (
                 {
                     "section": section.id,
                     "title": _clip(section.title, 90) or names.get(section.id),
                     "characters": section.length,
+                    "through": section.through,
                 }
-                for section in sections[:80]
+                for section in sections[:_SECTIONS_SHOWN]
             ),
         )
         if sections
         else None,
-        hint=f"{better} returns this form as structured data."
-        if better
-        else _annual_report_hint(readable, sections),
+        notes=list(_outline_notes(opened, readable, sections)),
     )
+
+
+def _outline_notes(
+    filing: OpenFiling, readable: Sequence[Document], sections: Sequence[Section]
+) -> Iterator[str]:
+    index = filing.index
+    better = _BETTER_TOOL.get(index.form.removesuffix("/A"))
+    if better and not (better == "get_financials" and index.filed < _FIRST_XBRL):
+        yield f"{better} returns this form as structured data."
+    main = [section for section in sections if section.id in {"7", "8"}]
+    report = _annual_report(filing)
+    if report and any(section.length < _POINTER for section in main):
+        yield f"Items 7 and 8 are in the annual report: read_filing with document={report!r}."
+    for name, items, shown in (
+        ("parties", index.parties, _PARTIES_SHOWN),
+        ("documents", readable, _DOCUMENTS_SHOWN),
+        ("sections", sections, _SECTIONS_SHOWN),
+    ):
+        if len(items) > shown:
+            yield f"Only the first {shown} of {len(items)} {name} are listed."
+    if len(sections) > _SECTIONS_SHOWN:
+        yield "Reach the other sections with words of their title, or with search_in_filing."
 
 
 @toolset.tool("Read a filing")
@@ -392,7 +433,8 @@ async def read_filing(
         str,
         Field(
             description="Section id or title words from get_filing: '1A', 'risk factors', "
-            "'7' (10-K MD&A), 'I-2' (10-Q MD&A), '2.02' (8-K). Default: the whole document."
+            "'7' (10-K MD&A), 'I-2' (10-Q MD&A), '2.02' (8-K). Default: the whole document.",
+            max_length=200,
         ),
     ] = "",
     document: DocumentArg = "",
@@ -415,7 +457,7 @@ async def read_filing(
     content = await filings.read(opened, await filings.document(opened, document))
     chosen = _choose_section(content, section, opened) if section else None
     first, last = (chosen.start, chosen.end) if chosen else (0, len(content.text))
-    start = first if offset is None else offset
+    start = max(first, offset or 0)
     if start >= last > 0:
         raise InvalidInputError(f"Offset {start} is past the end of this text, which is {last}.")
     end = _cut(content.text, start, min(start + max_chars, last), last)
@@ -426,6 +468,7 @@ async def read_filing(
         offset=start,
         next_offset=end if end < last else None,
         end=last,
+        note=_elsewhere(opened, content, chosen) if chosen else None,
         text=content.text[start:end].strip("\n"),
     )
 
@@ -435,7 +478,8 @@ async def search_in_filing(
     filing: FilingArg,
     query: Annotated[
         str,
-        Field(description='Words and "exact phrases"; passages with most of them come first.',
+        Field(description='Words and "exact phrases"; passages with most of them come first. '
+              "A word also finds longer ones it starts: restat, restated.",
               min_length=2, max_length=300),
     ],
     context: Context,
@@ -480,12 +524,21 @@ async def search_in_filing(
 
 @toolset.tool("Compare two filings")
 async def compare_filings(
-    baseline: Annotated[str, Field(description="The earlier filing, given like `filing`.")],
-    filing: FilingArg,
-    section: Annotated[
-        str, Field(description="Section to compare, e.g. '1A' or 'risk factors'.", min_length=1)
+    baseline: Annotated[
+        str,
+        Field(description="The earlier filing, given like `filing`.", min_length=3, max_length=300),
     ],
+    filing: FilingArg,
     context: Context,
+    section: Annotated[
+        str,
+        Field(
+            description="Section to compare, e.g. '1A' or 'risk factors'. Default: the whole "
+            "document.",
+            max_length=200,
+        ),
+    ] = "",
+    document: DocumentArg = "",
     offset: OffsetArg = 0,
     limit: Annotated[int, Field(description="Changes per page.", ge=1, le=100)] = 20,
 ) -> Comparison:
@@ -496,22 +549,33 @@ async def compare_filings(
     of the same form.
     """
     filings = services(context).filings
-    texts, sources, title = [], [], ""
+    texts, sources, title, notes = [], [], "whole document", []
     for reference in (baseline, filing):
         opened = await filings.open(reference)
-        content = await filings.read(opened, await filings.document(opened))
-        chosen = _choose_section(content, section, opened)
-        texts.append(content.text[chosen.start : chosen.end])
+        content = await filings.read(opened, await filings.document(opened, document))
+        start, end = 0, len(content.text)
+        if section:
+            chosen = _choose_section(content, section, opened)
+            start, end, title = chosen.start, chosen.end, f"{chosen.id} {chosen.title}"
+            if note := _elsewhere(opened, content, chosen):
+                notes.append(f"{opened.accession}: {note}")
+        texts.append(content.text[start:end])
         sources.append(FilingSource.of(opened))
-        title = f"{chosen.id} {chosen.title}"
-    changes, similarity = compare(*texts)
+    if sum(map(len, texts)) > _MOST_COMPARED:
+        raise InvalidInputError(
+            f"These texts have {len(texts[0]):,} and {len(texts[1]):,} characters, too many to "
+            "compare. Compare them section by section: get_filing lists the sections."
+        )
+    changes, similarity = await asyncio.to_thread(compare, *texts)
     shown, page = paginate(changes, offset, limit)
     kinds = [change.kind for change in changes]
     return Comparison(
         baseline=sources[0],
         filing=sources[1],
         section=title,
+        characters=[len(text) for text in texts],
         similarity=round(similarity, 3),
+        note=" ".join(notes) or None,
         summary={kind: kinds.count(kind) for kind in ("added", "removed", "reworded")},
         changes=table(
             ("kind", "text"),
@@ -521,31 +585,49 @@ async def compare_filings(
     )
 
 
-def _annual_report_hint(documents: list[Document], sections: list[Section]) -> str | None:
-    """Point to the exhibit when a 10-K only refers to the annual report to shareholders."""
-    discussion = next((section for section in sections if section.id == "7"), None)
-    if discussion and discussion.length < 1_000 and any(d.type == "EX-13" for d in documents):
-        return "Items 7 and 8 are in the annual report: read_filing with document='EX-13'."
-    return None
+def _annual_report(filing: OpenFiling) -> str | None:
+    """Return the exhibit with the annual report to shareholders, if there is one."""
+    return next((d.type for d in filing.index.documents if d.type.startswith("EX-13")), None)
 
 
-def _item_codes(items: list[str] | None) -> tuple[str, ...]:
+def _elsewhere(filing: OpenFiling, content: ReadableDocument, section: Section) -> str | None:
+    """Say where to go on when an Item only refers to text in another place."""
+    text = content.text[section.start : section.end]
+    if len(text) > _POINTER or not _ELSEWHERE.search(text):
+        return None
+    note = "This section is short and seems to refer to text elsewhere."
+    if content.document == filing.index.primary and (report := _annual_report(filing)):
+        return f"{note} The annual report to shareholders is document={report!r}."
+    return f"{note} Find it with search_in_filing, or among the sections of get_filing."
+
+
+def _item_codes(items: Sequence[str] | None) -> tuple[str, ...]:
     codes = tuple(item.lower().removeprefix("item").strip() for item in items or ())
     if unknown := [code for code in codes if code not in CURRENT_REPORT]:
         raise InvalidInputError(
             f"Unknown 8-K Item {', '.join(unknown)}. Codes: "
-            + "; ".join(f"{code} {name}" for code, name in CURRENT_REPORT.items())
+            + "; ".join(f"{code} {name}" for code, name in CURRENT_REPORT.items() if "." in code)
+            + ". Until August 2004: 1 to 12."
         )
     return codes
 
 
-def _about_total(total: int, is_exact: bool) -> str | None:
-    if total == 0:
-        return (
+def _about_total(total: int, *, is_exact: bool, query: str, filed_from: date | None) -> str | None:
+    notes = []
+    if total == 0 and query.strip():
+        notes.append(
             "Nothing matches. Every word must appear in the same document: try fewer words, "
             "wider dates or more forms."
         )
-    return None if is_exact else "EDGAR stopped counting: there are more matches than the total."
+    elif total == 0:
+        notes.append("Nothing matches. Try wider dates or other filters.")
+    elif not is_exact:
+        notes.append("EDGAR stopped counting: there are more matches than the total.")
+    if filed_from and filed_from < EARLIEST:
+        notes.append(
+            f"Full-text search starts in {EARLIEST.year}: list_filings has a company's older ones."
+        )
+    return " ".join(notes) or None
 
 
 def _names(codes: Iterable[str]) -> dict[str, str]:
@@ -562,7 +644,9 @@ def _label(content: ReadableDocument) -> str:
 
 
 def _section_at(content: ReadableDocument, offset: int) -> str | None:
-    return next((s.id for s in content.sections if s.start <= offset < s.end), None)
+    """Return the innermost section at a position."""
+    around = [section for section in content.sections if section.start <= offset < section.end]
+    return min(around, key=lambda section: section.length).id if around else None
 
 
 def _choose_section(content: ReadableDocument, wanted: str, filing: OpenFiling) -> Section:
@@ -570,14 +654,23 @@ def _choose_section(content: ReadableDocument, wanted: str, filing: OpenFiling) 
     names = vocabulary_of(filing.index.form) or {}
     key = wanted.strip().lower().removeprefix("item").strip(" .")
     words = set(_SECTION_NICKNAMES.get(key, key).replace("&", " ").split())
-    by_id = [s for s in content.sections if s.id.lower() == key]
-    by_number = [s for s in content.sections if s.id.lower().rpartition("-")[2] == key]
-    by_title = [
-        s
-        for s in content.sections
-        if words <= set(re.findall(r"\w+", f"{s.title} {names.get(s.id, '')}".lower()))
+
+    def goes_by(*ids: str) -> bool:
+        return any(key in {id_.lower(), id_.lower().rpartition("-")[2]} for id_ in ids)
+
+    def is_titled(section: Section) -> bool:
+        title = f"{section.title} {names.get(section.id, '')}".lower()
+        return words <= set(re.findall(r"\w+", title))
+
+    ways: list[Callable[[Section], bool]] = [
+        lambda section: section.id.lower() == key,
+        lambda section: goes_by(section.id),
+        lambda section: goes_by(*section.also),
     ]
-    for matches in (by_id, by_number, by_title):
+    if not _ITEM_NUMBER.fullmatch(key):
+        ways += [lambda section: section.id in names and is_titled(section), is_titled]
+    for fits in ways:
+        matches = [section for section in content.sections if fits(section)]
         if len(matches) == 1:
             return matches[0]
         if matches:

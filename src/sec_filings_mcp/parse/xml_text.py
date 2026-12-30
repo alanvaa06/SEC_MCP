@@ -50,7 +50,7 @@ def render_xml(body: bytes) -> tuple[TextDocument, list[Section]]:
     for (name, start), stop in zip(starts, bounds[1:], strict=True):
         names[name] = names.get(name, 0) + 1
         unique = name if names[name] == 1 else f"{name}-{names[name]}"
-        sections.append(Section(unique, name, start, stop, "xml_element"))
+        sections.append(Section(unique, name, start, stop))
     return document, sections
 
 

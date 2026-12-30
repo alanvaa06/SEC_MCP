@@ -5,9 +5,12 @@ from functools import wraps
 from typing import Any, TypeVar, get_type_hints
 
 from fastmcp import Context, FastMCP
-from fastmcp.exceptions import ToolError
-from mcp_types import ToolAnnotations
+from fastmcp.exceptions import ToolError, ValidationError
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools import ToolResult
+from mcp_types import CallToolRequestParams, ToolAnnotations
 from pydantic import BaseModel
+from pydantic import ValidationError as InvalidArguments
 
 from sec_filings_mcp.edgar.services import Services
 from sec_filings_mcp.errors import SecMcpError
@@ -50,6 +53,49 @@ class Toolset:
                 tags={tag},
                 output_schema=_compact(result.model_json_schema(mode="validation")),
             )
+
+
+class ArgumentErrors(Middleware):
+    """Tells the model which argument to change, and which ones there are."""
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[CallToolRequestParams],
+        call_next: CallNext[CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        """Rewrite the errors of a call that does not fit the tool's arguments."""
+        try:
+            return await call_next(context)
+        except ValidationError as error:
+            if not isinstance(error.__cause__, InvalidArguments) or not context.fastmcp_context:
+                raise
+            name = context.message.name
+            tool = await context.fastmcp_context.fastmcp.get_tool(name)
+            schema = tool.parameters if tool else {}
+            raise ToolError(_what_is_wrong(name, error.__cause__, schema)) from error
+
+
+def _what_is_wrong(tool: str, error: InvalidArguments, schema: dict[str, Any]) -> str:
+    problems, is_misnamed = [], False
+    for problem in error.errors(include_url=False):
+        argument = ".".join(str(part) for part in problem["loc"])
+        if problem["type"] == "unexpected_keyword_argument":
+            is_misnamed = True
+            problems.append(f"there is no argument `{argument}`")
+        elif problem["type"] == "missing_argument":
+            is_misnamed = True
+            problems.append(f"`{argument}` is required")
+        else:
+            given = str(problem["input"])[:60]
+            problems.append(f"`{argument}`: {problem['msg']}, not {given!r}")
+    message = f"{tool}: {'; '.join(dict.fromkeys(problems))}."
+    if not is_misnamed:
+        return message
+    required = schema.get("required", [])
+    names = [
+        f"{name} (required)" if name in required else name for name in schema.get("properties", {})
+    ]
+    return f"{message} Arguments: {', '.join(names)}."
 
 
 def _explaining_errors(

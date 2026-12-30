@@ -8,7 +8,14 @@ from difflib import SequenceMatcher
 
 _TERM = re.compile(r'"([^"]+)"|(\S+)')
 _WORD = re.compile(r"\w+")
+_MEANINGFUL = re.compile(r"\w+|[$€£¥%]|[(\-−](?=[$€£¥]?\d)")
+"""Words, and the signs that change what a number says."""
+_LETTERS = re.compile(r"[^\W\d_]{2}")
 _MARGIN = 160
+_CURLY_QUOTES = str.maketrans("“”„", '"""')
+_ALIKE = {mark: f"[{marks}]" for marks in ("'’‘`´", "\\-–—‑−") for mark in marks if mark != "\\"}
+"""Marks that readers do not tell apart, and filers use as they come."""
+_WHOLE_WORD = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,15 +32,28 @@ class Change:
     """A paragraph that is new, gone or reworded."""
 
     kind: str
-    text: str
+    before: str
+    after: str
+
+    @property
+    def text(self) -> str:
+        """The paragraph, with a rewording shown in place: [-old words-] {+new words+}."""
+        if self.before and self.after:
+            return _inline_diff(self.before, self.after)
+        return self.before or self.after
 
 
 def find_passages(text: str, query: str, width: int) -> tuple[list[Passage], int]:
     """Return the passages that hold the most of the query's terms, and how many terms it has.
 
-    Terms are words or "exact phrases", matched at word starts without regard to case.
+    Terms are words or "exact phrases", matched at word starts without regard to case. Words of
+    up to three letters must be there whole, or `AI` would find `air`.
     """
-    terms = [phrase or word for phrase, word in _TERM.findall(query)]
+    terms = [
+        phrase or word
+        for phrase, word in _TERM.findall(query.translate(_CURLY_QUOTES))
+        if word not in {"OR", "AND"}
+    ]
     patterns = [_pattern(term) for term in terms if _WORD.search(term)]
     if not patterns:
         return [], 0
@@ -62,8 +82,11 @@ def find_passages(text: str, query: str, width: int) -> tuple[list[Passage], int
 
 
 def _pattern(term: str) -> re.Pattern[str]:
-    words = r"\s+".join(re.escape(word) for word in term.split())
-    return re.compile(rf"(?<!\w){words}", re.I)
+    words = r"\s+".join(
+        "".join(_ALIKE.get(mark) or re.escape(mark) for mark in word) for word in term.split()
+    )
+    end = r"(?:e?s)?(?!\w)" if len(term) <= _WHOLE_WORD else ""
+    return re.compile(rf"(?<!\w){words}{end}", re.I)
 
 
 def _line_bounds(text: str, first: int, last: int, width: int) -> tuple[int, int]:
@@ -106,11 +129,11 @@ def _similarity(old: list[str], new: list[str]) -> float:
 
 
 def _paragraphs(text: str) -> list[str]:
-    return [line for line in text.splitlines() if len(_WORD.findall(line)) > 2]
+    return [line for line in text.splitlines() if _LETTERS.search(line)]
 
 
 def _key(line: str) -> str:
-    return " ".join(_WORD.findall(line.lower()))
+    return " ".join(_MEANINGFUL.findall(line.lower()))
 
 
 def _pair_up(gone: list[str], added: list[str]) -> list[Change]:
@@ -126,10 +149,10 @@ def _pair_up(gone: list[str], added: list[str]) -> list[Change]:
             if both > score:
                 best, score = index, both
         if best is None:
-            changes.append(Change("added", line))
+            changes.append(Change("added", "", line))
         else:
-            changes.append(Change("reworded", _inline_diff(left.pop(best), line)))
-    return changes + [Change("removed", line) for line in left.values()]
+            changes.append(Change("reworded", left.pop(best), line))
+    return changes + [Change("removed", line, "") for line in left.values()]
 
 
 def _inline_diff(before: str, after: str) -> str:

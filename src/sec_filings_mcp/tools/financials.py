@@ -23,7 +23,7 @@ from sec_filings_mcp.parse.metrics import (
     MetricSeries,
     ratios,
 )
-from sec_filings_mcp.tools.arguments import AsOfArg, CompanyArg, OffsetArg
+from sec_filings_mcp.tools.arguments import AsOfArg, CompanyArg, ManyArg, OffsetArg
 from sec_filings_mcp.tools.output import (
     CompanyRef,
     Output,
@@ -60,7 +60,7 @@ async def get_financials(
     context: Context,
     company: CompanyArg,
     metrics: Annotated[
-        list[str],
+        ManyArg,
         Field(
             description="Groups: key, income, balance, cash_flow, industry (banks, insurers), "
             "ratios, all. Or single metrics, such as revenue, eps_diluted, free_cash_flow, "

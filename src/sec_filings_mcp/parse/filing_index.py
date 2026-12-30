@@ -51,8 +51,11 @@ class FilingIndex:
 
     @property
     def primary(self) -> Document:
-        """The main document: the first one a person can read."""
-        return self.documents[0]
+        """The main document: the first one, or its text when that is a PDF."""
+        first = self.documents[0]
+        if first.name.lower().endswith(".pdf"):
+            return next((d for d in self.documents if d.type == "TEXT-EXTRACT"), first)
+        return first
 
 
 def parse_filing_index(body: bytes, accession: str, url: str) -> FilingIndex:

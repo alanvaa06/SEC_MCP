@@ -1,13 +1,31 @@
 """Arguments that many tools take, described once."""
 
+import json
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 
 from sec_filings_mcp.errors import InvalidInputError
 from sec_filings_mcp.parse.datasets import month_end
 
+
+def _listed(value: Any) -> Any:
+    """Take `10-K` or `10-K, 10-Q` for a list, which is how models often write one."""
+    if not isinstance(value, str):
+        return value
+    if value.lstrip().startswith("["):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
+ManyArg = Annotated[
+    list[Annotated[str, Field(max_length=150)]], BeforeValidator(_listed), Field(max_length=60)
+]
+"""Several words or codes. The length of each keeps a search from being made to crawl."""
 CompanyArg = Annotated[
     str, Field(description="Ticker (AAPL, BRK.B), CIK, or full name.", min_length=1, max_length=150)
 ]
@@ -15,7 +33,8 @@ FilingArg = Annotated[
     str,
     Field(
         description="Accession number, sec.gov URL, or a company and form for the latest one: "
-        "'AAPL 10-K', or 'AAPL 10-K 2023' for the period ending in 2023.",
+        "'AAPL 10-K'. Add when its period ended for an earlier one: 'AAPL 10-K 2023', "
+        "'AAPL 10-Q 2026-06'.",
         min_length=3,
         max_length=300,
     ),

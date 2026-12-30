@@ -1,12 +1,9 @@
-"""Rendering documents, finding their sections, passages and changes."""
-
-from itertools import pairwise
+"""Rendering documents, finding passages in them, and what changed between two."""
 
 import pytest
 
 from sec_filings_mcp.parse.forms import edgar_forms, is_form
 from sec_filings_mcp.parse.passages import compare, find_passages
-from sec_filings_mcp.parse.sections import find_sections
 from sec_filings_mcp.parse.submission import split_submission
 from sec_filings_mcp.parse.text import render
 from sec_filings_mcp.parse.xml_text import render_xml
@@ -34,52 +31,25 @@ def test_the_header_edgar_adds_is_not_part_of_the_document() -> None:
     assert render(page).text == "Hi"
 
 
+def test_text_laid_out_with_spaces_keeps_its_lines() -> None:
+    page = b"<html><p>Selected  data</p><pre>\nSales   10\nCosts    <b>4</b>\n</pre>after</html>"
+    assert render(page).text == "Selected data\nSales   10\nCosts    4\nafter"
+
+
+def test_the_tags_of_a_text_filing_go_but_not_the_words_beside_them() -> None:
+    page = (
+        b"<PAGE>    12\n<TABLE>               1994\n<S>                    <C>\nSales &amp; other  "
+        b"   10 <F1>\n</TABLE>\n<F1> Restated.\n"
+    )
+    assert render(page).text == (
+        "                      1994\n\nSales & other     10 (1)\n\n(1) Restated."
+    )
+
+
 @pytest.mark.parametrize("encoding", ["utf-8", "windows-1252"])
 def test_quotes_survive_whatever_the_encoding(encoding: str) -> None:
     page = "<p>Registrant\u2019s \u201cmoat\u201d</p>".encode(encoding)
     assert render(page).text == "Registrant\u2019s \u201cmoat\u201d"
-
-
-def annual_report() -> bytes:
-    """Build a small 10-K that also names Items in its contents page and in its prose."""
-    items = {
-        "1.": "Business",
-        "1A.": "Risk Factors",
-        "2.": "Properties",
-        "3.": "Legal Proceedings",
-        "7.": "Management\u2019s Discussion and Analysis of Financial Condition",
-        "8.": "Financial Statements and Supplementary Data",
-    }
-    contents = "".join(
-        f"<tr><td>Item {number}</td><td>{title}</td><td>{page}</td></tr>"
-        for page, (number, title) in enumerate(items.items(), 3)
-    )
-    body = "".join(
-        f"<p>Item {number} {title}</p><p>{'Words about it. ' * 80}</p>"
-        "<p>See Item 7 of this report and Item 1A, Risk Factors.</p>"
-        for number, title in items.items()
-    )
-    return f"<h1>ANNUAL REPORT</h1><table>{contents}</table>{body}".encode()
-
-
-def test_sections_come_from_headings_not_from_mentions() -> None:
-    document = render(annual_report())
-    sections = {section.id: section for section in find_sections(document, "10-K")}
-    assert list(sections) == ["front", "1", "1A", "2", "3", "7", "8"]
-    for name, section in sections.items():
-        text = document.text[section.start : section.end]
-        if name != "front":
-            assert text.startswith(f"Item {name}. ")
-            assert len(text) > 1000
-
-
-def test_sections_cover_the_document_without_overlap() -> None:
-    document = render(annual_report())
-    sections = find_sections(document, "10-K")
-    assert sections[0].start == 0
-    assert sections[-1].end == len(document.text)
-    for before, after in pairwise(sections):
-        assert before.end == after.start
 
 
 TEXT = (
@@ -115,6 +85,29 @@ def test_a_long_line_gives_no_repeated_passage() -> None:
 @pytest.mark.parametrize("query", ["", "...", '""'])
 def test_a_query_without_words_finds_nothing(query: str) -> None:
     assert find_passages(TEXT, query, width=60) == ([], 0)
+
+
+def test_marks_that_look_alike_match() -> None:
+    text = "The Company\u2019s year\u2011end review."
+    assert find_passages(text, '"company\'s year-end"', width=200)[0]
+
+
+def test_a_short_word_is_matched_whole() -> None:
+    passages, terms = find_passages("The air is fine. AI is new.", "AI OR", width=200)
+    assert (len(passages), terms) == (1, 1)
+    assert find_passages("The air is fine.", "AI", width=200) == ([], 1)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("Sales changed by 5% in all.", "Sales changed by (5)% in all."),
+        ("We owe $5 to the bank.", "We owe \u20ac5 to the bank."),
+        ("Competition\nMore to say here.", "More to say here."),
+    ],
+)
+def test_small_changes_that_matter_are_changes(before: str, after: str) -> None:
+    assert len(compare(before, after)[0]) == 1
 
 
 def test_compare_shows_rewording_in_place() -> None:

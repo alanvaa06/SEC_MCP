@@ -20,7 +20,17 @@ async def test_find_company_by_cik(call: Call) -> None:
 
 
 async def test_find_company_says_what_to_try_next(call: Call) -> None:
-    assert "former name" in (await call("find_nothing"))["note"]
+    assert "legal name" in (await call("find_nothing"))["note"]
+
+
+async def test_a_listed_company_comes_before_its_namesakes(call: Call) -> None:
+    found = await call("find_namesakes")
+    assert found["profile"]["tickers"] == ["COST"]
+    assert record(found["matches"], cik="0000734198")["name"] == "COSTCO CO INC"
+
+
+async def test_a_successor_names_the_company_it_replaced(call: Call) -> None:
+    assert "34088 (EXXON MOBIL CORP)" in (await call("find_successor"))["note"]
 
 
 async def test_list_filings_by_form(call: Call) -> None:
@@ -61,7 +71,7 @@ async def test_annual_report_has_every_item(call: Call) -> None:
     assert record(result["sections"], section="1A")["characters"] == 67_652
     assert record(result["documents"], type="EX-21.1")["name"] == "a10-kexhibit21109272025.htm"
     assert result["accepted"] == "2025-10-31T10:01:26Z"
-    assert "get_financials" in result["hint"]
+    assert "get_financials" in result["notes"][0]
 
 
 async def test_quarterly_report_names_items_by_part(call: Call) -> None:
@@ -81,7 +91,7 @@ async def test_report_from_1996_exists_only_as_a_text_submission(call: Call) -> 
     result = await call("report_from_1996")
     assert result["filing"]["period"] == "1996-09-27"
     assert record(result["sections"], section="7")["characters"] > 50_000
-    assert "hint" not in result  # XBRL began in 2009: there is nothing structured to offer.
+    assert "notes" not in result  # XBRL began in 2009: there is nothing structured to offer.
 
 
 async def test_read_filing_goes_on_where_it_stopped(call: Call) -> None:
@@ -113,6 +123,15 @@ async def test_company_and_form_stand_for_the_latest_filing(call: Call) -> None:
     result = await call("latest_annual_report")
     assert result["filing"]["accession"] == "0000320193-26-000026"
     assert result["filing"]["period"] == "2026-09-26"
+
+
+async def test_an_item_that_only_refers_to_an_exhibit_says_so(call: Call) -> None:
+    assert "document='EX-13'" in (await call("report_in_an_exhibit"))["note"]
+
+
+async def test_search_amendments_and_words_with_accents(call: Call) -> None:
+    rows = records((await call("search_amendments"))["results"])
+    assert {row["form"] for row in rows} == {"10-K/A"}
 
 
 async def test_read_an_exhibit(call: Call) -> None:

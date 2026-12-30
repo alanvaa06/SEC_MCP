@@ -10,7 +10,7 @@ from dataclasses import dataclass
 _DOCUMENT = re.compile(rb"<DOCUMENT>(.*?)</DOCUMENT>", re.S)
 _HEADER = re.compile(rb"^<(TYPE|SEQUENCE|FILENAME|DESCRIPTION)>([^\r\n]*)", re.M)
 _BODY = re.compile(rb"<TEXT>\r?\n?(.*?)\r?\n?</TEXT>", re.S)
-_WRAPPER = re.compile(rb"^\s*<(XML|XBRL|PDF|HTML)>\s*(.*?)\s*</\1>\s*$", re.S)
+_WRAPPERS = (b"XML", b"XBRL", b"PDF")
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,9 +34,10 @@ def split_submission(submission: bytes) -> list[SubmittedDocument]:
         fields = {
             name.decode(): value.decode("latin-1").strip() for name, value in _HEADER.findall(head)
         }
-        content = body.group(1) if body else b""
-        if wrapped := _WRAPPER.match(content):
-            content = wrapped.group(2) if wrapped.group(1) != b"HTML" else content
+        content = body.group(1).strip() if body else b""
+        for name in _WRAPPERS:
+            if content.startswith(b"<%b>" % name) and content.endswith(b"</%b>" % name):
+                content = content[len(name) + 2 : -len(name) - 3].strip()
         sequence = fields.get("SEQUENCE", "0")
         documents.append(
             SubmittedDocument(

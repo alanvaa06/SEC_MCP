@@ -13,7 +13,7 @@ from sec_filings_mcp.edgar.screening import Observation, ingredients
 from sec_filings_mcp.edgar.services import Services
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.metrics import BY_NAME, METRICS, RATIOS
-from sec_filings_mcp.tools.arguments import OffsetArg
+from sec_filings_mcp.tools.arguments import ManyArg, OffsetArg
 from sec_filings_mcp.tools.output import Output, Page, Table, paginate, table
 from sec_filings_mcp.tools.registry import Toolset, services
 
@@ -64,7 +64,7 @@ class ScreenResult(Output):
 async def screen_companies(
     context: Context,
     metrics: Annotated[
-        list[str],
+        ManyArg,
         Field(
             description="Columns: metric names from get_financials (revenue, net_margin, "
             "total_assets), or XBRL concepts (us-gaap:Goodwill).",
@@ -85,7 +85,7 @@ async def screen_companies(
         ),
     ] = None,
     companies: Annotated[
-        list[str], Field(description="Compare only these: tickers or CIKs.", max_length=40)
+        ManyArg, Field(description="Compare only these: tickers or CIKs.", max_length=40)
     ] = [],  # noqa: B006
     sic: Annotated[
         str | None,

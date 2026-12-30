@@ -9,6 +9,8 @@ import re
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from html import unescape
+from itertools import pairwise
 
 from lxml import html
 
@@ -38,12 +40,18 @@ _SPACES = re.compile(r"[\s\u200b\ufeff]+")
 _PAGE_NUMBER = re.compile(r"(?:page\s+)?[-–—(\s]*(?:[A-Z]-?)?\d{1,3}[-–—)\s]*|[ivxl]{1,6}", re.I)
 _EDGE_NUMBER = re.compile(r"^\d{1,3}(?=\s*\|)|(?<=[|\s])\d{1,3}$")
 _FOOTER_PAGES = 4
+_PAGE_TOP = 3
+_PART_HEAD = re.compile(r"PART\s+[IVX]+\W*", re.I)
+_ITEM_HEAD = re.compile(r"(?:PART\s+[IVX]+\W*)?ITEMS?[\s|]*(\d{1,2}[A-C]?)\b", re.I)
 _CONTENTS_LINK = re.compile(r"(?:back to |return to )?(?:table of )?contents", re.I)
 _CLOSES_PREVIOUS = re.compile(r"[)%\]]+%?")
 _OPENS_NEXT = re.compile(r"[$€£¥(]+|\(?[A-Z]{0,3}\$\(?")
 _SGML_HEADER = re.compile(rb"\s*<DOCUMENT>\s*<TYPE>.{0,2000}?<TEXT>\s*", re.S)
 """What EDGAR puts before most documents: their type, number, file name and description."""
-_SGML_TAG = re.compile(r"^\s*</?(?:PAGE|TABLE|CAPTION|S|C|FN|F\d+|TEXT)>.*$", re.I | re.M)
+_SGML_PAGE = re.compile(r"^[ \t]*<PAGE>[ \t\divx-]*$", re.I | re.M)
+_SGML_TAG = re.compile(r"</?(?:PAGE|TABLE|CAPTION|S|C|FN|TEXT|DOCUMENT)>", re.I)
+_ENTITY = re.compile(r"&(?:amp|lt|gt|quot|nbsp|#\d{2,4});")
+_SGML_NOTE = re.compile(r"<F(\d{1,2})>", re.I)
 
 
 @dataclass(slots=True)
@@ -52,7 +60,13 @@ class Line:
 
     text: str
     bold: bool = False
-    link_target: str | None = None
+    links: tuple[tuple[str, str], ...] = ()
+    """The places in the document it links to, each with the words that do."""
+
+    @property
+    def link_target(self) -> str | None:
+        """The first place it links to."""
+        return self.links[0][0] if self.links else None
 
 
 @dataclass(slots=True)
@@ -78,6 +92,8 @@ class TextDocument:
 
 def render(body: bytes) -> TextDocument:
     """Convert a filing document, HTML or plain text, to readable text."""
+    if header := _SGML_HEADER.match(body):
+        body = body[header.end() :]
     head = body[:4000].lower()
     if b"<html" in head or b"<body" in head or b"<div" in head or b"<p>" in head or b"<p " in head:
         return _HtmlRenderer().render(body)
@@ -86,8 +102,6 @@ def render(body: bytes) -> TextDocument:
 
 def parse_html(body: bytes) -> html.HtmlElement:
     """Parse an HTML document in whichever encoding it is."""
-    if header := _SGML_HEADER.match(body):
-        body = body[header.end() :]
     encoding = "utf-8"
     try:
         body.decode("utf-8")
@@ -106,7 +120,11 @@ def decode(body: bytes) -> str:
 
 
 def _plain(text: str) -> TextDocument:
-    lines = _SGML_TAG.sub("", text.expandtabs(8)).splitlines()
+    text = _SGML_PAGE.sub("", text.expandtabs(8))
+    # Blanks in place of a tag keep the columns of a table where they were.
+    text = _SGML_TAG.sub(lambda tag: " " * len(tag[0]), text)
+    text = _ENTITY.sub(lambda entity: unescape(entity[0]).replace("\xa0", " "), text)
+    lines = _SGML_NOTE.sub(r"(\1)", text).splitlines()
     kept: list[Line] = []
     for raw in lines:
         line = raw.rstrip()
@@ -122,9 +140,11 @@ class _HtmlRenderer:
         self._lines: list[Line] = []
         self._parts: list[str] = []
         self._bold_chars = 0
-        self._link: str | None = None
+        self._links: list[tuple[str, str]] = []
+        self._open_link: str | None = None
         self._anchors: dict[str, int] = {}
         self._breaks: set[int] = set()
+        self._as_typed = 0
 
     def render(self, body: bytes) -> TextDocument:
         self._walk(parse_html(body), bold=False)
@@ -150,14 +170,23 @@ class _HtmlRenderer:
             self._row(element, bold=bold)
         else:
             bold = bold or tag in {"b", "strong"} or bool(style and _BOLD.search(style))
-            if tag == "a" and (element.get("href") or "").startswith("#"):
-                self._link = element.get("href")[1:]
-            self._add(element.text, bold=bold)
-            for child in element:
-                self._walk(child, bold=bold)
-                self._add(child.tail, bold=bold)
+            self._inside(element, bold=bold)
         if block:
             self._end_line()
+
+    def _inside(self, element: html.HtmlElement, *, bold: bool) -> None:
+        if element.tag == "a" and (element.get("href") or "").startswith("#"):
+            self._open_link = element.get("href")[1:]
+        self._as_typed += element.tag == "pre"
+        self._add(element.text, bold=bold)
+        for child in element:
+            self._walk(child, bold=bold)
+            self._add(child.tail, bold=bold)
+        if element.tag == "a":
+            self._open_link = None
+        if element.tag == "pre":
+            self._end_line()
+            self._as_typed -= 1
 
     def _row(self, row: html.HtmlElement, *, bold: bool) -> None:
         cells: list[str] = []
@@ -171,10 +200,10 @@ class _HtmlRenderer:
             inner = _HtmlRenderer()
             inner._walk_children(cell, bold=bold)
             inner._end_line()
-            for name, _ in inner._anchors.items():
+            for name in inner._anchors:
                 self._anchors.setdefault(name, len(self._lines))
             for line in inner._lines:
-                self._link = self._link or line.link_target
+                self._links.extend(line.links)
                 self._bold_chars += len(line.text) if line.bold else 0
             text = " ".join(line.text for line in inner._lines).strip()
             if not text:
@@ -186,14 +215,9 @@ class _HtmlRenderer:
         self._flush_cells(cells)
 
     def _walk_children(self, element: html.HtmlElement, *, bold: bool) -> None:
-        for name in (element.get("id"),):
-            if name:
-                self._anchors.setdefault(name, len(self._lines))
-        bold = bold or bool(_BOLD.search(element.get("style") or ""))
-        self._add(element.text, bold=bold)
-        for child in element:
-            self._walk(child, bold=bold)
-            self._add(child.tail, bold=bold)
+        if name := element.get("id"):
+            self._anchors.setdefault(name, len(self._lines))
+        self._inside(element, bold=bold or bool(_BOLD.search(element.get("style") or "")))
 
     def _flush_cells(self, cells: list[str]) -> None:
         if cells:
@@ -202,16 +226,28 @@ class _HtmlRenderer:
             cells.clear()
 
     def _add(self, text: str | None, *, bold: bool) -> None:
-        if text:
+        if text and self._as_typed and "\n" in text:
+            for line in text.splitlines(keepends=True):
+                self._add(line.rstrip("\r\n"), bold=bold)
+                if line.endswith("\n"):
+                    self._end_line()
+        elif text:
             self._parts.append(text)
             if bold:
                 self._bold_chars += len(text.strip())
+            if self._open_link and text.strip():
+                if self._links and self._links[-1][0] == self._open_link:
+                    text = self._links.pop()[1] + text
+                self._links.append((self._open_link, text))
 
     def _end_line(self) -> None:
-        text = _SPACES.sub(" ", "".join(self._parts)).strip()
+        text = "".join(self._parts)
+        text = text.expandtabs(8).rstrip() if self._as_typed else _SPACES.sub(" ", text).strip()
         if text:
-            self._lines.append(Line(text, self._bold_chars >= len(text) * 0.8, self._link))
-        self._parts, self._bold_chars, self._link = [], 0, None
+            is_bold = self._bold_chars >= len(text) * 0.8
+            links = tuple((target, " ".join(words.split())) for target, words in self._links)
+            self._lines.append(Line(text, is_bold, links))
+        self._parts, self._bold_chars, self._links = [], 0, []
 
     def _running_lines(self) -> set[str]:
         """Find footers: lines at the bottom of many pages that differ only in page number."""
@@ -222,9 +258,35 @@ class _HtmlRenderer:
         )
         return {text for text, times in seen.items() if "#" in text and times >= _FOOTER_PAGES}
 
+    def _running_heads(self) -> set[int]:
+        """Find headers that name the Item each page belongs to: they pass for its heading."""
+        tops: list[tuple[int, str]] = []
+        for position in sorted(self._breaks):
+            page = range(position, min(position + _PAGE_TOP, len(self._lines)))
+            if found := next(((i, item) for i in page if (item := self._item(i))), None):
+                tops.append(found)
+        if sum(item == following for (_, item), (_, following) in pairwise(tops)) < _FOOTER_PAGES:
+            return set()
+        heads: set[int] = set()
+        for (before, item_before), (top, item) in pairwise([(tops[0][0], ""), *tops]):
+            # The one at the top of an Item's first page may be the only heading there is.
+            page_end = min((at for at in self._breaks if at > top), default=len(self._lines))
+            around = (*range(before + 1, top), *range(top + 1, min(top + 5, page_end)))
+            if item == item_before or any(self._item(i) == item for i in around):
+                heads.add(top)
+                if top - 1 in range(before, top) and _PART_HEAD.fullmatch(
+                    self._lines[top - 1].text
+                ):
+                    heads.add(top - 1)
+        return heads
+
+    def _item(self, index: int) -> str | None:
+        match = _ITEM_HEAD.match(self._lines[index].text)
+        return match[1].upper() if match else None
+
     def _without_page_furniture(self) -> TextDocument:
-        """Drop page numbers beside page breaks and links back to the contents page."""
-        dropped = {
+        """Drop page numbers, running heads and links back to the contents page."""
+        dropped = self._running_heads() | {
             index
             for index, line in enumerate(self._lines)
             if line.link_target and _CONTENTS_LINK.fullmatch(line.text)

@@ -9,6 +9,8 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "find_apple": ("find_company", {"query": "apple"}),
     "find_by_cik": ("find_company", {"query": "1067983"}),
     "find_nothing": ("find_company", {"query": "zzxqj nonexistent"}),
+    "find_namesakes": ("find_company", {"query": "costco"}),
+    "find_successor": ("find_company", {"query": "XOM"}),
     "annual_reports": ("list_filings", {"company": "AAPL", "forms": ["10-K"], "limit": 3}),
     "earnings_releases": ("list_filings", {"company": "AAPL", "items": ["2.02"], "limit": 2}),
     "search": (
@@ -36,6 +38,8 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         "search_filings",
         {"items": ["4.02"], "filed_from": "2026-06-01", "filed_to": "2026-06-30", "limit": 5},
     ),
+    "search_amendments": ("search_filings", {"query": "café", "forms": ["10-K/A"], "limit": 3}),
+    "report_in_an_exhibit": ("read_filing", {"filing": "0000051143-25-000015", "section": "7"}),
     "passages": ("search_in_filing", {"filing": APPLE_2025, "query": "tariffs", "limit": 3}),
     "what_changed": (
         "compare_filings",
@@ -127,6 +131,10 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     ),
     "large_owners": ("get_large_owners", {"company": "GME"}),
     "berkshire": ("get_13f_portfolio", {"manager": "1067983", "quarter": "2026Q3", "limit": 10}),
+    "manager_by_name": (
+        "get_13f_portfolio",
+        {"manager": "Bridgewater Associates", "quarter": "2026Q3", "limit": 3},
+    ),
     "berkshire_changes": (
         "get_13f_portfolio",
         {"manager": "1067983", "quarter": "2026Q3", "view": "changes", "limit": 10},

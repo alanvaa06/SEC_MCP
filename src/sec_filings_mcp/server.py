@@ -27,6 +27,7 @@ from sec_filings_mcp.tools import (
     screening,
     statements,
 )
+from sec_filings_mcp.tools.registry import ArgumentErrors
 
 TOOLSETS = {
     "filings": (filings.toolset,),
@@ -81,6 +82,7 @@ def build_server(
         lifespan=lifespan,
         auth=auth,
         mask_error_details=True,
+        middleware=[ArgumentErrors()],
     )
     companies.toolset.register(server, "companies")
     for name, parts in TOOLSETS.items():
