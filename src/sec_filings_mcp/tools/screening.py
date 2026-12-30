@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -157,18 +157,31 @@ async def screen_companies(
     candidates = {peer.cik for peer in peers} or set(values[key])
     if industry is not None:
         candidates &= industry
+    owners: dict[str, str] = {}
     while True:
-        chosen = [cik for cik in candidates if _passes(cik, limits, values)]
+        chosen = [
+            cik for cik in candidates
+            if (peers or cik in values[key]) and _passes(cik, limits, values)
+        ]  # fmt: skip
         chosen.sort(key=lambda cik: _rank(cik, values[key], order))
         shown, page = paginate(chosen, offset, limit)
         filings = await _filings(tools, shown)
-        dubious = [cik for cik in shown if not peers and _is_dubious(cik, values, filings[cik])]
-        if not dubious:
+        if peers:
             break
-        better = await tools.screener.values_of(dubious, every, period, currency)
+        misplaced = await _owners(tools, set(shown) - owners.keys(), values, entity_names)
+        wrong = [cik for cik in shown if cik in misplaced or _is_dubious(cik, values, filings[cik])]
+        if not wrong:
+            break
+        better = await tools.screener.values_of(wrong, every, period, currency)
         values = {
-            name: _replaced(known, better.values[name], dubious) for name, known in values.items()
+            name: _replaced(_shared(known, misplaced), better.values[name], wrong)
+            for name, known in values.items()
         }
+        for cik, owner in misplaced.items():
+            entity_names.setdefault(owner, entity_names[cik])
+            entity_names[cik] = (await tools.companies.history(cik)).profile["name"]
+        candidates |= {cik for cik in misplaced.values() if industry is None or cik in industry}
+        owners |= misplaced
     rows = await asyncio.gather(
         *(_row(tools, cik, every, values, entity_names, filings[cik]) for cik in shown)
     )
@@ -282,6 +295,36 @@ async def _filings(tools: Services, ciks: Sequence[str]) -> dict[str, dict[str, 
         cik: {filing.accession: filing for filing in history.filings}
         for cik, history in zip(ciks, histories, strict=True)
     }
+
+
+async def _owners(
+    tools: Services, ciks: Iterable[str], values: Values, names: Mapping[str, str]
+) -> dict[str, str]:
+    """Map the companies that have another's figures to that one.
+
+    When several companies report jointly, the SEC's tables hold the main one's figures, but under
+    the CIK of any of them. Mostly its name shows it, else who sent the report.
+    """
+    listed = await tools.companies.listed_ciks()
+
+    async def owner(cik: str) -> tuple[str, str] | None:
+        cited = {metric[cik].accession for metric in values.values() if cik in metric}
+        company = await tools.companies.listed_as(names[cik])
+        if company is None and cik not in listed:
+            company = next((listed[one[:10]] for one in cited if one[:10] in listed), None)
+        if company is None or company.cik == cik:
+            return None
+        filings = (await tools.companies.history(company.cik)).filings
+        return None if cited.isdisjoint(one.accession for one in filings) else (cik, company.cik)
+
+    return dict(filter(None, await asyncio.gather(*(owner(cik) for cik in ciks))))
+
+
+def _shared(
+    table: Mapping[str, Observation], owners: Mapping[str, str]
+) -> Mapping[str, Observation]:
+    """Give each owner the value that stands under another company, unless it has its own."""
+    return {owner: table[cik] for cik, owner in owners.items() if cik in table} | dict(table)
 
 
 def _is_dubious(cik: str, values: Values, filings: Mapping[str, Filing]) -> bool:

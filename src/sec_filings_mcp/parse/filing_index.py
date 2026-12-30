@@ -50,6 +50,11 @@ class FilingIndex:
     documents: tuple[Document, ...]
 
     @property
+    def filers(self) -> tuple[Party, ...]:
+        """The companies it reports on: several for a joint report of a parent and subsidiaries."""
+        return tuple({p.cik: p for p in self.parties if p.role == "Filer"}.values())
+
+    @property
     def primary(self) -> Document:
         """The main document: the first one, or its text when that is a PDF."""
         first = self.documents[0]

@@ -1,14 +1,15 @@
 """A company's figures over time, from XBRL: metrics and concept histories."""
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
 from typing import Annotated, Any, Literal
 
 from fastmcp import Context
 from pydantic import Field
 
-from sec_filings_mcp.edgar.financials import LoadedFacts
+from sec_filings_mcp.edgar.companies import Company
+from sec_filings_mcp.edgar.financials import LoadedFacts, not_told_apart
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.facts import CompanyFacts, Concept, Fact, Period, Span
 from sec_filings_mcp.parse.figures import (
@@ -21,6 +22,7 @@ from sec_filings_mcp.parse.figures import (
 )
 from sec_filings_mcp.parse.metrics import BY_NAME, METRICS, RATIOS, Kind, Metric
 from sec_filings_mcp.parse.splits import Split
+from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.tools.arguments import AsOfArg, CompanyArg, ManyArg, OffsetArg
 from sec_filings_mcp.tools.output import (
     CompanyRef,
@@ -89,13 +91,12 @@ async def get_financials(
     tools = services(context)
     filer = await tools.companies.resolve(company)
     chosen, with_ratios = _choose_metrics(metrics)
-    loaded = await tools.financials.company_facts(filer.cik)
+    loaded = await tools.financials.company_facts(filer.cik, as_of)
     financials = Financials(loaded.facts, as_of, original=basis == "original")
     columns = financials.columns(frequency, periods)
     if not columns:
-        raise NotFoundError(
-            await _why_no_periods(context, filer.cik, frequency, as_of, loaded.facts)
-        )
+        why = await _why_no_periods(context, filer, frequency, as_of, loaded)
+        raise NotFoundError(" ".join([why, *_untagged(loaded)]))
     series = [financials.series(metric, columns) for metric in chosen]
     shown = [s for s in series if any(s.figures)]
     absent = [
@@ -146,7 +147,7 @@ async def get_financials(
             *_scale_warnings(financials, columns),
             *_missing(shown, absent, columns),
             *_not_computed(financials, chosen),
-            *_blank_lately(financials, shown, columns[0]),
+            *([] if loaded.untagged else _blank_lately(financials, shown, columns[0])),
             *_before_splits(financials, shown, columns),
             *_changed_years(columns),
             *_loading_notes(loaded),
@@ -349,6 +350,18 @@ def _blank_lately(
     ]
 
 
+def _split_notes(facts: CompanyFacts, unit: str, rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Say which of the versions count shares as they were before a split."""
+    if "shares" not in unit:
+        return []
+    return [
+        f"The company split its stock {split.name}: reports filed through {split.last_before} do "
+        f"not reflect it, those from {split.first_after} do."
+        for split in Financials(facts).splits
+        if any(row["filed"] <= split.last_before for row in rows)
+    ]
+
+
 def _before_splits(
     financials: Financials, series: Sequence[MetricSeries], columns: Sequence[Column]
 ) -> list[str]:
@@ -384,14 +397,41 @@ def _changed_years(columns: Sequence[Column]) -> list[str]:
 
 def _loading_notes(loaded: LoadedFacts) -> list[str]:
     if not loaded.added:
+        return _untagged(loaded)
+    names = _named(loaded.added)
+    if loaded.reports_with:
+        note = (
+            f"This company reports jointly with {loaded.reports_with}. These are its own figures, "
+            f"from the joint reports {names}. For earlier ones, pass `as_of`."
+        )
+    else:
+        note = f"The SEC's company facts lack these reports; they were read directly: {names}."
+    return [note, *_untagged(loaded)]
+
+
+def _untagged(loaded: LoadedFacts) -> list[str]:
+    if not loaded.untagged:
         return []
-    names = ", ".join(f"{filing.form} {filing.accession}" for filing in loaded.added)
-    return [f"The SEC's company facts lack these reports; they were read directly: {names}."]
+    return [
+        f"Filed without XBRL, so nothing here is from it: {_named(loaded.untagged)}. Read its "
+        "statements with read_filing."
+    ]
+
+
+def _named(filings: Iterable[Filing]) -> str:
+    return ", ".join(f"{filing.form} {filing.accession}" for filing in filings)
 
 
 async def _why_no_periods(
-    context: Context, cik: str, frequency: Frequency, as_of: date | None, facts: CompanyFacts
+    context: Context,
+    filer: Company,
+    frequency: Frequency,
+    as_of: date | None,
+    loaded: LoadedFacts,
 ) -> str:
+    facts = loaded.facts
+    if loaded.reports_with:
+        return not_told_apart(filer.name, loaded.reports_with)
     if as_of:
         return f"Nothing this company had filed in XBRL by {as_of} covers such a period."
     if frequency != "annual" and Financials(facts).columns("annual", 1):
@@ -399,13 +439,16 @@ async def _why_no_periods(
             "This company has no quarterly XBRL data: foreign filers of 20-F and 40-F only tag "
             "annual reports. Use frequency='annual', or read its 6-K filings."
         )
-    note = await services(context).companies.succession_note(cik)
+    note = await services(context).companies.succession_note(filer.cik)
     if frequency != "quarterly" and Financials(facts).columns("quarterly", 1):
         return (
             "This company has not filed enough reports with XBRL to cover twelve months. Use "
             f"frequency='quarterly'. {note or ''}".rstrip()
         )
     return note or "This company has XBRL data but no income or cash flow figures in it."
+
+
+_NO_VERSIONS = "The company reports this concept, but nothing fits span, restated_only and as_of."
 
 
 class ConceptHistory(Output):
@@ -462,15 +505,16 @@ async def get_concept_history(
     """
     tools = services(context)
     filer = await tools.companies.resolve(company)
-    loaded = await tools.financials.company_facts(filer.cik)
+    loaded = await tools.financials.company_facts(filer.cik, as_of)
     facts = loaded.facts
     found = facts.concept(concept)
     if found is None:
         matches = facts.search(concept, 25)
         if not matches:
             raise NotFoundError(
-                f"{filer.name} reports no concept like {concept!r}. Try fewer or other words, or "
-                "see the names its statements use with get_statement."
+                f"{filer.name} reports no concept like {concept!r} for the whole company. Try "
+                "fewer or other words. get_statement shows the names its statements use, and "
+                "get_breakdown the amounts by segment, product or region."
             )
         return ConceptHistory(
             company=CompanyRef.of(filer),
@@ -498,7 +542,11 @@ async def get_concept_history(
             shown,
         ),
         page=page,
-        warnings=_loading_notes(loaded),
+        warnings=[
+            *([] if rows else [_NO_VERSIONS]),
+            *_split_notes(facts, chosen, shown),
+            *_loading_notes(loaded),
+        ],
     )
 
 

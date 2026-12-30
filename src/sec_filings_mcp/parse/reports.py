@@ -5,13 +5,14 @@ before. They keep the company's own line items, order and labels, custom ones in
 """
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Literal
 
 from lxml import etree, html
 
+from sec_filings_mcp.parse.instance import Dimension
 from sec_filings_mcp.parse.numbers import number
 from sec_filings_mcp.parse.xml_text import parse_xml
 
@@ -115,8 +116,8 @@ def _category(menu: str | None, long_name: str) -> Category:
     return next((kind for start, kind in _CATEGORIES.items() if name.startswith(start)), "other")
 
 
-def find_statement(entries: Sequence[ReportEntry], name: StatementName) -> ReportEntry | None:
-    """Pick the report that holds a financial statement."""
+def find_statements(entries: Sequence[ReportEntry], name: StatementName) -> list[ReportEntry]:
+    """Pick the reports that hold a financial statement, likeliest first."""
     statements = [
         entry
         for entry in entries
@@ -136,7 +137,51 @@ def find_statement(entries: Sequence[ReportEntry], name: StatementName) -> Repor
         matches = [
             e for e in matches if not re.search("balance|cash ?flow|liabilit", e.title, re.I)
         ]
-    return matches[0] if matches else None
+    return matches
+
+
+def name_in(report: Report, company: Dimension) -> str:
+    """Return what a joint report calls one of its companies, if it has rows of its own."""
+    axis, member = company
+    heading = f"{axis}={member.replace(':', '_', 1)}"
+    names = (row.label.split(" | ")[0] for row in report.rows if row.concept == heading)
+    return next(names, "")
+
+
+def rows_of(report: Report, company: Dimension) -> Report | None:
+    """Return the rows of a joint report that are under one company's name."""
+    name = name_in(report, company)
+    rows: list[ReportRow] = []
+    is_inside = False
+    for row in report.rows:
+        if row.is_heading and "Axis=" in row.concept:
+            words = row.label.split(" | ")
+            is_inside = name in words
+            if is_inside and len(words) > 1:
+                words.remove(name)
+                rows.append(replace(row, label=" | ".join(words)))
+        elif is_inside:
+            rows.append(row)
+    return replace(report, rows=tuple(rows)) if rows else None
+
+
+def columns_of(report: Report, names: Collection[str]) -> Report | None:
+    """Return the columns of a joint report that have one company's name, or another of its."""
+    name = "|".join(map(re.escape, names))
+    at_an_end = re.compile(rf"^(?:{name})(?: |$)|(?:^| )(?:{name})$")
+    places = {
+        place: (at_an_end.sub("", column) if names else column) or "Total"
+        for place, column in enumerate(report.columns)
+    }
+    own = [place for place, column in places.items() if column != report.columns[place]]
+    rows = [
+        replace(row, values=tuple(row.values[place] for place in own))
+        for row in report.rows
+        if row.is_heading or any(row.values[place] is not None for place in own)
+    ]
+    if all(row.is_heading for row in rows):
+        return None
+    return replace(report, columns=tuple(places[place] for place in own), rows=tuple(rows))
 
 
 def parse_report(body: bytes, file: str) -> Report:

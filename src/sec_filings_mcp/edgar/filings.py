@@ -33,6 +33,18 @@ class OpenFiling:
 
     cik: str
     index: FilingIndex
+    is_named: bool = False
+    """The caller named the company, or its folder: in a joint report, whose part to show."""
+
+    @property
+    def is_joint(self) -> bool:
+        """True for one report of several companies, such as a parent and its utilities."""
+        return len(self.index.filers) > 1
+
+    @property
+    def filer(self) -> str:
+        """The name of the company whose folder it was found in."""
+        return next((p.name for p in self.index.parties if p.cik == self.cik), self.cik)
 
     @property
     def accession(self) -> str:
@@ -77,7 +89,7 @@ class Filings:
                 continue
             index = parse_filing_index(body, ref.accession, url)
             self._client.cache.remember_filers({ref.accession: cik})
-            return OpenFiling(cik, index)
+            return OpenFiling(cik, index, is_named=ref.cik is not None)
         raise NotFoundError(
             f"Could not find filing {ref.accession}. EDGAR needs the filer's CIK to locate it: "
             "pass the filing's sec.gov URL, or find it with list_filings."

@@ -4,6 +4,9 @@ from typing import Any
 
 APPLE_2025 = "0000320193-25-000079"
 APPLE_2024 = "0000320193-24-000123"
+JOINT_REPORT = "0001628280-26-070205"
+"""By American States Water and its subsidiary Golden State Water."""
+AS_THE_SUBSIDIARY = "https://www.sec.gov/Archives/edgar/data/92116/000162828026070205/"
 
 SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "find_apple": ("find_company", {"query": "apple"}),
@@ -64,6 +67,20 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         "get_financials",
         {"company": "OVLY", "metrics": ["key", "industry", "ratios"], "periods": 2},
     ),
+    "subsidiary": (
+        "get_financials",
+        {
+            "company": "92116",
+            "metrics": ["revenue", "net_income", "total_assets"],
+            "frequency": "quarterly",
+            "periods": 4,
+            "as_of": "2026-12-15",
+        },
+    ),
+    "untagged_report": (
+        "get_financials",
+        {"company": "2007855", "metrics": ["revenue"], "periods": 2, "as_of": "2026-06-30"},
+    ),
     "concepts_by_words": ("get_concept_history", {"company": "AAPL", "concept": "inventory"}),
     "concept": (
         "get_concept_history",
@@ -74,9 +91,23 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
             "limit": 5,
         },
     ),
+    "concept_before_a_split": (
+        "get_concept_history",
+        {
+            "company": "NVDA",
+            "concept": "us-gaap:EarningsPerShareDiluted",
+            "span": "year",
+            "limit": 4,
+            "as_of": "2025-03-31",
+        },
+    ),
     "statement": ("get_statement", {"filing": APPLE_2025, "report": "income statement"}),
     "statement_from_2010": ("get_statement", {"filing": "0001193125-10-238044"}),
     "statement_list": ("get_statement", {"filing": APPLE_2025, "report": "list", "limit": 10}),
+    "joint_statement": ("get_statement", {"filing": JOINT_REPORT}),
+    "subsidiary_statement": ("get_statement", {"filing": AS_THE_SUBSIDIARY}),
+    "subsidiary_equity": ("get_statement", {"filing": AS_THE_SUBSIDIARY, "report": "equity"}),
+    "subsidiary_breakdown": ("get_breakdown", {"filing": AS_THE_SUBSIDIARY}),
     "segments": ("get_breakdown", {"filing": APPLE_2025}),
     "revenue_by_product": (
         "get_breakdown",
@@ -113,6 +144,14 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
             "metrics": ["net_income"],
             "period": "2025",
             "filters": [{"metric": "net_income", "min": 4.4e9, "max": 4.5e9}],
+        },
+    ),
+    "screen_of_a_joint_report": (
+        "screen_companies",
+        {
+            "metrics": ["total_assets"],
+            "period": "2026Q3",
+            "filters": [{"metric": "total_assets", "min": 2.814e9, "max": 2.815e9}],
         },
     ),
     "screen_of_gross_margins": (

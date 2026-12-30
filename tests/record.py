@@ -49,13 +49,13 @@ CUSIPS = {"037833100", "36467W109"}
 BERKSHIRE = "0001067983"
 HOLDERS = 40
 # Large companies, several with fiscal years that do not end in December; then some that a proxy
-# statement gives a wrong profit for, and a chain of restaurants.
+# statement gives a wrong profit for, a chain of restaurants, and two that report jointly.
 IN_FRAMES = {
     320193, 789019, 1018724, 1652044, 1326801, 1045810, 1067983, 104169, 731766, 64803, 34088,
     93410, 909832, 927653, 1140859, 721371, 19617, 70858, 831001, 72971, 354950, 56873, 37996,
     1467858, 40545, 732717, 732712, 1166691, 200406, 78003, 80424, 21344, 77476, 1744489, 50863,
     51143, 18230,
-    1048911, 1004980, 1613103, 316709, 1596532, 1067294,
+    1048911, 1004980, 1613103, 316709, 1596532, 1067294, 1056903, 92116,
 }  # fmt: skip
 
 
@@ -100,7 +100,9 @@ def trim(url: str, body: bytes) -> bytes:
     if name == "company_tickers_exchange.json":
         data = json.loads(body)
         data["data"] = data["data"][:LARGEST_COMPANIES] + [
-            row for row in data["data"][LARGEST_COMPANIES:] if row[2] in TICKERS
+            row
+            for row in data["data"][LARGEST_COMPANIES:]
+            if row[2] in TICKERS or row[0] in IN_FRAMES
         ]
         return json.dumps(data).encode()
     if name == "company_tickers_mf.json":

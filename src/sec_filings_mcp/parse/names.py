@@ -17,7 +17,7 @@ def plain_name(value: str) -> str:
     name = _STATE.sub("", value.upper().strip())
     name = _NOT_ALPHANUMERIC.sub(" ", name.replace("'", "").replace("’", ""))
     name = name.replace(" AND ", " ").strip()
-    return _LEGAL_FORM.sub("", name) or name
+    return _LEGAL_FORM.sub("", name.removeprefix("THE ")) or name
 
 
 def is_named_like(name: str, words: str) -> bool:
@@ -57,4 +57,4 @@ def _beginning(start: str) -> re.Pattern[bytes]:
     words = [re.escape(word).encode() for word in plain_name(start).split()]
     spaced = [rb"[^A-Z0-9:\n]*".join(re.findall(rb".", word)) for word in words]
     gap = rb"[^A-Z0-9:\n]*(?:AND[^A-Z0-9:\n]+)?"
-    return re.compile(rb"\n" + gap.join(spaced) + rb"(?![A-Z0-9])")
+    return re.compile(rb"\n(?:THE )?" + gap.join(spaced) + rb"(?![A-Z0-9])")

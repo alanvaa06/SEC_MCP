@@ -16,7 +16,7 @@ from sec_filings_mcp.parse.holdings import parse_information_table
 from sec_filings_mcp.parse.identifiers import normalize_cik, parse_filing_ref
 from sec_filings_mcp.parse.insider_market import SALE, read_market_trades
 from sec_filings_mcp.parse.insiders import parse_insider_report
-from sec_filings_mcp.parse.instance import InstanceFact
+from sec_filings_mcp.parse.instance import Dimension, InstanceFact, facts_of, registrants
 from sec_filings_mcp.parse.numbers import number
 from sec_filings_mcp.parse.pay import (
     PayRow,
@@ -24,6 +24,7 @@ from sec_filings_mcp.parse.pay import (
     pay_ratio,
     read_pay_versus_performance,
 )
+from sec_filings_mcp.parse.reports import Report, ReportRow, columns_of, rows_of
 from sec_filings_mcp.parse.splits import split_among_holders, split_of_position
 from sec_filings_mcp.parse.stakes import cusip_in, event_in, parse_stake_text, person_in
 from tests.replay import FIXTURES
@@ -351,3 +352,93 @@ def test_codes_are_found_in_any_case(tmp_path: Path) -> None:
         tmp_path / "a.zip", INFOTABLE="ID\tCUSIP\tN\n1\t00217d100\t\n2\t00217D100\t\n"
     )
     assert [row["ID"] for row in matching_rows(archive, "INFOTABLE", "00217D100")] == ["1", "2"]
+
+
+PARENT, UTILITY, GAS = "0000000001", "0000000002", "0000000003"
+OF_UTILITY = ("dei:LegalEntityAxis", "so:UtilityMember")
+OF_GAS = ("dei:LegalEntityAxis", "so:GasMember")
+
+
+def _fact(concept: str, value: float | str, *dimensions: Dimension) -> InstanceFact:
+    return InstanceFact(concept, YEAR, value, None, dimensions)
+
+
+def test_companies_of_a_joint_report_are_told_apart() -> None:
+    cover = [
+        _fact("dei:EntityCentralIndexKey", PARENT),
+        _fact("dei:EntityCentralIndexKey", UTILITY, OF_UTILITY),
+        _fact("dei:EntityRegistrantName", "Parent"),
+        _fact("dei:EntityRegistrantName", "Utility", OF_UTILITY),
+        _fact("dei:EntityRegistrantName", "Gas", OF_GAS),
+    ]
+    companies = {PARENT: None, UTILITY: OF_UTILITY, GAS: OF_GAS}
+    assert registrants(cover, [PARENT, UTILITY, GAS]) == companies
+    # FirstEnergy leaves out a subsidiary's CIK; of two such, the name alone would be a guess.
+    del cover[1]
+    assert registrants(cover, [PARENT, UTILITY, GAS]) == {PARENT: None}
+
+
+def test_a_subsidiary_has_only_its_own_facts() -> None:
+    retail = ("us-gaap:ProductOrServiceAxis", "so:RetailMember")
+    facts = [
+        _fact("dei:DocumentType", "10-K"),
+        _fact("us-gaap:Revenues", 100),
+        _fact("us-gaap:Revenues", 40, OF_UTILITY),
+        _fact("us-gaap:Revenues", 30, OF_UTILITY, retail),
+        _fact("us-gaap:Revenues", 9, OF_GAS),
+    ]
+    assert facts_of(facts, OF_UTILITY) == [
+        _fact("dei:DocumentType", "10-K"),
+        _fact("us-gaap:Revenues", 40),
+        _fact("us-gaap:Revenues", 30, retail),
+    ]
+
+
+def test_the_part_of_one_company_in_a_joint_statement() -> None:
+    entity, product = "dei:LegalEntityAxis", "us-gaap:ProductOrServiceAxis"
+    rows = [
+        ReportRow("Revenues", "us-gaap:Revenues", (100,)),
+        ReportRow("Utility", f"{entity}=so_UtilityMember", (None,)),
+        ReportRow("Revenues", "us-gaap:Revenues", (40,)),
+        ReportRow("Retail | Utility", f"{product}=so_RetailMember", (None,)),
+        ReportRow("Revenues", "us-gaap:Revenues", (30,)),
+        ReportRow("Gas", f"{entity}=so_GasMember", (None,)),
+        ReportRow("Revenues", "us-gaap:Revenues", (9,)),
+    ]
+    income = Report("Income", ("2025",), tuple(rows))
+    part = rows_of(income, OF_UTILITY)
+    assert part is not None
+    assert [(row.label, *row.values) for row in part.rows] == [
+        ("Revenues", 40),
+        ("Retail", None),
+        ("Revenues", 30),
+    ]
+    assert rows_of(income, ("dei:LegalEntityAxis", "so:WaterMember")) is None
+
+
+def test_the_columns_of_one_company_in_a_joint_statement_of_equity() -> None:
+    columns = (
+        "Total",
+        "Common Stock",
+        "Utility",
+        "Utility Common Stock",
+        "Paid-In Capital Utility",
+    )
+    rows = (
+        ReportRow(
+            "Changes", "us-gaap:IncreaseDecreaseInStockholdersEquityRollForward", (None,) * 5
+        ),
+        ReportRow("Net income", "us-gaap:NetIncomeLoss", (50, None, 20, None, None)),
+        ReportRow("Shares issued", "us-gaap:StockIssued", (7, 7, None, None, None)),
+        ReportRow("From the parent", "so:FromParent", (None, None, 5, None, 5)),
+    )
+    part = columns_of(Report("Equity", columns, rows), {"Utility", "Utility Co"})
+    assert part is not None
+    assert part.columns == ("Total", "Common Stock", "Paid-In Capital")
+    assert [(row.label, *row.values) for row in part.rows] == [
+        ("Changes", None, None, None),
+        ("Net income", 20, None, None),
+        ("From the parent", 5, None, 5),
+    ]
+    assert columns_of(Report("Equity", columns, rows), {"Gas"}) is None
+    assert columns_of(Report("Equity", columns, rows), set()) is None

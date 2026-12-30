@@ -7,19 +7,21 @@ from typing import Annotated, Any
 from fastmcp import Context
 from pydantic import Field
 
+from sec_filings_mcp.edgar.filings import OpenFiling
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.facts import Period
 from sec_filings_mcp.parse.instance import InstanceFact, readable_name
 from sec_filings_mcp.parse.metrics import (
     BY_NAME,
 )
-from sec_filings_mcp.parse.reports import Report, ReportEntry, StatementName, find_statement
+from sec_filings_mcp.parse.reports import Report, ReportEntry, StatementName, find_statements
 from sec_filings_mcp.tools.arguments import FilingArg, OffsetArg
 from sec_filings_mcp.tools.output import (
     FilingSource,
     Output,
     Page,
     Table,
+    joint_notes,
     paginate,
     table,
 )
@@ -38,6 +40,12 @@ _STATEMENTS: dict[StatementName, tuple[set[str], ...]] = {
 _FILLER = {"statement", "statements", "sheet", "sheets", "consolidated", "of", "the", "s"}
 
 
+_SEVERAL_COMPANIES = (
+    "Several companies file this report jointly. Rows under a company's name are its own; those "
+    "before the first name are the main company's."
+)
+
+
 class StatementResult(Output):
     """A statement or note table as filed."""
 
@@ -54,6 +62,7 @@ class StatementResult(Output):
     )
     reports: Table | None = Field(default=None, description="Pass a number as `report`.")
     page: Page | None = None
+    warnings: list[str] = Field(default_factory=list)
 
 
 @toolset.tool("Get statement")
@@ -90,12 +99,18 @@ async def get_statement(
             ),
             page=page,
         )
-    entry = _choose_report(entries, report)
-    content = await tools.financials.report(opened, entry)
+    if name := _statement_name(report):
+        content = await tools.financials.statement_of(opened, name)
+        if content is None:
+            raise NotFoundError(_no_statement(opened, name, entries))
+        warnings = joint_notes(opened)
+    else:
+        content = await tools.financials.report(opened, _choose_report(entries, report))
+        warnings = [_SEVERAL_COMPANIES] if opened.is_joint else []
     rows, page = paginate(content.rows, offset, limit)
     return StatementResult(
         filing=FilingSource.of(opened),
-        title=content.title or entry.title,
+        title=content.title,
         currency=content.currency,
         values=Table(
             columns=["line", "concept", *content.columns],
@@ -106,6 +121,7 @@ async def get_statement(
         ),
         own_concepts=_own_concepts(content),
         page=page if page.next_offset else None,
+        warnings=warnings,
     )
 
 
@@ -130,18 +146,21 @@ def _statement_name(text: str) -> StatementName | None:
     return next((name for name, known in _STATEMENTS.items() if words in known), None)
 
 
+def _no_statement(filing: OpenFiling, name: StatementName, entries: Sequence[ReportEntry]) -> str:
+    others = [entry for entry in entries if entry.category == "statement"]
+    if joint := find_statements(entries, name):
+        others = joint
+        problem = f"This joint filing does not mark which {name} statement is {filing.filer}'s."
+    else:
+        problem = f"This filing has no {name} statement under that name."
+    listed = "; ".join(f"{entry.number} {entry.title}" for entry in others)
+    return (
+        f"{problem} It has: {listed or 'none'}. Pass a number, or report='list' for the notes too."
+    )
+
+
 def _choose_report(entries: Sequence[ReportEntry], wanted: str) -> ReportEntry:
     text = wanted.strip()
-    if name := _statement_name(text):
-        if found := find_statement(entries, name):
-            return found
-        statements = "; ".join(
-            f"{e.number} {e.title}" for e in entries if e.category == "statement"
-        )
-        raise NotFoundError(
-            f"This filing has no {name} statement under that name. Its statements are: "
-            f"{statements or 'none'}. Pass a number, or report='list' for the notes too."
-        )
     if text.isdigit():
         matches = [entry for entry in entries if entry.number == int(text)]
     else:
@@ -208,12 +227,19 @@ async def get_breakdown(
     split = [
         fact for fact in facts if fact.dimensions and fact.unit and not isinstance(fact.value, str)
     ]
+    if not split:
+        whose = f" of {opened.filer}'s own" if joint_notes(opened) else ""
+        raise NotFoundError(
+            f"This filing splits no figure{whose} by any dimension. Its notes may have the table: "
+            "get_statement with report='list' names them."
+        )
     if axis is None:
         shown, page = paginate(_axes(split, labels), offset, limit)
         return Breakdown(
             filing=source,
             axes=table(("axis", "facts", "members", "main_concepts"), shown),
             page=page,
+            warnings=joint_notes(opened),
         )
     name = _choose_axis(split, axis)
     chosen = _on_axis(split, name)
@@ -237,6 +263,7 @@ async def get_breakdown(
             ("concept", *(["unit"] if units else []), "member", "also_by", *columns), shown
         ),
         page=page,
+        warnings=joint_notes(opened),
     )
 
 

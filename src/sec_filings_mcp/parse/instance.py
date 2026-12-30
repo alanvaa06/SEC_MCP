@@ -1,13 +1,14 @@
 """XBRL instance documents: every fact a filing tags, with the dimensions it is broken down by."""
 
 import re
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, replace
 from datetime import date
 
 from lxml import etree
 
 from sec_filings_mcp.parse.facts import Period
+from sec_filings_mcp.parse.identifiers import normalize_cik
 from sec_filings_mcp.parse.xml_text import parse_xml
 
 _XBRLI = "{http://www.xbrl.org/2003/instance}"
@@ -18,6 +19,9 @@ _NIL = "{http://www.w3.org/2001/XMLSchema-instance}nil"
 _LABEL_ROLES = ("terseLabel", "label", "verboseLabel")
 _NOT_FACTS = (_XBRLI, _LINK)
 
+Dimension = tuple[str, str]
+"""An axis and the member of it."""
+
 
 @dataclass(frozen=True, slots=True)
 class InstanceFact:
@@ -27,7 +31,7 @@ class InstanceFact:
     period: Period
     value: float | str
     unit: str | None
-    dimensions: tuple[tuple[str, str], ...]
+    dimensions: tuple[Dimension, ...]
 
 
 def parse_instance(body: bytes) -> list[InstanceFact]:
@@ -64,7 +68,41 @@ def parse_instance(body: bytes) -> list[InstanceFact]:
     return list(facts.values())
 
 
-def _context(node: etree._Element) -> tuple[Period, tuple[tuple[str, str], ...]] | None:
+def registrants(
+    facts: Iterable[InstanceFact], filers: Collection[str]
+) -> dict[str, Dimension | None]:
+    """Map the CIK of each company in a joint report to what sets its facts apart.
+
+    The main company's have nothing. Where a company's CIK is not tagged, but its name is, and it
+    is the only one like that, it is known by elimination.
+    """
+    found: dict[str, Dimension | None] = {}
+    named: list[Dimension | None] = []
+    for fact in sorted(facts, key=lambda fact: len(fact.dimensions)):
+        if len(fact.dimensions) > 1:
+            break
+        dimension = fact.dimensions[0] if fact.dimensions else None
+        if fact.concept == "dei:EntityCentralIndexKey":
+            found.setdefault(normalize_cik(str(fact.value)), dimension)
+        elif fact.concept == "dei:EntityRegistrantName":
+            named.append(dimension)
+    unknown = [cik for cik in filers if cik not in found]
+    unclaimed = [dimension for dimension in named if dimension not in found.values()]
+    if len(unknown) == len(unclaimed) == 1:
+        found[unknown[0]] = unclaimed[0]
+    return found
+
+
+def facts_of(facts: Iterable[InstanceFact], company: Dimension) -> list[InstanceFact]:
+    """Return what a joint report says of one company, as if that company had filed alone."""
+    return [
+        replace(fact, dimensions=tuple(one for one in fact.dimensions if one != company))
+        for fact in facts
+        if company in fact.dimensions or fact.concept.startswith("dei:Document")
+    ]
+
+
+def _context(node: etree._Element) -> tuple[Period, tuple[Dimension, ...]] | None:
     period = node.find(f"{_XBRLI}period")
     if period is None:
         return None

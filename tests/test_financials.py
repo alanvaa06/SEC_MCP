@@ -98,6 +98,15 @@ async def test_concept_history(call: Call) -> None:
     assert (row["accession"], row["filed"], row["version"]) == (APPLE_2025, "2025-10-31", 1)
 
 
+async def test_concept_history_tells_of_a_split(call: Call) -> None:
+    result = await call("concept_before_a_split")
+    before, after = (
+        record(result["values"], period="FY2024", version=version)["value"] for version in (1, 2)
+    )
+    assert (before, after) == (11.93, 1.19)
+    assert "split its stock 10-for-1" in result["warnings"][0]
+
+
 @pytest.mark.parametrize(
     ("scenario", "net_sales", "concept"),
     [
@@ -120,6 +129,54 @@ async def test_statement_as_presented(
     assert result["title"] == "CONSOLIDATED STATEMENTS OF OPERATIONS"
     first = result["values"]["rows"][0]
     assert first == ["Net sales", concept, *net_sales]
+
+
+async def test_a_joint_report_gives_each_company_its_own_statement(call: Call) -> None:
+    """Revenue of $192.5 million for American States Water, $139.9 of it Golden State Water's."""
+    whole, part = await call("joint_statement"), await call("subsidiary_statement")
+    quarter = "3 Months Ended Sep. 30, 2026"
+    revenue = [
+        [row[quarter] for row in records(result["values"]) if row.get("concept") == "Revenues"]
+        for result in (whole, part)
+    ]
+    assert revenue == [[192_535_000, 139_916_000], [139_916_000]]
+    assert "For another's, pass the filing as its CIK" in whole["warnings"][0]
+    assert part["warnings"][0].endswith("The figures are those of Golden State Water CO.")
+
+
+async def test_a_joint_statement_of_equity_has_a_column_for_each_company(call: Call) -> None:
+    result = await call("subsidiary_equity")
+    assert records(result["values"])[1] == {
+        "line": "Beginning balances at Dec. 31, 2024",
+        "concept": "StockholdersEquity",
+        "Total": 805_833_000,
+        "Common Stock Including Additional Paid in Capital": 413_797_000,
+        "Retained Earnings": 392_036_000,
+    }
+
+
+async def test_a_breakdown_of_a_joint_report_is_of_the_company_named(call: Call) -> None:
+    axes = (await call("subsidiary_breakdown"))["axes"]
+    assert record(axes, axis="us-gaap:StatementBusinessSegmentsAxis")["members"] == "Water:"
+    assert "dei:LegalEntityAxis" not in {row["axis"] for row in records(axes)}
+
+
+async def test_a_subsidiary_does_not_get_the_figures_of_its_parent(call: Call) -> None:
+    """The SEC's company facts show the parent's as its own: assets of $2,815 million."""
+    result = await call("subsidiary")
+    values = result["values"]
+    assert record(values, metric="total_assets")["Q3 FY2026"] == 2_427_365_000
+    assert record(values, metric="net_income")["Q3 FY2026"] == 33_910_000
+    fourth = {"metric": "revenue, net_income", "period": "Q4 FY2025"}
+    assert record(result["differences"], **fourth)["why"].startswith("computed")
+    assert "reports jointly with AMERICAN STATES WATER CO" in result["warnings"][0]
+
+
+async def test_a_report_without_xbrl_is_named(call: Call) -> None:
+    assert (
+        "nothing here is from it: 10-K 0002007855-25-000010"
+        in ((await call("untagged_report"))["warnings"][0])
+    )
 
 
 async def test_statement_list(call: Call) -> None:
@@ -169,6 +226,12 @@ async def test_a_screen_reads_profits_from_the_annual_report(call: Call) -> None
     assert fedex["net_income"] == 4_433_000_000
     assert fedex["accession"] == "0001048911-26-000105"
     assert "computed" not in fedex
+
+
+async def test_a_screen_gives_a_joint_report_to_its_main_company(call: Call) -> None:
+    """The SEC's table has the assets of American States Water under its subsidiary."""
+    (row,) = records((await call("screen_of_a_joint_report"))["companies"])
+    assert (row["ticker"], row["cik"], row["total_assets"]) == ("AWR", "0001056903", 2_814_521_000)
 
 
 async def test_a_screen_leaves_out_wrong_gross_profits(call: Call) -> None:

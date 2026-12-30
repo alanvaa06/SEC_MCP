@@ -83,6 +83,20 @@ class FilingSource(Output):
         )
 
 
+def joint_notes(filing: OpenFiling) -> list[str]:
+    """Say whose figures are shown, when several companies file one report."""
+    if not filing.is_joint:
+        return []
+    names = "; ".join(f"{party.name} (CIK {int(party.cik)})" for party in filing.index.filers)
+    if filing.is_named:
+        return [f"Filed jointly by {names}. The figures are those of {filing.filer}."]
+    return [
+        f"Filed jointly by {names}. These are the main company's figures. For another's, pass the "
+        f"filing as its CIK and the form, such as '{int(filing.index.filers[0].cik)} "
+        f"{filing.index.form}'."
+    ]
+
+
 class Page(Output):
     """Where a list stands: pass `next_offset` as `offset` to go on."""
 

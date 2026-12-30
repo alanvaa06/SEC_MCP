@@ -19,6 +19,7 @@ class Filing:
     primary_document: str
     description: str
     size: int
+    has_xbrl: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +61,7 @@ def parse_history(data: Mapping[str, Any]) -> FilerHistory:
 
 def parse_page(columns: Mapping[str, list[Any]]) -> Iterator[Filing]:
     """Turn the SEC's parallel columns into rows."""
-    for accession, form, filed, period, accepted, items, document, description, size in zip(
+    for accession, form, filed, period, accepted, items, document, description, size, xbrl in zip(
         columns["accessionNumber"],
         columns["form"],
         columns["filingDate"],
@@ -70,6 +71,7 @@ def parse_page(columns: Mapping[str, list[Any]]) -> Iterator[Filing]:
         columns["primaryDocument"],
         columns["primaryDocDescription"],
         columns["size"],
+        columns["isXBRL"],
         strict=True,
     ):
         yield Filing(
@@ -82,4 +84,5 @@ def parse_page(columns: Mapping[str, list[Any]]) -> Iterator[Filing]:
             primary_document=document,
             description=description,
             size=size,
+            has_xbrl=bool(xbrl),
         )

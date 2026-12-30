@@ -86,7 +86,9 @@ def _stake(
 ) -> tuple[Filing, Stake]:
     owner = Owner(name=name, shares=1, percent=6, sole_voting=None)
     stake = Stake("1", "Acme", security, cusip, filed, filer, (owner,), "")
-    return Filing(f"{filer}-{cusip}-{filed}", "SC 13G", filed, None, "", (), "", "", 0), stake
+    return Filing(
+        f"{filer}-{cusip}-{filed}", "SC 13G", filed, None, "", (), "", "", 0, False
+    ), stake
 
 
 def test_a_new_cusip_does_not_leave_the_old_stake_behind() -> None:

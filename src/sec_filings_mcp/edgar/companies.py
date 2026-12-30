@@ -311,6 +311,11 @@ class Companies:
         """Return the company a ticker stands for, without trying anything else."""
         return (await self._load_listings()).by_ticker.get(_ticker(ticker))
 
+    async def listed_as(self, name: str) -> Company | None:
+        """Return the listed company with this name, unless several have it."""
+        found = (await self._load_listings()).by_name.get(plain_name(name), [])
+        return found[0] if len(found) == 1 else None
+
     async def listed_ciks(self) -> Mapping[str, Company]:
         """Return every listed company by CIK."""
         return (await self._load_listings()).by_cik
