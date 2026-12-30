@@ -209,7 +209,7 @@ def _transactions(reports: Reports, *, market_only: bool, show_issuer: bool) -> 
                     "action": CODES.get(line.code, line.code),
                     "security": line.security,
                     "shares": line.shares,
-                    "price": line.price if trades == 1 else _tidy(line.price, 4),
+                    "price": round(line.price, 4) if trades > 1 and line.price else line.price,
                     "value": _value(line),
                     "trades": trades if trades > 1 else None,
                     "owned_after": line.owned_after,
@@ -242,7 +242,7 @@ def _merged(parts: Sequence[Position]) -> Position:
     shares = sum(part.shares or 0 for part in parts)
     value = sum((part.shares or 0) * (part.price or 0) for part in parts)
     # The parts run in order, so the last one has the final balance.
-    return replace(parts[-1], shares=_tidy(shares), price=value / shares if shares else 0)
+    return replace(parts[-1], shares=shares, price=value / shares if shares else 0)
 
 
 def _holdings(reports: Reports) -> Table:
@@ -272,36 +272,26 @@ def _holdings(reports: Reports) -> Table:
 
 
 def _totals(reports: Reports) -> Table | None:
-    seen: set[tuple[Any, ...]] = set()
-    rows = {
-        code: {"action": CODES[code], "trades": 0, "shares": 0.0, "value": 0.0} for code in "PS"
-    }
-    people: dict[str, set[str]] = {"P": set(), "S": set()}
+    trades: dict[str, dict[tuple[Any, ...], tuple[Position, str]]] = {"P": {}, "S": {}}
     for _, report in reports:
+        insider = report.insiders[0].cik if report.insiders else ""
         for line in report.positions:
-            if line.code not in _MARKET or line.is_derivative or line.shares is None:
-                continue
-            # An amendment, or a second member of a group, repeats the same trade.
-            trade = (report.issuer_cik, line.date, line.shares, line.price, line.owned_after)
-            if trade in seen:
-                continue
-            seen.add(trade)
-            row = rows[line.code]
-            row["trades"] += 1  # type: ignore[operator]
-            row["shares"] += abs(line.shares)  # type: ignore[operator]
-            row["value"] += abs(_value(line) or 0)  # type: ignore[operator]
-            people[line.code].add(report.insiders[0].cik if report.insiders else "")
-    found = [
+            if line.code in trades and not line.is_derivative and line.shares is not None:
+                # An amendment, or a second member of a group, repeats the same trade.
+                trade = (report.issuer_cik, line.date, line.shares, line.price, line.owned_after)
+                trades[line.code].setdefault(trade, (line, insider))
+    rows = [
         {
-            **row,
-            "insiders": len(people[code]),
-            "shares": _tidy(row["shares"]),
-            "value": _tidy(row["value"]),
+            "action": CODES[code],
+            "insiders": len({insider for _, insider in found.values()}),
+            "trades": len(found),
+            "shares": round(sum(abs(line.shares or 0) for line, _ in found.values()), 4),
+            "value": round(sum(abs(_value(line) or 0) for line, _ in found.values()), 2),
         }
-        for code, row in rows.items()
-        if row["trades"]
+        for code, found in trades.items()
+        if found
     ]
-    return table(("action", "insiders", "trades", "shares", "value"), found) if found else None
+    return table(("action", "insiders", "trades", "shares", "value"), rows) if rows else None
 
 
 def _insiders(reports: Reports, rows: Table) -> Table | None:
@@ -327,12 +317,7 @@ def _names(report: InsiderReport) -> str:
 def _value(line: Position) -> float | None:
     if line.shares is None or not line.price:
         return None
-    return _tidy(line.shares * line.price)
-
-
-def _tidy(value: Any, digits: int = 2) -> float:
-    rounded = round(float(value), digits)
-    return int(rounded) if rounded.is_integer() else rounded
+    return round(line.shares * line.price, 2)
 
 
 def _not_structured(filings: Sequence[Filing], read: int) -> list[str]:

@@ -16,6 +16,7 @@ from sec_filings_mcp.parse.holdings import parse_information_table
 from sec_filings_mcp.parse.identifiers import normalize_cik, parse_filing_ref
 from sec_filings_mcp.parse.insider_market import SALE, read_market_trades
 from sec_filings_mcp.parse.insiders import parse_insider_report
+from sec_filings_mcp.parse.numbers import number
 from sec_filings_mcp.parse.pay import parse_summary_compensation, pay_ratio
 from sec_filings_mcp.parse.splits import split_among_holders, split_of_position
 from sec_filings_mcp.parse.stakes import cusip_in, event_in, parse_stake_text, person_in
@@ -255,3 +256,12 @@ def test_an_amended_trade_counts_once(tmp_path: Path) -> None:
     )
     (trade,) = read_market_trades(archive, SALE)
     assert (trade.price, trade.value, trade.is_planned) == (50, 5000, True)
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [("1000.0", 1000), ("$1,234.50", 1234.5), ("6.3%", 6.3), ("N/A", None), ("", None),
+     (None, None), ("nan", None), ("-5", -5)],
+)  # fmt: skip
+def test_numbers_as_filers_write_them(text: str | None, value: float | None) -> None:
+    assert number(text) == value

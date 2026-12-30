@@ -6,6 +6,7 @@ from datetime import date, datetime
 
 from lxml import etree
 
+from sec_filings_mcp.parse.numbers import number
 from sec_filings_mcp.parse.xml_text import local_name, parse_xml
 
 _PERSON = {"reportingPersonInfo", "coverPageHeaderReportingPersonDetails"}
@@ -92,13 +93,13 @@ def parse_stake_text(text: str) -> tuple[Owner, ...]:
     start = 0
     for percent in _PERCENT.finditer(text):
         amount = _AGGREGATE.search(text, start, percent.start())
-        shares = _number(amount["number"]) if amount else None
-        owners.append(Owner("", shares, _number(percent["number"])))
+        shares = number(amount["number"]) if amount else None
+        owners.append(Owner("", shares, number(percent["number"])))
         start = percent.end()
     if not owners and (item := _ITEM_4_PERCENT.search(text)):
         amount = _ITEM_4_AMOUNT.search(text)
-        shares = _number(amount["number"]) if amount else None
-        owners.append(Owner("", shares, _number(item["number"])))
+        shares = number(amount["number"]) if amount else None
+        owners.append(Owner("", shares, number(item["number"])))
     return tuple(owners)
 
 
@@ -132,27 +133,19 @@ def cusip_in(text: str) -> str:
 def _owner(node: etree._Element) -> Owner:
     return Owner(
         name=_first(node, "reportingPersonName"),
-        shares=_number(
+        shares=number(
             _first(node, "aggregateAmountOwned")
             or _first(node, "reportingPersonBeneficiallyOwnedAggregateNumberOfShares")
         ),
-        percent=_number(_first(node, "percentOfClass") or _first(node, "classPercent")),
-        sole_voting=_number(_first(node, "soleVotingPower")),
-        shared_voting=_number(_first(node, "sharedVotingPower")),
+        percent=number(_first(node, "percentOfClass") or _first(node, "classPercent")),
+        sole_voting=number(_first(node, "soleVotingPower")),
+        shared_voting=number(_first(node, "sharedVotingPower")),
     )
 
 
 def _first(element: etree._Element, name: str) -> str:
     found = next(element.iter(f"{{*}}{name}"), None)
     return " ".join("".join(map(str, found.itertext())).split()) if found is not None else ""
-
-
-def _number(text: str) -> float | None:
-    try:
-        value = float(text.replace(",", "").rstrip("%"))
-    except ValueError:
-        return None
-    return int(value) if value == int(value) else value
 
 
 def _date(text: str) -> date | None:

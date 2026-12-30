@@ -7,6 +7,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from sec_filings_mcp.parse.datasets import read_table
+from sec_filings_mcp.parse.numbers import number
 
 PURCHASE, SALE = "P", "S"
 _INSIDE_ROLES = ("Director", "Officer")
@@ -51,7 +52,7 @@ def read_market_trades(archive: Path, code: str) -> list[MarketTrade]:
         accession = row["ACCESSION_NUMBER"]
         if row["TRANS_CODE"] != code or accession not in reports or accession not in owners:
             continue
-        shares, price = _number(row["TRANS_SHARES"]), _number(row["TRANS_PRICEPERSHARE"])
+        shares, price = number(row["TRANS_SHARES"]), number(row["TRANS_PRICEPERSHARE"])
         if not shares or not price:
             continue
         report = reports[accession]
@@ -77,13 +78,6 @@ def read_market_trades(archive: Path, code: str) -> list[MarketTrade]:
 
 def _is_inside(owners: Collection[dict[str, str]]) -> bool:
     return any(role in owner["RPTOWNER_RELATIONSHIP"] for owner in owners for role in _INSIDE_ROLES)
-
-
-def _number(text: str) -> float:
-    try:
-        return float(text)
-    except ValueError:
-        return 0.0
 
 
 def _day(text: str) -> date:

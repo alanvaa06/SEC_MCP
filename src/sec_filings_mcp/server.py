@@ -25,11 +25,12 @@ from sec_filings_mcp.tools import (
     market,
     ownership,
     screening,
+    statements,
 )
 
 TOOLSETS = {
     "filings": (filings.toolset,),
-    "financials": (financials.toolset,),
+    "financials": (financials.toolset, statements.toolset),
     "ownership": (ownership.toolset, institutions.toolset, funds.toolset),
     "governance": (governance.toolset,),
     "market": (screening.toolset, market.toolset),

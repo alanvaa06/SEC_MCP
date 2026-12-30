@@ -201,7 +201,7 @@ def _portfolio_rows(
             continue
         shares, was = now.amount if now else 0, then.amount if then else 0
         split = split_of_position(drops.get(line.cusip, 1), shares, was)
-        was = _whole(was * split)
+        was *= split
         change, status = shares - was, _status(shares, was)
         price = line.value / line.amount if line.amount else 0
         rows.append(
@@ -364,9 +364,9 @@ def _holder_rows(now: Holders, then: Holders | None, split: int) -> list[dict[st
             {
                 "manager": line.manager,
                 "cik": cik,
-                "shares": _whole(shares),
-                "value": _whole(held.value) if held else 0,
-                "change": _whole(change) if then else None,
+                "shares": shares,
+                "value": held.value if held else 0,
+                "change": change if then else None,
                 "change_pct": round(change / shares_before, 4) if shares_before else None,
                 "status": _holder_status(shares, shares_before) if then else None,
                 "note": line.note or None,
@@ -392,14 +392,10 @@ def _totals(quarter: Holders) -> dict[str, Any]:
     return {
         "quarter_end": quarter.period,
         "holders": len(quarter.held),
-        "shares": _whole(sum(holder.shares for holder in sound)),
-        "value": _whole(sum(holder.value for holder in sound)),
+        "shares": round(sum(holder.shares for holder in sound), 2),
+        "value": round(sum(holder.value for holder in sound)),
         "price": round(quarter.price, 2) or None,
     }
-
-
-def _whole(value: float) -> float:
-    return int(value) if value == int(value) else round(value, 2)
 
 
 def _holder_warnings(now: Holders, then: Holders | None, split: int) -> list[str]:
@@ -408,10 +404,10 @@ def _holder_warnings(now: Holders, then: Holders | None, split: int) -> list[str
         "outstanding. `price` is computed: the median of value / shares."
     ]
     if then and (silent := [c for c in then.held if c not in now.filers and c not in now.held]):
-        shares = _whole(sum(then.held[cik].shares for cik in silent))
+        shares = sum(then.held[cik].shares for cik in silent)
         largest = max((then.held[cik] for cik in silent), key=lambda holder: holder.shares)
         warnings.append(
-            f"{len(silent)} managers that held {shares:,} shares the quarter before are missing "
+            f"{len(silent)} managers that held {shares:,.0f} shares the quarter before are missing "
             f"because the file has no full report of theirs for this one (late, confidential or "
             f"made by another manager), so they may still hold them; the largest is "
             f"{largest.manager} (CIK {int(largest.cik)}). See get_13f_portfolio for one manager."

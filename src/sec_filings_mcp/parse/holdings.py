@@ -8,6 +8,7 @@ from typing import Literal
 
 from lxml import etree
 
+from sec_filings_mcp.parse.numbers import number
 from sec_filings_mcp.parse.xml_text import local_name, parse_xml
 
 DOLLARS_SINCE = date(2023, 1, 3)
@@ -77,7 +78,7 @@ def parse_cover(body: bytes, filed: date) -> CoverPage:
         amendment="NEW HOLDINGS" if "NEW" in kind else "RESTATEMENT" if kind else "",
         report_type=page.get("reportType", ""),
         entries=int(entries) if entries.isdecimal() else None,
-        value=int(_number(page.get("tableValueTotal", ""))) * _scale(filed),
+        value=int(number(page.get("tableValueTotal")) or 0) * _scale(filed),
         omits_confidential=page.get("isConfidentialOmitted", "").lower() in {"true", "y", "1"},
         reported_by=tuple(
             name for e in root.iter("{*}otherManagersInfo") for name in _texts(e, "name")
@@ -100,8 +101,8 @@ def parse_information_table(body: bytes, filed: date) -> list[Holding]:
                 issuer=" ".join(cells.get("nameOfIssuer", "").split()),
                 title=" ".join(cells.get("titleOfClass", "").split()),
                 cusip=cells.get("cusip", "").upper().zfill(9),
-                value=_number(cells.get("value", "")) * scale,
-                amount=_number(cells.get("sshPrnamt", "")),
+                value=(number(cells.get("value")) or 0) * scale,
+                amount=number(cells.get("sshPrnamt")) or 0,
                 unit=cells.get("sshPrnamtType", "SH").upper(),
                 put_call=cells.get("putCall", "").capitalize(),
             )
@@ -150,11 +151,3 @@ def looks_unscaled(holdings: Iterable[Holding]) -> bool:
 
 def _texts(element: etree._Element, name: str) -> list[str]:
     return [" ".join((node.text or "").split()) for node in element.iter(f"{{*}}{name}")]
-
-
-def _number(text: str) -> float:
-    try:
-        value = float(text.replace(",", ""))
-    except ValueError:
-        return 0
-    return int(value) if value == int(value) else value

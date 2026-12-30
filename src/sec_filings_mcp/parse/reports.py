@@ -12,6 +12,7 @@ from typing import Literal
 
 from lxml import etree, html
 
+from sec_filings_mcp.parse.numbers import number
 from sec_filings_mcp.parse.xml_text import parse_xml
 
 StatementName = Literal["income", "balance", "cash_flow", "comprehensive_income", "equity"]
@@ -192,14 +193,14 @@ def _headings(rows: Sequence[html.HtmlElement]) -> tuple[str, list[str]]:
     title = ""
     above: list[str] = []
     below: list[str] = []
-    for number, row in enumerate(rows):
+    for position, row in enumerate(rows):
         for cell in row.findall("th"):
             text = _clean(cell)
             if "tl" in (cell.get("class") or "").split():
                 title = title or text
             elif cell.find(".//sup") is not None and not re.sub(r"\[\d+\]|,|\s", "", text):
                 continue  # A column of footnote marks.
-            elif number == 0:
+            elif position == 0:
                 above += [text] * int(cell.get("colspan") or 1)
             else:
                 below.append(text)
@@ -282,12 +283,7 @@ def _parse_xml_report(body: bytes) -> Report:
 
 def _xml_value(cell: etree._Element) -> Value:
     if cell.findtext("IsNumeric") == "true":
-        amount = cell.findtext("NumericAmount") or ""
-        try:
-            value = float(amount)
-        except ValueError:
-            return None
-        return int(value) if value == int(value) else value
+        return number(cell.findtext("NumericAmount"))
     text = " ".join((cell.findtext("NonNumbericText") or "").split())
     return _clean(html.fromstring(text)) if "<" in text else text or None
 

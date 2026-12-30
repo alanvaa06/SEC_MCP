@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from lxml import etree
 
+from sec_filings_mcp.parse.numbers import number
 from sec_filings_mcp.parse.xml_text import local_name, parse_xml
 
 CODES = {
@@ -129,7 +130,7 @@ def parse_sale_notice(body: bytes) -> SaleNotice:
         return next(iter(fields.get(name, [])), "")
 
     def total(name: str) -> float | None:
-        numbers = [number for text in fields.get(name, []) if (number := _number(text)) is not None]
+        numbers = [value for text in fields.get(name, []) if (value := number(text)) is not None]
         return sum(numbers) if numbers else None
 
     return SaleNotice(
@@ -169,7 +170,7 @@ def _insider(owner: etree._Element) -> Insider:
 def _position(row: etree._Element, *, is_derivative: bool) -> Position:
     amounts = "transactionAmounts/"
     # Derivatives priced by total value, such as swaps, report that instead of a share count.
-    shares = _number(_get(row, amounts + "transactionShares/value"))
+    shares = number(_get(row, amounts + "transactionShares/value"))
     disposed = _get(row, amounts + "transactionAcquiredDisposedCode/value") == "D"
     nature = _get(row, "ownershipNature/natureOfOwnership/value")
     is_indirect = _get(row, "ownershipNature/directOrIndirectOwnership/value") == "I"
@@ -179,12 +180,12 @@ def _position(row: etree._Element, *, is_derivative: bool) -> Position:
         code=_get(row, "transactionCoding/transactionCode"),
         date=_date(_get(row, "transactionDate/value")),
         shares=-shares if shares and disposed else shares,
-        price=_number(_get(row, amounts + "transactionPricePerShare/value")),
-        owned_after=_number(_get(row, after + "sharesOwnedFollowingTransaction/value")),
+        price=number(_get(row, amounts + "transactionPricePerShare/value")),
+        owned_after=number(_get(row, after + "sharesOwnedFollowingTransaction/value")),
         nature=(nature or "indirect") if is_indirect else "",
         is_derivative=is_derivative,
-        underlying_shares=_number(_get(row, "underlyingSecurity/underlyingSecurityShares/value")),
-        exercise_price=_number(_get(row, "conversionOrExercisePrice/value")),
+        underlying_shares=number(_get(row, "underlyingSecurity/underlyingSecurityShares/value")),
+        exercise_price=number(_get(row, "conversionOrExercisePrice/value")),
         expires=_date(_get(row, "expirationDate/value")),
         footnotes=tuple(_footnotes(row)),
     )
@@ -204,14 +205,6 @@ def _get(element: etree._Element, path: str) -> str:
 
 def _is_true(text: str) -> bool:
     return text.lower() in {"1", "true", "y", "yes"}
-
-
-def _number(text: str) -> float | None:
-    try:
-        value = float(text.replace(",", "").replace("$", ""))
-    except ValueError:
-        return None
-    return int(value) if value == int(value) else value
 
 
 def _date(text: str) -> dt.date | None:

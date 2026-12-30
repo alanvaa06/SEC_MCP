@@ -82,8 +82,8 @@ def _summary(rows: Sequence[PayRow]) -> Table:
                 "name": row.name,
                 "title": row.title if row.name not in titled else None,
                 "year": row.year,
-                **{part: _tidy(amount) for part, amount in row.parts.items()},
-                "total": _tidy(row.total),
+                **row.parts,
+                "total": row.total,
             }
         )
         titled.add(row.name)
@@ -102,9 +102,9 @@ def _performance(performance: PayVersusPerformance) -> PayPerformance:
                 {
                     "year_end": year.end,
                     "ceo": name,
-                    "ceo_total": _tidy(total),
-                    "ceo_paid": _tidy(paid),
-                    **{key: _tidy(value) for key, value in values.items()},
+                    "ceo_total": total,
+                    "ceo_paid": paid,
+                    **values,
                 }
             )
     columns = (
@@ -136,7 +136,3 @@ def _warnings(rows: Sequence[PayRow]) -> list[str]:
     if untotaled:
         warnings.append(f"The filing gives no total for {', '.join(untotaled)}.")
     return warnings
-
-
-def _tidy(value: float | None) -> float | int | None:
-    return int(value) if value is not None and value.is_integer() else value

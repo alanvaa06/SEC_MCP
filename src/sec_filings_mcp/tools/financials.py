@@ -1,6 +1,5 @@
-"""Financial data from XBRL: metrics, concept histories, statements and breakdowns."""
+"""A company's figures over time, from XBRL: metrics and concept histories."""
 
-import re
 from collections.abc import Sequence
 from datetime import date
 from typing import Annotated, Any, Literal
@@ -11,7 +10,6 @@ from pydantic import Field
 from sec_filings_mcp.edgar.financials import LoadedFacts
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.facts import CompanyFacts, Concept, Fact, Period, Span
-from sec_filings_mcp.parse.instance import InstanceFact, readable_name
 from sec_filings_mcp.parse.metrics import (
     BY_NAME,
     METRICS,
@@ -25,11 +23,9 @@ from sec_filings_mcp.parse.metrics import (
     MetricSeries,
     ratios,
 )
-from sec_filings_mcp.parse.reports import Report, ReportEntry, StatementName, find_statement
-from sec_filings_mcp.tools.arguments import AsOfArg, CompanyArg, FilingArg, OffsetArg
+from sec_filings_mcp.tools.arguments import AsOfArg, CompanyArg, OffsetArg
 from sec_filings_mcp.tools.output import (
     CompanyRef,
-    FilingSource,
     Output,
     Page,
     Table,
@@ -41,15 +37,6 @@ from sec_filings_mcp.tools.registry import Toolset, services
 toolset = Toolset()
 
 _GROUPS = ("key", "income", "balance", "cash_flow", "industry", "ratios", "all")
-_STANDARD = frozenset({"us-gaap", "ifrs-full", "dei", "srt", "invest", "ecd", "ffd", "country"})
-_STATEMENTS: dict[StatementName, tuple[set[str], ...]] = {
-    "income": ({"income"}, {"operations"}, {"earnings"}, {"profit", "and", "loss"}),
-    "balance": ({"balance"}, {"financial", "position"}),
-    "cash_flow": ({"cash", "flow"}, {"cash", "flows"}),
-    "comprehensive_income": ({"comprehensive", "income"},),
-    "equity": ({"equity"}, {"shareholders", "equity"}, {"stockholders", "equity"}),
-}
-_FILLER = {"statement", "statements", "sheet", "sheets", "consolidated", "of", "the", "s"}
 
 
 class FinancialsResult(Output):
@@ -115,7 +102,9 @@ async def get_financials(
     # Leave out what this company never reports, unless it was asked for by name.
     shown = [s for s in series if any(s.figures) or s.metric.name in metrics]
     main = [_main_source(shown, number) for number in range(len(columns))]
-    values = [[s.metric.name, *(_number(f.value) if f else None for f in s.figures)] for s in shown]
+    values = [
+        [s.metric.name, *(round(f.value, 6) if f else None for f in s.figures)] for s in shown
+    ]
     concepts = {s.metric.name: _concepts_used(s, columns) for s in shown if any(s.figures)}
     if with_ratios:
         inputs = {m.name: financials.series(m, columns).figures for m in METRICS}
@@ -225,7 +214,7 @@ def _differences(
                         "why": "restated",
                         "accession": accession,
                         "filed": filed,
-                        "first_reported": _number(figure.first.value),
+                        "first_reported": round(figure.first.value, 6),
                         "first_accession": figure.first.source.accession,
                     }
                 )
@@ -324,10 +313,6 @@ async def _why_no_periods(
         )
     note = await services(context).companies.succession_note(cik)
     return note or "This company has XBRL data but no income or cash flow figures in it."
-
-
-def _number(value: float) -> float | int:
-    return int(value) if value == int(value) else round(value, 6)
 
 
 class ConceptHistory(Output):
@@ -434,7 +419,7 @@ def _summary(concept: Concept) -> dict[str, Any]:
         "label": concept.label,
         "unit": unit,
         "latest_end": newest.end,
-        "latest_value": _number(versions[newest][-1].value),
+        "latest_value": versions[newest][-1].value,
         "periods": len(versions),
     }
 
@@ -459,7 +444,7 @@ def _version_rows(
                     "start": period.start,
                     "end": period.end,
                     "span": period.span,
-                    "value": _number(fact.value),
+                    "value": fact.value,
                     "version": number,
                     "accession": fact.source.accession,
                     "form": fact.source.form,
@@ -481,335 +466,3 @@ def _period_name(facts: CompanyFacts, period: Period) -> str | None:
     if period.span in {Span.HALF, Span.NINE_MONTHS}:
         return f"YTD {label}"
     return str(label)
-
-
-class StatementResult(Output):
-    """A statement or note table as filed."""
-
-    filing: FilingSource
-    title: str | None = None
-    currency: str | None = None
-    values: Table | None = Field(
-        default=None,
-        description="Line items in the filing's order; numbers in units, not thousands or "
-        "millions. A row with only a line name is a heading.",
-    )
-    own_concepts: list[str] = Field(
-        default_factory=list, description="Concepts this company invented: not comparable."
-    )
-    reports: Table | None = Field(default=None, description="Pass a number as `report`.")
-    page: Page | None = None
-
-
-@toolset.tool("Get statement")
-async def get_statement(
-    context: Context,
-    filing: FilingArg,
-    report: Annotated[
-        str,
-        Field(
-            description="income, balance, cash_flow, comprehensive_income or equity; 'list' for "
-            "everything the filing tags, notes included; or a number or title from that list.",
-            max_length=200,
-        ),
-    ] = "income",
-    offset: OffsetArg = 0,
-    limit: Annotated[int, Field(ge=1, le=200)] = 70,
-) -> StatementResult:
-    """Get a financial statement or a table of the notes exactly as the company filed it.
-
-    Every line item with its label, XBRL concept and value, custom concepts included: debt
-    maturities, leases, tax, share-based pay, revenue by product. Works for 10-K, 10-Q, 20-F and
-    some 8-K filings since 2009. For the same metrics over many periods, use get_financials.
-    """
-    tools = services(context)
-    opened = await tools.filings.open(filing)
-    entries = await tools.financials.reports(opened)
-    if report.strip().lower() == "list":
-        shown, page = paginate(entries, offset, limit)
-        return StatementResult(
-            filing=FilingSource.of(opened),
-            reports=table(
-                ("report", "kind", "title"),
-                [{"report": e.number, "kind": e.category, "title": e.title} for e in shown],
-            ),
-            page=page,
-        )
-    entry = _choose_report(entries, report)
-    content = await tools.financials.report(opened, entry)
-    rows, page = paginate(content.rows, offset, limit)
-    return StatementResult(
-        filing=FilingSource.of(opened),
-        title=content.title or entry.title,
-        currency=content.currency,
-        values=Table(
-            columns=["line", "concept", *content.columns],
-            rows=[
-                [row.label] if row.is_heading else [row.label, _short(row.concept), *row.values]
-                for row in rows
-            ],
-        ),
-        own_concepts=_own_concepts(content),
-        page=page if page.next_offset else None,
-    )
-
-
-def _short(concept: str) -> str:
-    return concept.removeprefix("us-gaap:")
-
-
-def _own_concepts(content: Report) -> list[str]:
-    names = {
-        row.concept
-        for row in content.rows
-        if ":" in row.concept
-        and not row.is_heading
-        and row.concept.partition(":")[0] not in _STANDARD
-    }
-    return sorted(names)
-
-
-def _statement_name(text: str) -> StatementName | None:
-    """Recognize a statement by the names people use, such as "balance sheet"."""
-    words = set(re.findall(r"[a-z]+", text.lower())) - _FILLER
-    return next((name for name, known in _STATEMENTS.items() if words in known), None)
-
-
-def _choose_report(entries: Sequence[ReportEntry], wanted: str) -> ReportEntry:
-    text = wanted.strip()
-    if name := _statement_name(text):
-        if found := find_statement(entries, name):
-            return found
-        statements = "; ".join(
-            f"{e.number} {e.title}" for e in entries if e.category == "statement"
-        )
-        raise NotFoundError(
-            f"This filing has no {name} statement under that name. Its statements are: "
-            f"{statements or 'none'}. Pass a number, or report='list' for the notes too."
-        )
-    if text.isdigit():
-        matches = [entry for entry in entries if entry.number == int(text)]
-    else:
-        words = text.lower().split()
-        matches = [e for e in entries if all(word in e.title.lower() for word in words)]
-    exact = [entry for entry in matches if entry.title.lower() == text.lower()]
-    if len(exact or matches) == 1:
-        return (exact or matches)[0]
-    if matches:
-        options = "; ".join(f"{e.number} {e.title}" for e in matches[:20])
-        raise InvalidInputError(f"{wanted!r} fits several reports. Pass a number: {options}.")
-    raise NotFoundError(f"No report {wanted!r} in this filing. See report='list'.")
-
-
-class Breakdown(Output):
-    """Values of a filing split by segment, region, product or any other dimension."""
-
-    filing: FilingSource
-    unit: str | None = None
-    values: Table | None = Field(
-        default=None, description="One row per member and one column per period; numbers in units."
-    )
-    axes: Table | None = Field(
-        default=None, description="Ways this filing splits its figures: pass one as `axis`."
-    )
-    page: Page | None = None
-    warnings: list[str] = Field(default_factory=list)
-
-
-@toolset.tool("Get breakdown")
-async def get_breakdown(
-    context: Context,
-    filing: FilingArg,
-    axis: Annotated[
-        str | None,
-        Field(
-            description="Dimension to split by, such as segments, geography, product, or a name "
-            "from `axes`. Omit to list the filing's axes.",
-            max_length=200,
-        ),
-    ] = None,
-    concept: Annotated[
-        str | None,
-        Field(
-            description="Only this concept or metric: revenue, operating_income, "
-            "us-gaap:Goodwill. Default: every concept on the axis.",
-            max_length=200,
-        ),
-    ] = None,
-    offset: OffsetArg = 0,
-    limit: Annotated[int, Field(ge=1, le=200)] = 60,
-) -> Breakdown:
-    """Get a filing's figures by business segment, region, product, customer or other dimension.
-
-    Without `axis` it lists the axes the filing uses with their members. Only one filing is read,
-    so earlier periods are those it repeats for comparison. For company totals, use
-    get_financials.
-    """
-    tools = services(context)
-    opened = await tools.filings.open(filing)
-    facts = await tools.financials.instance(opened)
-    labels = await tools.financials.labels(opened)
-    source = FilingSource.of(opened)
-    split = [
-        fact for fact in facts if fact.dimensions and fact.unit and not isinstance(fact.value, str)
-    ]
-    if axis is None:
-        shown, page = paginate(_axes(split, labels), offset, limit)
-        return Breakdown(
-            filing=source,
-            axes=table(("axis", "facts", "members", "main_concepts"), shown),
-            page=page,
-        )
-    name = _choose_axis(split, axis)
-    chosen = _on_axis(split, name)
-    if concept:
-        wanted = _concept_names(concept)
-        chosen = [f for f in chosen if f.concept.lower() in wanted] or [
-            f for f in chosen if f.concept.rpartition(":")[2].lower() in wanted
-        ]
-        if not chosen:
-            available = sorted({_short(f.concept) for f in _on_axis(split, name)})
-            raise NotFoundError(
-                f"{concept!r} is not split by {name}. These are: {', '.join(available[:40])}."
-            )
-    rows, columns = _breakdown_rows(chosen, name, labels, facts)
-    shown, page = paginate(rows, offset, limit)
-    units = {row["unit"] for row in rows}
-    return Breakdown(
-        filing=source,
-        unit=units.pop() if len(units) == 1 else None,
-        values=table(
-            ("concept", *(["unit"] if units else []), "member", "also_by", *columns), shown
-        ),
-        page=page,
-    )
-
-
-_AXIS_NAMES = {
-    "segment": ("us-gaap:StatementBusinessSegmentsAxis", "ifrs-full:SegmentsAxis"),
-    "business": ("us-gaap:StatementBusinessSegmentsAxis", "ifrs-full:SegmentsAxis"),
-    "geograph": ("srt:StatementGeographicalAxis", "ifrs-full:GeographicalAreasAxis"),
-    "region": ("srt:StatementGeographicalAxis", "ifrs-full:GeographicalAreasAxis"),
-    "countr": ("srt:StatementGeographicalAxis", "ifrs-full:GeographicalAreasAxis"),
-    "product": ("srt:ProductOrServiceAxis", "ifrs-full:ProductsAndServicesAxis"),
-    "service": ("srt:ProductOrServiceAxis", "ifrs-full:ProductsAndServicesAxis"),
-    "customer": ("srt:MajorCustomersAxis", "ifrs-full:MajorCustomersAxis"),
-}
-_CONSOLIDATION = ("ConsolidationItemsAxis", "SegmentConsolidationItemsAxis")
-
-
-def _choose_axis(facts: Sequence[InstanceFact], wanted: str) -> str:
-    available = {axis for fact in facts for axis, _ in fact.dimensions}
-    text = wanted.strip().lower()
-    for axis in available:
-        if text in {axis.lower(), axis.rpartition(":")[2].lower()}:
-            return axis
-    for word, names in _AXIS_NAMES.items():
-        if word in text:
-            for name in names:
-                if name in available:
-                    return name
-    letters = text.replace(" ", "")
-    matches = sorted(axis for axis in available if letters in axis.lower())
-    if len(matches) == 1:
-        return matches[0]
-    raise NotFoundError(
-        f"This filing has no single axis for {wanted!r}. It has: "
-        f"{', '.join(matches or sorted(available)[:40]) or 'none'}."
-    )
-
-
-def _on_axis(facts: Sequence[InstanceFact], axis: str) -> list[InstanceFact]:
-    return [fact for fact in facts if any(name == axis for name, _ in fact.dimensions)]
-
-
-def _concept_names(wanted: str) -> set[str]:
-    text = wanted.strip().lower()
-    metric = BY_NAME.get(text.replace(" ", "_"))
-    names = metric.concepts if metric else (text,)
-    return {(name if ":" in name else f"us-gaap:{name}").lower() for name in names} | {
-        name.rpartition(":")[2].lower() for name in names
-    }
-
-
-def _axes(facts: Sequence[InstanceFact], labels: dict[str, str]) -> list[dict[str, Any]]:
-    counts: dict[str, int] = {}
-    members: dict[str, dict[str, int]] = {}
-    concepts: dict[str, dict[str, int]] = {}
-    for fact in facts:
-        for axis, member in fact.dimensions:
-            counts[axis] = counts.get(axis, 0) + 1
-            of_axis = members.setdefault(axis, {})
-            of_axis[member] = of_axis.get(member, 0) + 1
-            used = concepts.setdefault(axis, {})
-            used[fact.concept] = used.get(fact.concept, 0) + 1
-    rows = []
-    for axis in sorted(counts, key=lambda name: counts[name], reverse=True):
-        by_use = sorted(members[axis], key=lambda name: members[axis][name], reverse=True)
-        names = [readable_name(member, labels) for member in by_use[:8]]
-        more = f" and {len(by_use) - 8} more" if len(by_use) > 8 else ""
-        common = sorted(concepts[axis], key=lambda name: concepts[axis][name], reverse=True)
-        rows.append(
-            {
-                "axis": axis,
-                "facts": counts[axis],
-                "members": "; ".join(names) + more,
-                "main_concepts": ", ".join(_short(name) for name in common[:4]),
-            }
-        )
-    return rows
-
-
-def _breakdown_rows(
-    chosen: Sequence[InstanceFact],
-    axis: str,
-    labels: dict[str, str],
-    facts: Sequence[InstanceFact],
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """Lay values out by concept and member, with the undivided total last."""
-    concepts = dict.fromkeys(fact.concept for fact in chosen)
-    totals = [f for f in facts if f.concept in concepts and not f.dimensions and f.unit]
-    periods = sorted({fact.period for fact in chosen}, key=lambda p: (p.end, -p.days), reverse=True)
-    names = {period: _span_name(period) for period in periods}
-    order = {concept: number for number, concept in enumerate(concepts)}
-    rows: dict[tuple[str, str, str], dict[str, Any]] = {}
-    for fact in chosen:
-        member = next(value for name, value in fact.dimensions if name == axis)
-        others = "; ".join(
-            readable_name(value, labels)
-            for name, value in fact.dimensions
-            if name != axis and not name.endswith(_CONSOLIDATION)
-        )
-        extra = "; ".join(
-            readable_name(value, labels)
-            for name, value in fact.dimensions
-            if name.endswith(_CONSOLIDATION)
-            and not value.endswith(("OperatingSegmentsMember", "ReportableSegmentsMember"))
-        )
-        also = "; ".join(part for part in (others, extra) if part)
-        row = rows.setdefault(
-            (fact.concept, member, also),
-            {
-                "concept": _short(fact.concept),
-                "member": readable_name(member, labels),
-                "also_by": also or None,
-                "unit": fact.unit,
-            },
-        )
-        row[names[fact.period]] = _number(float(fact.value))
-    for fact in totals:
-        if fact.period in names:
-            row = rows.setdefault(
-                (fact.concept, "\uffff", ""),
-                {"concept": _short(fact.concept), "member": "(total)", "unit": fact.unit},
-            )
-            row.setdefault(names[fact.period], _number(float(fact.value)))
-    ordered = sorted(rows, key=lambda key: (order[key[0]], key[2] != "", key[1] == "\uffff"))
-    return [rows[key] for key in ordered], list(names.values())
-
-
-def _span_name(period: Period) -> str:
-    if period.start is None:
-        return f"at {period.end}"
-    months = round(period.days / 30.44)
-    return f"{months}m to {period.end}"

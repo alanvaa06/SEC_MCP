@@ -10,6 +10,7 @@ from datetime import date
 from lxml import etree
 
 from sec_filings_mcp.parse.identifiers import normalize_cik
+from sec_filings_mcp.parse.numbers import number
 from sec_filings_mcp.parse.xml_text import local_name, parse_xml
 
 ASSET_TYPES: Mapping[str, str] = {
@@ -141,10 +142,10 @@ def parse_fund_report(body: bytes) -> FundReport:
     fund = _child(root, "formData", "fundInfo")
     returns = {}
     for node in root.iter("{*}monthlyTotReturn"):
-        rates = tuple(_optional(node.get(f"rtn{month}")) for month in (1, 2, 3))
+        rates = tuple(number(node.get(f"rtn{month}")) for month in (1, 2, 3))
         returns[node.get("classId") or ""] = rates
     flows = [
-        MonthlyFlow(*(_number(flow.get(k)) for k in ("sales", "reinvestment", "redemption")))
+        MonthlyFlow(*(number(flow.get(k)) or 0 for k in ("sales", "reinvestment", "redemption")))
         for month in (1, 2, 3)
         if (flow := fund.find(f"{{*}}mon{month}Flow")) is not None
     ]
@@ -153,9 +154,9 @@ def parse_fund_report(body: bytes) -> FundReport:
         series=_text(general, "seriesName"),
         series_id=_text(general, "seriesId"),
         day=date.fromisoformat(_text(general, "repPdDate")),
-        total_assets=_number(_text(fund, "totAssets")),
-        total_liabilities=_number(_text(fund, "totLiabs")),
-        net_assets=_number(_text(fund, "netAssets")),
+        total_assets=number(_text(fund, "totAssets")) or 0,
+        total_liabilities=number(_text(fund, "totLiabs")) or 0,
+        net_assets=number(_text(fund, "netAssets")) or 0,
         returns=returns,
         flows=tuple(flows),
         holdings=tuple(_holding(node) for node in root.iter("{*}invstOrSec")),
@@ -179,18 +180,18 @@ def _holding(node: etree._Element) -> FundHolding:
         cusip=_given(_text(node, "cusip")),
         isin=_given(codes.get("isin", "")),
         ticker=_given(codes.get("ticker", "")),
-        amount=_number(_text(node, "balance")),
+        amount=number(_text(node, "balance")) or 0,
         unit={"NS": "shares", "PA": "principal", "NC": "contracts"}.get(units, "other"),
         currency=_text(node, "curCd") or _attribute(node, "currencyConditional", "curCd"),
-        value=_number(_text(node, "valUSD")),
-        weight=_number(_text(node, "pctVal")),
+        value=number(_text(node, "valUSD")) or 0,
+        weight=number(_text(node, "pctVal")) or 0,
         side=_given(_text(node, "payoffProfile")).lower(),
         kind=ASSET_TYPES.get(kind, description or kind.lower() or "other"),
         issuer_type=_text(node, "issuerCat") or _attribute(node, "issuerConditional", "issuerCat"),
         country=_given(_text(node, "invCountry")),
         level=_given(_text(node, "fairValLevel")),
         maturity=_text(debt, "maturityDt"),
-        coupon=_optional(_text(debt, "annualizedRt")),
+        coupon=number(_text(debt, "annualizedRt")),
         derivative=_derivative(derivative) if derivative is not None else "",
     )
 
@@ -208,7 +209,7 @@ def _derivative(node: etree._Element) -> str:
     bought = _text(contract, "amtCurPur"), _text(contract, "curPur")
     sold = _text(contract, "amtCurSold"), _text(contract, "curSold")
     if all(bought) and all(sold):
-        parts.append(f"buys {_whole(bought[0])} {bought[1]}, sells {_whole(sold[0])} {sold[1]}")
+        parts.append(f"buys {_rounded(bought[0])} {bought[1]}, sells {_rounded(sold[0])} {sold[1]}")
     for tag in ("indexName", "issueTitle", "issuerName"):
         if (name := next((_own(n) for n in contract.iter(f"{{*}}{tag}")), "")) not in _NOT_GIVEN:
             parts.append(f"on {name}")
@@ -218,12 +219,12 @@ def _derivative(node: etree._Element) -> str:
         ("terminationDt", "ends"), ("settlementDt", "settles"),
     ):  # fmt: skip
         if (value := _text(contract, tag)) not in _NOT_GIVEN:
-            parts.append(f"{label} {_whole(value) if tag == 'notionalAmt' else value}")
+            parts.append(f"{label} {_rounded(value) if tag == 'notionalAmt' else value}")
     return " ".join(parts)
 
 
-def _whole(number: str) -> str:
-    return f"{_number(number):.0f}"
+def _rounded(text: str) -> str:
+    return f"{number(text) or 0:.0f}"
 
 
 def _child(root: etree._Element, *path: str) -> etree._Element:
@@ -246,14 +247,3 @@ def _attribute(node: etree._Element, tag: str, name: str) -> str:
 
 def _given(value: str) -> str:
     return "" if value.upper() in _NOT_GIVEN else value
-
-
-def _optional(value: str | None) -> float | None:
-    try:
-        return float(value or "")
-    except ValueError:
-        return None
-
-
-def _number(value: str | None) -> float:
-    return _optional(value) or 0.0

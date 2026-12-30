@@ -248,8 +248,7 @@ async def _row(
     row: dict[str, Any] = {"company": entity_names.get(cik), "cik": cik}
     for name in names:
         if cik in values[name]:
-            value = values[name][cik].value
-            row[name] = int(value) if value == int(value) else value
+            row[name] = values[name][cik].value
     row["computed"] = ", ".join(n for n in names if cik in values[n] and values[n][cik].is_computed)
     history = await tools.companies.history(cik)
     tickers = history.profile.get("tickers") or []

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from sec_filings_mcp.parse.datasets import read_table
+from sec_filings_mcp.parse.numbers import number
 
 # Names are cut at 30 characters: SAVERONE 2014 LTD SPONSORED AD, TAIWAN SEMICON MFG LTD(5COMSH).
 _DEPOSITARY = re.compile(r"\bSPON|\bAD[RS]\b|DEPO|\(\d+ ?(?:COM|ORD)")
@@ -48,7 +49,7 @@ def read_fails(archive: Path, cusips: Collection[str]) -> list[Fail]:
             symbol=row["SYMBOL"],
             name=row["DESCRIPTION"].strip(),
             shares=int(row["QUANTITY (FAILS)"]),
-            price=_price(row["PRICE"]),
+            price=number(row["PRICE"]),
         )
         for row in read_table(archive, "", "|")
         if row.get("CUSIP") in cusips
@@ -68,7 +69,7 @@ def read_price_ranges(archive: Path) -> dict[str, PriceRange]:
     """Map each plain symbol to the prices it had in the file."""
     ranges: dict[str, PriceRange] = {}
     for row in read_table(archive, "", "|"):
-        if price := _price(row.get("PRICE")):
+        if price := number(row.get("PRICE")):
             symbol = plain_symbol(row["SYMBOL"])
             this = PriceRange(price, price, bool(_DEPOSITARY.search(row["DESCRIPTION"])))
             ranges[symbol] = ranges.get(symbol, this).including(this)
@@ -78,10 +79,3 @@ def read_price_ranges(archive: Path) -> dict[str, PriceRange]:
 def plain_symbol(symbol: str) -> str:
     """Write a symbol the way these files do: BRK-B and BRK.B are BRKB."""
     return "".join(letter for letter in symbol.upper() if letter.isalnum())
-
-
-def _price(text: str | None) -> float | None:
-    try:
-        return float(text or "")
-    except ValueError:
-        return None

@@ -4,11 +4,19 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
 from typing import Any, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
 
 from sec_filings_mcp.edgar.companies import Company
 from sec_filings_mcp.edgar.filings import OpenFiling
 from sec_filings_mcp.parse.identifiers import index_url
+from sec_filings_mcp.parse.numbers import whole
 
 T = TypeVar("T")
 
@@ -33,6 +41,11 @@ class Table(Output):
 
     columns: list[str]
     rows: list[list[Any]] = Field(default_factory=list)
+
+    @field_validator("rows")
+    @classmethod
+    def _without_idle_decimals(cls, rows: list[list[Any]]) -> list[list[Any]]:
+        return [[whole(cell) for cell in row] for row in rows]
 
 
 class CompanyRef(Output):
