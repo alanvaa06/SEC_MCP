@@ -277,6 +277,18 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingExpenses/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingExpenses/USD/CY2024Q4.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingExpenses/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/OperatingIncomeLoss/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"

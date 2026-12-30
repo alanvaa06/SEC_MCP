@@ -74,8 +74,10 @@ def test_accession_numbers(value: str, cik: str | None) -> None:
     assert (found.accession, found.cik) == ("0000320193-25-000079", cik)
 
 
-def _row(value: float, filed: str, accession: str, **period: str) -> dict[str, Any]:
-    return {"val": value, "filed": filed, "accn": accession, "form": "10-K", **period}
+def _row(
+    value: float, filed: str, accession: str, form: str = "10-K", **period: str
+) -> dict[str, Any]:
+    return {"val": value, "filed": filed, "accn": accession, "form": form, **period}
 
 
 def test_a_restatement_is_a_new_version() -> None:
@@ -92,6 +94,29 @@ def test_a_restatement_is_a_new_version() -> None:
     assert [(fact.value, fact.source.accession) for fact in versions] == [(100, "a"), (90, "c")]
     (then,) = concept.versions("USD", as_of=date(2024, 12, 31)).values()
     assert [fact.value for fact in then] == [100]
+
+
+@pytest.mark.parametrize(
+    ("value", "is_new"),
+    [
+        (9_050_000, True),  # Restated.
+        (9_100_000, False),  # The same, rounded in a note.
+        (-9_101_641, False),
+        (1_831_286, False),  # Last year's quarter, with the dates of the year.
+    ],
+)
+def test_a_quarterly_report_seldom_changes_a_whole_year(value: float, is_new: bool) -> None:
+    year = {"start": "2025-01-01", "end": "2025-12-31"}
+    concept = Concept(
+        "us-gaap", "Revenues", "Revenues", "",
+        {"USD": [
+            _row(1_831_286, "2025-04-24", "a", "10-Q", start="2025-01-01", end="2025-03-31"),
+            _row(9_101_641, "2026-02-19", "b", **year),
+            _row(value, "2026-04-23", "c", "10-Q", **year),
+        ]},
+    )  # fmt: skip
+    _, versions = concept.versions("USD").values()
+    assert [fact.value for fact in versions] == [9_101_641, *[value] * is_new]
 
 
 @pytest.mark.parametrize(

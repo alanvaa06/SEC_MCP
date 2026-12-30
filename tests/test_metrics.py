@@ -102,6 +102,15 @@ def test_an_amount_that_cannot_be_told_is_not_replaced_by_another() -> None:
             {"Revenues": 90, CONTRACTS: 120, "CostsAndExpenses": 70, "OperatingIncomeLoss": 20},
             (90, "Revenues"),
         ),
+        # The same with rebates, which only the first of the two takes off.
+        (
+            "revenue",
+            {"Revenues": 90, CONTRACTS: 120, "OperatingExpenses": 70, "OperatingIncomeLoss": 20},
+            (90, "Revenues"),
+        ),
+        # A maker of goods that calls its royalties revenue.
+        ("revenue", {"Revenues": 2, "SalesRevenueGoodsNet": 80}, (80, "SalesRevenueGoodsNet")),
+        ("revenue", {"GrossProfit": 30, "CostOfRevenue": 60}, (90, "GrossProfit + CostOfRevenue")),
         (
             "total_liabilities",
             {

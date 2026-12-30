@@ -29,6 +29,9 @@ _LEEWAY = 8
 """Days between one period's end and the next one's start, where they do not touch."""
 _ENOUGH = 5
 """A period that this many figures share is not a stray one."""
+_THOUSAND = 1_000
+_COVERED_BY_A_QUARTERLY_REPORT = timedelta(days=460)
+"""From the end of last year's quarter to the day of the report."""
 _SYNONYMS = {
     "deferred revenue": "contract with customer liability",
     "unearned revenue": "contract with customer liability",
@@ -136,12 +139,25 @@ class Concept:
         return sorted(known, key=lambda fact: (fact.source.filed, fact.source.accession))
 
     def versions(self, unit: str, as_of: date | None = None) -> dict[Period, list[Fact]]:
-        """Group values by period: the first report, then each filing that changed the value."""
+        """Group values by period: the first report, then each filing that changed the value.
+
+        Quarterly reports have no column for a whole year. The ones they give are mentions in the
+        notes, or a slip of the dates, unless they are really restated.
+        """
+        facts = self.facts(unit, as_of)
+        periods: dict[float, set[Period]] = {}
+        for fact in facts:
+            periods.setdefault(fact.value, set()).add(fact.period)
         versions: dict[Period, list[Fact]] = {}
-        for fact in self.facts(unit, as_of):
+        for fact in facts:
             known = versions.setdefault(fact.period, [])
-            if not known or known[-1].value != fact.value:
-                known.append(fact)
+            if known and known[-1].value == fact.value:
+                continue
+            if known and fact.period.span is Span.YEAR and fact.source.form.startswith("10-Q"):
+                is_mention = any(_repeats(fact.value, one.value) for one in known)
+                if is_mention or _is_misdated(fact, periods):
+                    continue
+            known.append(fact)
         return versions
 
 
@@ -294,6 +310,24 @@ class CompanyFacts:
     def is_reported_end(self, end: date) -> bool:
         """Check that a filing of the company is about the period up to a date."""
         return any(end == own for _, _, own in self._sources.values())
+
+
+def _repeats(amount: float, known: float) -> bool:
+    """Tell whether an amount is a known one as a text would put it: rounded, or without sign."""
+    amount, known = abs(amount), abs(known)
+    digits = f"{amount:.0f}"
+    unit = 10 ** (len(digits) - len(digits.rstrip("0")))
+    is_rounded = unit >= _THOUSAND and known % unit != 0
+    return amount == known or (is_rounded and abs(amount - known) < min(unit, 0.05 * known))
+
+
+def _is_misdated(fact: Fact, periods: Mapping[float, set[Period]]) -> bool:
+    """Tell whether a quarterly report gives one of its own periods the dates of a whole year."""
+    since = fact.source.filed - _COVERED_BY_A_QUARTERLY_REPORT
+    return any(
+        period.start and period.span is not Span.YEAR and since < period.end < fact.source.filed
+        for period in periods[fact.value]
+    )
 
 
 def _between_years(before: Period, after: Period) -> tuple[date, date] | None:

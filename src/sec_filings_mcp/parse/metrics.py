@@ -181,6 +181,8 @@ class Metric:
         return []
 
     def _reported_as(self, total: float, amount: Callable[[str], A | None]) -> A | None:
+        if not total:
+            return None
         for name in self.concepts:
             one = Part((name,)).look(amount)
             if one and abs(one.value - total) <= _ROUNDING * abs(total):
@@ -278,24 +280,27 @@ METRICS: tuple[Metric, ...] = (
         """
         =CostsAndExpenses OperatingIncomeLoss
         =GrossProfit CostOfRevenue|CostOfGoodsAndServicesSold|CostOfGoodsSold
-        InterestIncomeExpenseNet NoninterestIncome
+        InterestIncomeExpenseNet NoninterestIncome >SalesRevenueGoodsNet
         RevenuesNetOfInterestExpense
+        =OperatingExpenses OperatingIncomeLoss
         Revenues >RevenueFromContractWithCustomerExcludingAssessedTax >SalesRevenueNet
+            >SalesRevenueGoodsNet
         RegulatedAndUnregulatedOperatingRevenue
         RegulatedOperatingRevenue|RegulatedOperatingRevenueWater
             >RevenueFromContractWithCustomerExcludingAssessedTax
         RevenueFromContractWithCustomerExcludingAssessedTax >InterestIncomeExpenseNet
         SalesRevenueNet
         RevenueFromContractWithCustomerIncludingAssessedTax >InterestIncomeExpenseNet
-        ElectricUtilityRevenue
+        ElectricUtilityRevenue >SalesRevenueGoodsNet
         RegulatedOperatingRevenueElectricNonNuclear !RegulatedOperatingRevenueGas
         RealEstateRevenueNet
         HealthCareOrganizationRevenue
-        OilAndGasRevenue
+        OilAndGasRevenue >SalesRevenueGoodsNet
         SalesRevenueGoodsNet? SalesRevenueServicesNet?
+        GrossProfit CostOfRevenue|CostOfGoodsAndServicesSold|CostOfGoodsSold
         ifrs-full:Revenue >ifrs-full:InsuranceRevenue
         ifrs-full:RevenueFromContractsWithCustomers >ifrs-full:InterestRevenueExpense
-            >ifrs-full:InsuranceRevenue
+            >ifrs-full:InsuranceRevenue >ifrs-full:RevenueFromSaleOfGoods
         ifrs-full:RevenueFromSaleOfGoods
         ifrs-full:RevenueAndOperatingIncome
         GrossInvestmentIncomeOperating
