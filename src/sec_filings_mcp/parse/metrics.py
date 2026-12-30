@@ -288,6 +288,7 @@ METRICS: tuple[Metric, ...] = (
         SalesRevenueNet
         RevenueFromContractWithCustomerIncludingAssessedTax >InterestIncomeExpenseNet
         ElectricUtilityRevenue
+        RegulatedOperatingRevenueElectricNonNuclear !RegulatedOperatingRevenueGas
         RealEstateRevenueNet
         HealthCareOrganizationRevenue
         OilAndGasRevenue
@@ -677,6 +678,8 @@ METRICS: tuple[Metric, ...] = (
         LiabilitiesAndStockholdersEquity
             -PartnersCapitalIncludingPortionAttributableToNoncontrollingInterest {_REDEEMABLE}
         LiabilitiesAndStockholdersEquity -StockholdersEquity -MinorityInterest? {_REDEEMABLE}
+        LiabilitiesAndStockholdersEquity -PartnersCapital -MinorityInterest? {_REDEEMABLE}
+        LiabilitiesAndStockholdersEquity -MembersEquity -MinorityInterest? {_REDEEMABLE}
         ifrs-full:EquityAndLiabilities -ifrs-full:Equity
         """,
         _STOCK,

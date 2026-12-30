@@ -18,6 +18,7 @@ from sec_filings_mcp.parse.identifiers import (
 )
 from sec_filings_mcp.parse.sections import Section, find_sections
 from sec_filings_mcp.parse.submission import SubmittedDocument, split_submission
+from sec_filings_mcp.parse.submissions import own_reports
 from sec_filings_mcp.parse.text import TextDocument, render
 from sec_filings_mcp.parse.xml_text import is_xml_form, render_xml
 from sec_filings_mcp.sec.client import FOREVER, SecClient
@@ -116,7 +117,7 @@ class Filings:
                 or "See what it files with list_filings."
             )
             raise NotFoundError(f"{company.name} has no {request.form}{period}. {advice}")
-        return FilingRef(found[0].accession, company.cik)
+        return FilingRef(own_reports(found)[0].accession, company.cik)
 
     async def _folders(self, ref: FilingRef) -> list[str]:
         """List the filers whose folder may hold the filing, likeliest first."""

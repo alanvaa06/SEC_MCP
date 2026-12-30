@@ -285,5 +285,6 @@ def _make_room(folder: Path, max_bytes: int) -> None:
         for stat, file in files:
             if total <= max_bytes or time.time() - stat.st_mtime < _IN_USE_SECONDS:
                 return
-            file.unlink()
-            total -= stat.st_size
+            with suppress(PermissionError):  # Windows does not delete a file that is open.
+                file.unlink()
+                total -= stat.st_size

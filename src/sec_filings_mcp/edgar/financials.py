@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -18,6 +18,7 @@ from sec_filings_mcp.parse.instance import (
     InstanceFact,
     as_company_facts,
     facts_of,
+    mark_of_main,
     parse_instance,
     parse_labels,
     registrants,
@@ -26,20 +27,21 @@ from sec_filings_mcp.parse.reports import (
     Report,
     ReportEntry,
     StatementName,
-    columns_of,
     find_statements,
     name_in,
     parse_filing_summary,
     parse_report,
-    rows_of,
+    part_of,
+    part_without,
 )
-from sec_filings_mcp.parse.submissions import Filing
+from sec_filings_mcp.parse.submissions import Filing, own_reports
 from sec_filings_mcp.sec.client import DAYS_1, FOREVER, HOURS_6, SecClient
 
 _FACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
 _FRAMES = "https://data.sec.gov/api/xbrl/frames/{taxonomy}/{name}/{unit}/{period}.json"
 _REPORTS_WITH_FACTS = frozenset({"10-K", "10-Q", "10-KT", "10-QT", "20-F", "40-F"})
 _MAX_ADDED = 4
+_CLOSE = 0.1
 _MONTHS_18 = timedelta(days=550)
 
 logger = logging.getLogger(__name__)
@@ -84,9 +86,12 @@ class FinancialData:
         if parent:
             data = await self._without_joint_reports(cik, data)
             missing = await self._missing_reports(cik, data, until)
+        known = _filings_in(data)
         added = []
         for filing in missing[:_MAX_ADDED]:
             opened = await self._filings.open(index_url(cik, filing.accession))
+            if filing.accession in known and not opened.is_joint:
+                continue
             if found := await self._own_facts(opened):
                 extra = as_company_facts(found, filing.accession, filing.form, filing.filed)
                 data = _merge(data, extra)
@@ -109,19 +114,29 @@ class FinancialData:
         return LoadedFacts(facts, tuple(added), parent, untagged)
 
     async def _reports(self, cik: str, until: date) -> list[Filing]:
-        filings = (await self._companies.history(cik)).filings
+        filings = own_reports((await self._companies.history(cik)).filings)
         return [f for f in filings if f.form in _REPORTS_WITH_FACTS and f.filed <= until]
 
     async def _missing_reports(
         self, cik: str, data: Mapping[str, Any], until: date
     ) -> list[Filing]:
-        """Return the reports that the SEC's collection does not have, newest first."""
+        """Return the reports that the SEC's collection does not have, newest first.
+
+        And the recent ones that it has without a balance sheet: a joint report may mark even the
+        main company's facts, which the SEC then leaves out.
+        """
         reports = [filing for filing in await self._reports(cik, until) if filing.has_xbrl]
         if not reports:
             return []
         known = _filings_in(data)
-        since = min([*known.values(), reports[0].filed - _MONTHS_18])
-        return [f for f in reports if f.accession not in known and f.filed > since]
+        whole = _filings_in(data, {"Assets"})
+        recent = reports[0].filed - _MONTHS_18
+        since = min([*known.values(), recent])
+        return [
+            f for f in reports
+            if (f.accession not in known and f.filed > since)
+            or (f.accession not in whole and f.filed > recent)
+        ]  # fmt: skip
 
     async def _reports_with(self, cik: str, report: Filing) -> str | None:
         """Return whose report it mainly is, when that is another company."""
@@ -148,18 +163,20 @@ class FinancialData:
         return {**data, "facts": _without(data["facts"], joint)}
 
     async def _own_facts(self, filing: OpenFiling) -> list[InstanceFact] | None:
-        """Return the facts of the company named, when others report in the same filing.
+        """Return the facts of the company named, or of the main one, in a joint report.
 
         None when they are not told apart, or nothing is tagged.
         """
         facts = await self._instance_or_none(filing)
-        if facts is None or not (filing.is_joint and filing.is_named):
+        if facts is None or not filing.is_joint:
             return facts
         companies = registrants(facts, [party.cik for party in filing.index.filers])
-        if filing.cik not in companies:
+        if filing.is_named and filing.cik not in companies:
             return None
-        company = companies[filing.cik]
-        return facts_of(facts, company) or None if company else facts
+        if filing.is_named and (company := companies[filing.cik]):
+            return facts_of(facts, company) or None
+        mark = mark_of_main(facts, [other for other in companies.values() if other])
+        return [*facts_of(facts, mark), *facts] if mark else facts
 
     async def instance(self, filing: OpenFiling) -> list[InstanceFact]:
         """Return every fact tagged in a filing, dimensions included.
@@ -176,33 +193,38 @@ class FinancialData:
     async def statement_of(self, filing: OpenFiling, name: StatementName) -> Report | None:
         """Return a financial statement, of the company named when several report jointly."""
         entries = await self.reports(filing)
-        company = None
-        if filing.is_joint and filing.is_named:
-            companies = await self._companies_in(filing)
-            if filing.cik not in companies:
-                return None
-            company = companies[filing.cik]
-        found = [await self.report(filing, entry) for entry in find_statements(entries, name)]
-        if company is None or not found:
-            return next(iter(found), None)
-        if name == "equity":  # Its columns are the parts of equity, so companies are there too.
-            names = await self._names_in(filing, entries, company)
-            parts = [columns_of(report, names) for report in found]
-        else:
-            parts = [rows_of(report, company) for report in found]
-        shares = {
-            len(part.rows) / len(report.rows): part
-            for part, report in zip(parts, found, strict=True) if part
-        }  # fmt: skip
-        return shares[max(shares)] if shares else None
+        kinds: list[StatementName] = [name]
+        if name == "income":  # Some companies only have one of comprehensive income.
+            kinds.append("comprehensive_income")
+        companies = await self._companies_in(filing)
+        if not companies or (filing.is_named and filing.cik not in companies):
+            chosen = [] if filing.is_joint and filing.is_named else find_statements(entries, name)
+            return await self.report(filing, chosen[0]) if chosen else None
+        company = companies[filing.cik] if filing.is_named else None
+        called = await self._names_in(filing, entries, filter(None, companies.values()))
+        for kind in kinds:
+            chosen = find_statements(entries, kind)
+            found = await asyncio.gather(*(self.report(filing, entry) for entry in chosen))
+            if company is None:
+                others = {one for names in called.values() for one in names}
+                parts = (part_without(report, others) for report in found)
+                part = next(filter(None, parts), None)
+            else:
+                part = _most_complete(found, called[company])
+            if part:
+                return part
+        return None
 
     async def _names_in(
-        self, filing: OpenFiling, entries: Sequence[ReportEntry], company: Dimension
-    ) -> set[str]:
-        """Return what the statements of a joint report call one of its companies."""
-        others = [*find_statements(entries, "balance"), *find_statements(entries, "income")]
-        reports = await asyncio.gather(*(self.report(filing, entry) for entry in others))
-        return {name_in(report, company) for report in reports} - {""}
+        self, filing: OpenFiling, entries: Sequence[ReportEntry], companies: Iterable[Dimension]
+    ) -> dict[Dimension, set[str]]:
+        """Return what the statements of a joint report call each of its companies."""
+        chosen = [*find_statements(entries, "balance"), *find_statements(entries, "income")]
+        reports = await asyncio.gather(*(self.report(filing, entry) for entry in chosen))
+        return {
+            company: {name_in(report, company) for report in reports} - {""}
+            for company in companies
+        }
 
     async def _instance_or_none(self, filing: OpenFiling) -> list[InstanceFact] | None:
         document = _instance_document(filing)
@@ -259,6 +281,22 @@ def _instance_document(filing: OpenFiling) -> Document | None:
     return next((d for d in documents if d.type.endswith(".INS")), None)
 
 
+def _most_complete(reports: Sequence[Report], names: Collection[str]) -> Report | None:
+    """Return the part about one company of the statement that is mostly about it.
+
+    The likeliest statement comes first. Still, the parent's own may have a few rows about it.
+    """
+    parts = [part_of(report, names) for report in reports]
+    shares = [
+        len(part.rows) / len(report.rows) if part else 0
+        for part, report in zip(parts, reports, strict=True)
+    ]
+    most = max(shares, default=0)
+    return next(
+        (part for part, share in zip(parts, shares, strict=True) if share > most - _CLOSE), None
+    )
+
+
 def not_told_apart(name: str, others: str) -> str:
     """Explain why a company that reports jointly has no figures of its own."""
     return (
@@ -276,13 +314,14 @@ def _no_xbrl(filing: OpenFiling) -> str:
     )
 
 
-def _filings_in(data: Mapping[str, Any]) -> dict[str, date]:
-    """Map the reports behind a company's facts to the day each was filed."""
+def _filings_in(data: Mapping[str, Any], names: Collection[str] = ()) -> dict[str, date]:
+    """Map the reports behind a company's facts, or some of them, to the day each was filed."""
     filed = {
         row["accn"]: row["filed"]
         for taxonomy, concepts in data["facts"].items()
         if taxonomy in {"us-gaap", "ifrs-full"}
-        for concept in concepts.values()
+        for name, concept in concepts.items()
+        if not names or name in names
         for rows in concept["units"].values()
         for row in rows
         if row["form"].removesuffix("/A") in _REPORTS_WITH_FACTS

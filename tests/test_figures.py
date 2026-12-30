@@ -78,6 +78,23 @@ def test_a_changed_fiscal_year_leaves_a_transition_period() -> None:
     assert "Q1 FY2025" in _figures(books.read(), "revenue", "quarterly")
 
 
+@pytest.mark.parametrize(
+    ("start", "end", "said", "name"),
+    [
+        ("2025-01-01", "2025-12-31", 2024, "FY2025"),  # Huntsman's 10-K names the wrong year.
+        ("2024-02-04", "2025-02-01", 2024, "FY2024"),
+        ("2024-06-01", "2025-05-31", 2025, "FY2025"),
+        ("2024-10-01", "2025-09-30", 2026, "FY2026"),
+    ],
+)
+def test_the_name_of_a_year_is_the_filers_where_it_can_be(
+    start: str, end: str, said: int, name: str
+) -> None:
+    books = Books()
+    books.file("10-K", "2026-02-10", said, "FY", (REVENUE, start, end, 100))
+    assert _figures(books.read(), "revenue", "annual") == {name: 100}
+
+
 def test_a_company_without_annual_reports_has_quarters() -> None:
     books = Books()
     books.file(

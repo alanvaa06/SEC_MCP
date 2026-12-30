@@ -33,6 +33,10 @@ _OUT_OF_USE = frozenset(
 )  # fmt: skip
 """Concepts that the revenue standard of 2018 replaced: not worth a request for later years."""
 _LAST_YEAR_OF_USE = 2019
+_ONLY_OF_SUBSIDIARIES = frozenset(
+    {"us-gaap:RegulatedOperatingRevenueElectricNonNuclear", "us-gaap:RegulatedOperatingRevenueGas"}
+)
+"""Whoever has them in the SEC's tables states a total too. A subsidiary, not there, may not."""
 _LEEWAY = 7
 """Days between one quarter's end and the next one's start, where they do not touch."""
 _FEW = 10
@@ -135,6 +139,8 @@ class Market:
     def _has_tables(self, concept: str) -> bool:
         if concept.startswith("ifrs"):
             return self._year <= LAST_IFRS_YEAR
+        if concept in _ONLY_OF_SUBSIDIARIES:
+            return False
         return self._year <= _LAST_YEAR_OF_USE or concept not in _OUT_OF_USE
 
     async def _drop_wrong_gross_profits(self, found: dict[str, Observation]) -> None:

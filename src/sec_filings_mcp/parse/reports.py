@@ -13,6 +13,7 @@ from typing import Literal
 from lxml import etree, html
 
 from sec_filings_mcp.parse.instance import Dimension
+from sec_filings_mcp.parse.names import plain_name
 from sec_filings_mcp.parse.numbers import number
 from sec_filings_mcp.parse.xml_text import parse_xml
 
@@ -22,14 +23,18 @@ Value = float | str | None
 
 _STATEMENT_TITLES: Mapping[StatementName, re.Pattern[str]] = {
     "income": re.compile(
-        r"operations|(?<!comprehensive )\bincome\b|\bearnings\b|profit (or|and) loss|expenses", re.I
+        r"operations|(?<!comprehensive )\bincome\b|(?<!retained )\bearnings\b"
+        r"|profit (or|and) loss|expenses",
+        re.I,
     ),
     "balance": re.compile(
         r"balance sheet|financial (position|condition)|assets and liabilities", re.I
     ),
     "cash_flow": re.compile(r"cash ?flow", re.I),
     "comprehensive_income": re.compile(r"comprehensive", re.I),
-    "equity": re.compile(r"equity|capital|deficit|(share|stock)holders|net assets", re.I),
+    "equity": re.compile(
+        r"equity|capital(?!ization)|deficit|(share|stock)holders|net assets", re.I
+    ),
 }
 _NOT_INCOME = re.compile(r"balance|cash ?flow|equity|financial (position|condition)", re.I)
 _CATEGORIES: Mapping[str, Category] = {
@@ -49,6 +54,9 @@ _TRAILING_SCALES = re.compile(
     r"(,?\s+\S+\s+in\s+(thousand|million|billion|trillion)s?)+(, unless.*)?$", re.I
 )
 _CURRENCY = re.compile(r" - ([A-Z]{3}) \(")
+_DATE = re.compile(r"[A-Z][a-z]{2}\. \d\d, \d{4}")
+_UNIT = re.compile(r"^[A-Z]{3} \(.+\)$|^shares$| / ")
+_PART = " | "
 _CONCEPT = re.compile(r"defref_([^']+)'")
 _NUMBER = re.compile(r"^\(?-?[^\d\w(]*[A-Za-z]{0,4}\$?\s*\(?-?[\d,]*\.?\d+\)?\s*%?$")
 _DATA_TYPE = re.compile(r"Data Type:?\s*</strong>\s*</td>\s*<td>([^<]+)<", re.S)
@@ -144,44 +152,77 @@ def name_in(report: Report, company: Dimension) -> str:
     """Return what a joint report calls one of its companies, if it has rows of its own."""
     axis, member = company
     heading = f"{axis}={member.replace(':', '_', 1)}"
-    names = (row.label.split(" | ")[0] for row in report.rows if row.concept == heading)
+    names = (row.label.split(_PART)[0] for row in report.rows if row.concept == heading)
     return next(names, "")
 
 
-def rows_of(report: Report, company: Dimension) -> Report | None:
-    """Return the rows of a joint report that are under one company's name."""
-    name = name_in(report, company)
+def part_of(report: Report, names: Collection[str]) -> Report | None:
+    """Return the rows of a joint report under one company's names, or else the columns."""
     rows: list[ReportRow] = []
-    is_inside = False
+    for words, block in _blocks(report):
+        left = _without(words, names)
+        if len(left) < len(words):
+            if left:
+                rows.append(replace(block[0], label=_PART.join(left)))
+            rows += block[1:]
+    if rows:
+        return replace(report, rows=tuple(rows))
+    columns = [column.split(_PART) for column in report.columns]
+    own = {
+        place: _PART.join(_without(words, names)) or "Total"
+        for place, words in enumerate(columns)
+        if len(_without(words, names)) < len(words)
+    }
+    return _columns(report, own)
+
+
+def part_without(report: Report, names: Collection[str]) -> Report | None:
+    """Return a joint report less the rows and the columns under some companies' names.
+
+    None if its title ends with one of them: `Statements of Income - Utility Company`.
+    """
+    if not _without([report.title.rpartition(" - ")[2]], names):
+        return None
+    rows: list[ReportRow] = []
+    for words, block in _blocks(report):
+        if len(_without(words, names)) == len(words):
+            rows += block
+    own = {
+        place: column
+        for place, column in enumerate(report.columns)
+        if len(_without(column.split(_PART), names)) == len(column.split(_PART))
+    }
+    return _columns(replace(report, rows=tuple(rows)), own)
+
+
+def _blocks(report: Report) -> Iterator[tuple[list[str], list[ReportRow]]]:
+    """Split a report by the members its rows are under, whose names come first."""
+    words: list[str] = []
+    block: list[ReportRow] = []
     for row in report.rows:
         if row.is_heading and "Axis=" in row.concept:
-            words = row.label.split(" | ")
-            is_inside = name in words
-            if is_inside and len(words) > 1:
-                words.remove(name)
-                rows.append(replace(row, label=" | ".join(words)))
-        elif is_inside:
-            rows.append(row)
-    return replace(report, rows=tuple(rows)) if rows else None
+            yield words, block
+            words, block = row.label.split(_PART), []
+        block.append(row)
+    yield words, block
 
 
-def columns_of(report: Report, names: Collection[str]) -> Report | None:
-    """Return the columns of a joint report that have one company's name, or another of its."""
-    name = "|".join(map(re.escape, names))
-    at_an_end = re.compile(rf"^(?:{name})(?: |$)|(?:^| )(?:{name})$")
-    places = {
-        place: (at_an_end.sub("", column) if names else column) or "Total"
-        for place, column in enumerate(report.columns)
-    }
-    own = [place for place, column in places.items() if column != report.columns[place]]
+def _without(words: Sequence[str], names: Collection[str]) -> list[str]:
+    """Drop a company's name, which may stand with or without `Company` or `Inc.`."""
+    plain = {plain_name(name) for name in names}
+    return [word for word in words if plain_name(word) not in plain]
+
+
+def _columns(report: Report, names: Mapping[int, str]) -> Report | None:
+    """Return some columns of a report, and the rows that have a value there."""
     rows = [
-        replace(row, values=tuple(row.values[place] for place in own))
+        replace(row, values=tuple(row.values[place] for place in names))
         for row in report.rows
-        if row.is_heading or any(row.values[place] is not None for place in own)
+        if row.is_heading or any(row.values[place] is not None for place in names)
     ]
     if all(row.is_heading for row in rows):
         return None
-    return replace(report, columns=tuple(places[place] for place in own), rows=tuple(rows))
+    return replace(report, columns=tuple(names.values()), rows=tuple(rows))
 
 
 def parse_report(body: bytes, file: str) -> Report:
@@ -246,7 +287,7 @@ def _headings(rows: Sequence[html.HtmlElement]) -> tuple[str, list[str]]:
     for row in rows:
         place, line = 0, []
         for cell in row.findall("th"):
-            text = _clean(cell)
+            text = _heading(cell)
             if "tl" in (cell.get("class") or "").split():
                 title = title or text
                 continue
@@ -263,6 +304,14 @@ def _headings(rows: Sequence[html.HtmlElement]) -> tuple[str, list[str]]:
         span = next((text for start, text in reversed(above) if start <= place), "")
         names.append(f"{span} {date}".strip())
     return title, names
+
+
+def _heading(cell: html.HtmlElement) -> str:
+    """Return a heading, with a bar between the members of a column as there is in the rows."""
+    text, *others = [_clean(part) for part in cell.findall("div")] or [_clean(cell)]
+    for part in others:
+        text += f" {part}" if _DATE.match(text) or _UNIT.search(part) else f"{_PART}{part}"
+    return text
 
 
 def _data_types(body: bytes) -> dict[str, str]:

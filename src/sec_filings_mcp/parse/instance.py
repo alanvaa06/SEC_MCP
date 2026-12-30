@@ -1,6 +1,7 @@
 """XBRL instance documents: every fact a filing tags, with the dimensions it is broken down by."""
 
 import re
+from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
@@ -91,6 +92,25 @@ def registrants(
     if len(unknown) == len(unclaimed) == 1:
         found[unknown[0]] = unclaimed[0]
     return found
+
+
+def mark_of_main(
+    facts: Collection[InstanceFact], others: Collection[Dimension]
+) -> Dimension | None:
+    """Return what sets the main company's facts apart, in the joint reports that mark them too.
+
+    There no company's total is unmarked, so it is the name, of none of the others, used most.
+    """
+    if any(fact.concept == "us-gaap:Assets" and not fact.dimensions for fact in facts):
+        return None
+    axes = {axis for axis, _ in others}
+    used = Counter(
+        fact.dimensions[0] for fact in facts
+        if len(fact.dimensions) == 1
+        and fact.dimensions[0][0] in axes
+        and fact.dimensions[0] not in others
+    )  # fmt: skip
+    return max(used, key=lambda dimension: used[dimension], default=None)
 
 
 def facts_of(facts: Iterable[InstanceFact], company: Dimension) -> list[InstanceFact]:

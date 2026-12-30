@@ -24,6 +24,7 @@ PROXY_FORMS = ("DEF", "PRE")
 _ANNUAL_FORMS = frozenset({"10-K", "10-KT", "20-F", "40-F", "10-K405"})
 _QUARTER_NAMES = {"Q1": 1, "Q2": 2, "Q3": 3}
 _SHORTEST_YEAR = 340
+_JUNE = 6
 _LEEWAY = 8
 """Days between one period's end and the next one's start, where they do not touch."""
 _ENOUGH = 5
@@ -258,7 +259,8 @@ class CompanyFacts:
                 continue
             if 0 < (period.start - years[-1].end).days <= _LEEWAY:
                 transitions[period.end] = period.start
-        return FiscalCalendar([year.end for year in years], self._year_offset, transitions)
+        ends = [year.end for year in years]
+        return FiscalCalendar(ends, self._year_offset(ends[-1]), transitions)
 
     def _annual_rows(self) -> Iterator[Mapping[str, Any]]:
         for concept in self.concepts.values():
@@ -275,16 +277,19 @@ class CompanyFacts:
                 return FiscalCalendar([year_end], year - calendar_year(year_end))
         return FiscalCalendar([])
 
-    @cached_property
-    def _year_offset(self) -> int:
-        """Difference between a fiscal year's name and the calendar year it ends in."""
+    def _year_offset(self, year_end: date) -> int:
+        """Return the difference between a fiscal year's name and the calendar year it ends in.
+
+        A year that ends by June may have the name of the one before. Of any other year, a filing
+        that says so is mistaken.
+        """
+        possible = {-1, 0} if (year_end - timedelta(days=10)).month <= _JUNE else {0, 1}
         offsets = Counter(
             year - calendar_year(end)
             for source, (year, quarter, end) in self._sources.items()
             if year and quarter == "FY" and _is_annual(source.form)
         )
-        likely = [offset for offset, _ in offsets.most_common() if offset in {-1, 0, 1}]
-        return likely[0] if likely else 0
+        return next((offset for offset, _ in offsets.most_common() if offset in possible), 0)
 
     def is_reported_end(self, end: date) -> bool:
         """Check that a filing of the company is about the period up to a date."""

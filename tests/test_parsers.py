@@ -16,7 +16,13 @@ from sec_filings_mcp.parse.holdings import parse_information_table
 from sec_filings_mcp.parse.identifiers import normalize_cik, parse_filing_ref
 from sec_filings_mcp.parse.insider_market import SALE, read_market_trades
 from sec_filings_mcp.parse.insiders import parse_insider_report
-from sec_filings_mcp.parse.instance import Dimension, InstanceFact, facts_of, registrants
+from sec_filings_mcp.parse.instance import (
+    Dimension,
+    InstanceFact,
+    facts_of,
+    mark_of_main,
+    registrants,
+)
 from sec_filings_mcp.parse.numbers import number
 from sec_filings_mcp.parse.pay import (
     PayRow,
@@ -24,9 +30,20 @@ from sec_filings_mcp.parse.pay import (
     pay_ratio,
     read_pay_versus_performance,
 )
-from sec_filings_mcp.parse.reports import Report, ReportRow, columns_of, rows_of
+from sec_filings_mcp.parse.reports import (
+    Report,
+    ReportEntry,
+    ReportRow,
+    StatementName,
+    find_statements,
+    name_in,
+    parse_report,
+    part_of,
+    part_without,
+)
 from sec_filings_mcp.parse.splits import split_among_holders, split_of_position
 from sec_filings_mcp.parse.stakes import cusip_in, event_in, parse_stake_text, person_in
+from sec_filings_mcp.parse.submissions import Filing, own_reports
 from tests.replay import FIXTURES
 
 
@@ -394,26 +411,113 @@ def test_a_subsidiary_has_only_its_own_facts() -> None:
     ]
 
 
+def test_a_main_company_that_marks_its_own_facts() -> None:
+    of_parent = ("dei:LegalEntityAxis", "so:ParentMember")
+    equity = ("us-gaap:StatementEquityComponentsAxis", "us-gaap:CommonStockMember")
+    facts = [
+        _fact("us-gaap:Assets", 100, of_parent),
+        _fact("us-gaap:Liabilities", 60, of_parent),
+        _fact("us-gaap:Assets", 40, OF_UTILITY),
+        *5 * [_fact("us-gaap:StockholdersEquity", 1, equity)],
+        *5 * [_fact("us-gaap:Assets", 40, OF_UTILITY)],
+    ]
+    assert mark_of_main(facts, [OF_UTILITY]) == of_parent
+    assert mark_of_main([*facts, _fact("us-gaap:Assets", 100)], [OF_UTILITY]) is None
+    assert mark_of_main([_fact("us-gaap:Assets", 40, OF_UTILITY)], [OF_UTILITY]) is None
+
+
+def test_the_reports_of_bond_issuers_are_not_the_utilitys() -> None:
+    def filing(form: str, filed: date, size: int) -> Filing:
+        return Filing(f"{form} {filed}", form, filed, YEAR.end, "", (), "", "", size, True)
+
+    issuer = filing("10-K", date(2026, 3, 27), 700_000)
+    own = filing("10-K", date(2026, 2, 24), 45_000_000)
+    amendment = filing("10-K/A", date(2026, 4, 1), 90_000)
+    assert own_reports([amendment, issuer, own]) == [amendment, own]
+
+
+@pytest.mark.parametrize(
+    ("name", "titles"),
+    [
+        ("income", ["Statements of Income", "Statements of Operations and Comprehensive Income"]),
+        ("comprehensive_income", ["Statements of Operations and Comprehensive Income"]),
+        ("equity", ["Statements of Changes in Equity", "Statements of Partners' Capital"]),
+        ("cash_flow", ["Statements of Cash Flows"]),
+        ("balance", ["Balance Sheets"]),
+    ],
+)
+def test_statements_are_found_by_title(name: StatementName, titles: list[str]) -> None:
+    entries = [
+        ReportEntry(number, title, "statement", f"R{number}.htm")
+        for number, title in enumerate([
+            "Statements of Operations and Comprehensive Income",
+            "Statements of Income",
+            "Statements of Income (Parenthetical)",
+            "Balance Sheets",
+            "Statements of Cash Flows",
+            "Statements of Capitalization",
+            "Statements of Changes in Equity",
+            "Statements of Partners' Capital",
+        ])
+    ]  # fmt: skip
+    assert [entry.title for entry in find_statements(entries, name)] == titles
+
+
+def test_headings_have_a_bar_between_members_but_not_before_a_unit() -> None:
+    cells = [
+        ("Common Stock ", "SCE"),
+        ("Common Stock ", "USD ($)"),
+        ("Dec. 31, 2025 ", "CAD"),
+        ("Dec. 31, 2025 ", "USD ($) ", "$ / shares"),
+        ("Total",),
+    ]
+    head = "".join(
+        "<th class='th'>" + "".join(f"<div>{part}</div>" for part in cell) + "</th>"
+        for cell in cells
+    )
+    values = "".join("<td class='nump'>1</td>" for _ in cells)
+    page = (
+        f"<table class='report'><tr><th class='tl'><div><strong>Equity</strong></div></th>{head}"
+        f"</tr><tr><td class='pl'><a onclick=\"Show.showAR( this, 'defref_us-gaap_Assets', window )"
+        f'">Assets</a></td>{values}</tr></table>'
+    )
+    assert parse_report(page.encode(), "R4.htm").columns == (
+        "Common Stock | SCE",
+        "Common Stock USD ($)",
+        "Dec. 31, 2025 CAD",
+        "Dec. 31, 2025 USD ($) $ / shares",
+        "Total",
+    )
+
+
 def test_the_part_of_one_company_in_a_joint_statement() -> None:
     entity, product = "dei:LegalEntityAxis", "us-gaap:ProductOrServiceAxis"
     rows = [
         ReportRow("Revenues", "us-gaap:Revenues", (100,)),
-        ReportRow("Utility", f"{entity}=so_UtilityMember", (None,)),
+        ReportRow("Commitments", "us-gaap:CommitmentsAndContingencies", (None,)),
+        ReportRow("Retail", f"{product}=so_RetailMember", (None,)),
+        ReportRow("Revenues", "us-gaap:Revenues", (60,)),
+        ReportRow("Utility Company", f"{entity}=so_UtilityMember", (None,)),
         ReportRow("Revenues", "us-gaap:Revenues", (40,)),
-        ReportRow("Retail | Utility", f"{product}=so_RetailMember", (None,)),
+        ReportRow("Retail | Utility Company", f"{product}=so_RetailMember", (None,)),
         ReportRow("Revenues", "us-gaap:Revenues", (30,)),
         ReportRow("Gas", f"{entity}=so_GasMember", (None,)),
         ReportRow("Revenues", "us-gaap:Revenues", (9,)),
     ]
     income = Report("Income", ("2025",), tuple(rows))
-    part = rows_of(income, OF_UTILITY)
+    assert name_in(income, OF_UTILITY) == "Utility Company"
+    assert name_in(income, ("dei:LegalEntityAxis", "so:WaterMember")) == ""
+    part = part_of(income, {"Utility", "Utility Co"})
     assert part is not None
     assert [(row.label, *row.values) for row in part.rows] == [
         ("Revenues", 40),
         ("Retail", None),
         ("Revenues", 30),
     ]
-    assert rows_of(income, ("dei:LegalEntityAxis", "so:WaterMember")) is None
+    main = part_without(income, {"Utility", "Gas"})
+    assert main is not None
+    assert main.rows == tuple(rows[:4])
+    assert part_of(income, set()) is None
 
 
 def test_the_columns_of_one_company_in_a_joint_statement_of_equity() -> None:
@@ -421,8 +525,8 @@ def test_the_columns_of_one_company_in_a_joint_statement_of_equity() -> None:
         "Total",
         "Common Stock",
         "Utility",
-        "Utility Common Stock",
-        "Paid-In Capital Utility",
+        "Common Stock | Utility | Class A",
+        "Utility | X",
     )
     rows = (
         ReportRow(
@@ -432,13 +536,29 @@ def test_the_columns_of_one_company_in_a_joint_statement_of_equity() -> None:
         ReportRow("Shares issued", "us-gaap:StockIssued", (7, 7, None, None, None)),
         ReportRow("From the parent", "so:FromParent", (None, None, 5, None, 5)),
     )
-    part = columns_of(Report("Equity", columns, rows), {"Utility", "Utility Co"})
+    equity = Report("Equity", columns, rows)
+    part = part_of(equity, {"Utility Company"})
     assert part is not None
-    assert part.columns == ("Total", "Common Stock", "Paid-In Capital")
+    assert part.columns == ("Total", "Common Stock | Class A", "X")
     assert [(row.label, *row.values) for row in part.rows] == [
         ("Changes", None, None, None),
         ("Net income", 20, None, None),
         ("From the parent", 5, None, 5),
     ]
-    assert columns_of(Report("Equity", columns, rows), {"Gas"}) is None
-    assert columns_of(Report("Equity", columns, rows), set()) is None
+    main = part_without(equity, {"Utility"})
+    assert main is not None
+    assert main.columns == ("Total", "Common Stock")
+    assert [row.label for row in main.rows] == ["Changes", "Net income", "Shares issued"]
+    assert part_of(equity, {"Gas"}) is None
+
+
+def test_a_statement_about_another_company_is_not_the_main_ones() -> None:
+    main = ReportRow("Revenues", "us-gaap:Revenues", (100,))
+    rows = (
+        ReportRow("Revenues", "us-gaap:Revenues", (None,)),
+        ReportRow("Utility", "dei:LegalEntityAxis=so_UtilityMember", (None,)),
+        ReportRow("Revenues", "us-gaap:Revenues", (40,)),
+    )
+    assert part_without(Report("Income", ("2025",), rows), {"Utility"}) is None
+    assert part_without(Report("Income - Utility, Inc.", ("2025",), (main,)), {"Utility"}) is None
+    assert part_without(Report("Income - Parent", ("2025",), (main,)), {"Utility"}) is not None

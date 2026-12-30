@@ -132,15 +132,15 @@ async def test_statement_as_presented(
 
 
 async def test_a_joint_report_gives_each_company_its_own_statement(call: Call) -> None:
-    """Revenue of $192.5 million for American States Water, $139.9 of it Golden State Water's."""
-    whole, part = await call("joint_statement"), await call("subsidiary_statement")
+    """Revenue of $192.5 million for American States Water, $139.9 of it from Golden State."""
+    main, part = await call("joint_statement"), await call("subsidiary_statement")
     quarter = "3 Months Ended Sep. 30, 2026"
     revenue = [
         [row[quarter] for row in records(result["values"]) if row.get("concept") == "Revenues"]
-        for result in (whole, part)
+        for result in (main, part)
     ]
-    assert revenue == [[192_535_000, 139_916_000], [139_916_000]]
-    assert "For another's, pass the filing as its CIK" in whole["warnings"][0]
+    assert revenue == [[192_535_000], [139_916_000]]
+    assert "For another's, pass the filing as its CIK" in main["warnings"][0]
     assert part["warnings"][0].endswith("The figures are those of Golden State Water CO.")
 
 

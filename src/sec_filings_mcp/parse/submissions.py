@@ -1,6 +1,6 @@
 """A filer's profile and filing history, from data.sec.gov/submissions."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -86,3 +86,15 @@ def parse_page(columns: Mapping[str, list[Any]]) -> Iterator[Filing]:
             size=size,
             has_xbrl=bool(xbrl),
         )
+
+
+def own_reports(filings: Collection[Filing]) -> list[Filing]:
+    """Leave out the annual reports of the bond issuers that a company has set up.
+
+    A utility's history has their 10-K too, filed after its own and a small fraction of its size.
+    """
+    largest: dict[date | None, int] = {}
+    for filing in filings:
+        if filing.form == "10-K":
+            largest[filing.period] = max(filing.size, largest.get(filing.period, 0))
+    return [f for f in filings if f.form != "10-K" or f.size * 10 >= largest[f.period]]
