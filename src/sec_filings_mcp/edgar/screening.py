@@ -11,14 +11,8 @@ from typing import Any
 from sec_filings_mcp.edgar.financials import FinancialData
 from sec_filings_mcp.errors import NotFoundError
 from sec_filings_mcp.parse.facts import CompanyFacts, Period, Span
-from sec_filings_mcp.parse.metrics import (
-    BY_NAME,
-    RATIOS,
-    Financials,
-    Frequency,
-    Kind,
-    Metric,
-)
+from sec_filings_mcp.parse.figures import Financials, Frequency
+from sec_filings_mcp.parse.metrics import BY_NAME, RATIOS, Kind, Metric
 from sec_filings_mcp.parse.xml_text import parse_xml
 from sec_filings_mcp.sec.client import DAYS_1, SecClient
 

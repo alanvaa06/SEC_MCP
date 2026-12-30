@@ -1,0 +1,487 @@
+"""A company's figures for its own periods: as reported, or computed from what is reported."""
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from functools import cached_property
+from typing import Literal
+
+from sec_filings_mcp.parse.facts import CompanyFacts, Concept, Fact, Period, Source, Span
+from sec_filings_mcp.parse.fiscal import FiscalLabel
+from sec_filings_mcp.parse.metrics import BY_NAME, RATIOS, Kind, Metric
+from sec_filings_mcp.parse.splits import Split, splits_in
+
+
+@dataclass(frozen=True, slots=True)
+class Term:
+    """One reported value that went into a figure, with its sign."""
+
+    concept: str
+    fact: Fact
+    sign: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class Figure:
+    """A metric's value for one period and the reported values it rests on."""
+
+    value: float
+    terms: tuple[Term, ...]
+    """The first one is from the report on the period itself."""
+    first: Fact | None = None
+    """What was first reported, when a later filing changed it."""
+
+    @property
+    def is_reported(self) -> bool:
+        """True when the value stands in a filing as it is here."""
+        return len(self.terms) == 1 and self.terms[0].sign == 1
+
+    @property
+    def basis(self) -> str:
+        """The concept, or the sum of concepts, behind the value."""
+        signs: dict[str, int] = {}
+        for term in self.terms:
+            signs.setdefault(term.concept.removeprefix("us-gaap:"), term.sign)
+        parts = (f"{'-' if sign < 0 else '+'} {concept}" for concept, sign in signs.items())
+        return " ".join(parts).removeprefix("+ ")
+
+
+@dataclass(frozen=True, slots=True)
+class Column:
+    """A period of the result."""
+
+    label: str
+    end: date
+    start: date | None
+    span: Span
+    fiscal: FiscalLabel | None = None
+    """None for a period that belongs to no fiscal year, as when the company changed its year."""
+    is_trailing: bool = False
+    """True for the twelve months up to a quarter end."""
+
+    def matches(self, period: Period) -> bool:
+        """Check that a period is as long as the column."""
+        if self.span is Span.OTHER and self.start:
+            return abs(period.days - Period(self.end, self.start).days) <= _LEEWAY
+        return period.span is self.span
+
+
+@dataclass
+class MetricSeries:
+    """A metric over the columns asked for; None where nothing was reported."""
+
+    metric: Metric
+    unit: str
+    figures: list[Figure | None] = field(default_factory=list)
+
+
+Frequency = Literal["annual", "quarterly", "ttm"]
+
+
+class Financials:
+    """Computes metrics for a company from its facts, as they stood on a date."""
+
+    def __init__(
+        self, facts: CompanyFacts, as_of: date | None = None, *, original: bool = False
+    ) -> None:
+        self._facts = facts
+        self._original = original
+        self._as_of = as_of
+        self._versions: dict[tuple[str, str], dict[Period, list[Fact]]] = {}
+        self._by_end: dict[tuple[str, str], dict[date, list[Period]]] = {}
+        self.currency = facts.currency
+        self.gaps: dict[tuple[str, str], str] = {}
+        """Why figures that could be computed were not, by metric and column."""
+
+    @cached_property
+    def splits(self) -> list[Split]:
+        """Splits of the stock that share counts show, oldest first."""
+        histories: list[list[tuple[date, float]]] = []
+        for name in _SHARE_COUNTS:
+            for concept in self._concepts(BY_NAME[name].concepts):
+                by_period: dict[Period, list[tuple[date, float]]] = {}
+                for fact in concept.facts("shares", self._as_of):
+                    reports = by_period.setdefault(fact.period, [])
+                    reports.append((fact.source.filed, fact.value))
+                histories += by_period.values()
+        return splits_in(histories)
+
+    def splits_since(self, fact: Fact) -> list[Split]:
+        """Return the splits that a figure reported per share, or in shares, does not reflect."""
+        return [split for split in self.splits if fact.source.filed <= split.last_before]
+
+    def columns(self, frequency: Frequency, count: int) -> list[Column]:
+        """Return the newest periods the company reported on, newest first."""
+        starts = self._reported_periods(annual=frequency == "annual")
+        ends = sorted({*starts, *(self._facts.calendar.transitions if starts else ())})
+        columns: list[Column] = []
+        for end in reversed(ends):
+            column = (
+                self._annual(end, starts.get(end))
+                if frequency == "annual"
+                else self._quarterly(end, ends, frequency)
+            )
+            if column is None or (columns and _is_repeated(column, columns[-1])):
+                continue
+            if column.is_trailing and not self._has_figures(column):
+                continue
+            columns.append(column)
+            if len(columns) == count:
+                break
+        return columns
+
+    def _has_figures(self, column: Column) -> bool:
+        return any(self.figure(BY_NAME[name], column) for name in _MAIN_METRICS)
+
+    def _reported_periods(self, *, annual: bool) -> dict[date, date]:
+        """Return the periods the main figures are given for: first day by last day."""
+        wanted = {Span.YEAR} if annual else {Span.QUARTER, Span.YEAR}
+        starts: dict[date, date] = {}
+        for name in _MAIN_METRICS:
+            metric = BY_NAME[name]
+            for concept in self._concepts(metric.concepts):
+                unit = self._unit(metric, concept)
+                for period in self._history(concept, unit) if unit else ():
+                    if period.span in wanted and period.start:
+                        starts[period.end] = min(starts.get(period.end, period.start), period.start)
+        return starts
+
+    def _annual(self, end: date, start: date | None) -> Column | None:
+        if first := self._facts.calendar.transitions.get(end):
+            period = Period(end, first)
+            months = round(period.days / _DAYS_IN_MONTH)
+            return Column(f"{months}M to {end}", end, first, period.span)
+        label = self._facts.calendar.label(end)
+        if label is None or label.quarter or start is None:
+            return None
+        return Column(str(label), end, start, Span.YEAR, label)
+
+    def _quarterly(self, end: date, ends: Sequence[date], frequency: Frequency) -> Column | None:
+        label = self._facts.calendar.label(end)
+        if label is None and not self._facts.is_reported_end(end):
+            return None
+        quarter = FiscalLabel(label.year, label.quarter or 4) if label else None
+        if frequency == "quarterly":
+            return Column(str(quarter or f"3M to {end}"), end, None, Span.QUARTER, quarter)
+        a_year_ago = [e for e in ends if _SHORTEST_YEAR <= (end - e).days <= _LONGEST_YEAR]
+        last = a_year_ago[-1] if a_year_ago else end - timedelta(days=365)
+        name = f"TTM {quarter}" if quarter else f"TTM to {end}"
+        start = last + timedelta(days=1)
+        return Column(name, end, start, Span.YEAR, quarter, is_trailing=True)
+
+    def series(self, metric: Metric, columns: Sequence[Column]) -> MetricSeries:
+        """Compute a metric for each column."""
+        unit = {
+            "currency": self.currency,
+            "currency/shares": f"{self.currency}/shares",
+            "shares": "shares",
+        }[metric.unit]
+        return MetricSeries(metric, unit, [self.figure(metric, column) for column in columns])
+
+    def figure(self, metric: Metric, column: Column) -> Figure | None:
+        """Return a metric for one period: as reported if possible, else by formula."""
+        try:
+            return self._figure(metric, column)
+        except _DifferentBasesError as problem:
+            self.gaps[metric.name, column.label] = str(problem)
+            return None
+
+    def _figure(self, metric: Metric, column: Column) -> Figure | None:
+        rivals = [
+            found
+            for concept in self._concepts(metric.concepts[: metric.rivals])
+            if (found := self._from_concept(metric, concept, column))
+        ]
+        if rivals:
+            return max(rivals, key=lambda figure: figure.value)
+        for concept in self._concepts(metric.concepts[metric.rivals :]):
+            if found := self._from_concept(metric, concept, column):
+                return found
+        for formula in metric.formulas:
+            if found := self._from_formula(metric, formula, column):
+                return found
+        if column.is_trailing and metric.kind is Kind.FLOW:
+            return self._sum_of_quarters(metric, column)
+        return None
+
+    def _sum_of_quarters(self, metric: Metric, column: Column) -> Figure | None:
+        """Add up four quarters when no single concept spans the trailing year."""
+        quarters = [c for c in self._quarters if c.end <= column.end][:_QUARTERS_IN_YEAR]
+        if len(quarters) < _QUARTERS_IN_YEAR or not (
+            _SHORTEST_THREE_QUARTERS <= (quarters[0].end - quarters[-1].end).days <= _LONGEST
+        ):
+            return None
+        figures = [self._figure(metric, quarter) for quarter in quarters]
+        found = [figure for figure in figures if figure]
+        if len(found) < _QUARTERS_IN_YEAR:
+            return None
+        return Figure(sum(f.value for f in found), tuple(t for f in found for t in f.terms))
+
+    @cached_property
+    def _quarters(self) -> list[Column]:
+        return self.columns("quarterly", 40)
+
+    def _from_formula(
+        self, metric: Metric, formula: tuple[str, ...], column: Column
+    ) -> Figure | None:
+        value, terms = 0.0, []
+        for part in formula:
+            sign = -1 if part.startswith("-") else 1
+            optional = part.endswith("?")
+            name = part.strip("-?")
+            if name in BY_NAME:
+                figure = self._figure(BY_NAME[name], column)
+            else:
+                concepts = self._concepts((name,))
+                figure = self._from_concept(metric, concepts[0], column) if concepts else None
+            if figure is None:
+                if optional:
+                    continue
+                return None
+            value += sign * figure.value
+            terms += [Term(t.concept, t.fact, sign * t.sign) for t in figure.terms]
+        return Figure(value, tuple(terms))
+
+    def _from_concept(self, metric: Metric, concept: Concept, column: Column) -> Figure | None:
+        unit = self._unit(metric, concept)
+        if unit is None:
+            return None
+        history = self._history(concept, unit)
+        ends = self._ends(concept, unit)
+        if metric.kind is Kind.STOCK:
+            instants = [p for p in ends.get(column.end, ()) if p.span is Span.INSTANT]
+            return self._single(concept, history, instants)
+        lengths = [period for period in _near(ends, column.end) if column.matches(period)]
+        direct = self._single(concept, history, lengths)
+        if direct or metric.kind is Kind.AVERAGE:
+            return direct
+        if column.span is Span.QUARTER:
+            terms = self._quarter_from_totals(metric, concept, unit, history, ends, column)
+        elif column.is_trailing:
+            terms = self._trailing_year(metric, concept, history, ends, column)
+        else:
+            terms = ()
+        if not terms:
+            return None
+        value = sum(term.sign * term.fact.value for term in terms)
+        if value < 0 and metric.name in _NEVER_NEGATIVE and all(t.fact.value >= 0 for t in terms):
+            raise _DifferentBasesError(None)
+        if metric.unit != "currency" and len({*map(self._splits_after, terms)}) > 1:
+            raise _DifferentBasesError(self.splits[-1])
+        return Figure(value, terms)
+
+    @staticmethod
+    def _single(
+        concept: Concept,
+        history: Mapping[Period, list[Fact]],
+        periods: Iterable[Period],
+    ) -> Figure | None:
+        found = [history[period] for period in periods]
+        if not found:
+            return None
+        versions = max(found, key=lambda facts: facts[-1].source.filed)
+        now, first = versions[-1], versions[0]
+        return Figure(
+            now.value, (Term(concept.qualified, now),), first if first is not now else None
+        )
+
+    def _splits_after(self, term: Term) -> tuple[Split, ...]:
+        return tuple(self.splits_since(term.fact))
+
+    def _quarter_from_totals(
+        self,
+        metric: Metric,
+        concept: Concept,
+        unit: str,
+        history: Mapping[Period, list[Fact]],
+        ends: Mapping[date, list[Period]],
+        column: Column,
+    ) -> tuple[Term, ...]:
+        """Subtract consecutive year-to-date totals: cash flows are only reported that way."""
+        every = self._every_version(concept, unit)
+        for whole in _near(ends, column.end):
+            if whole.start is None or whole.span is Span.QUARTER:
+                continue
+            total = history[whole][-1]
+            for part, versions in history.items():
+                rest = Period(whole.end, part.end)
+                if part.start == whole.start and rest.span is Span.QUARTER:
+                    # Compare like with like: the part as it stood when the total was filed.
+                    before = _as_known(versions, total.source.filed)
+                    if metric.unit == "currency" and _was_restated_since(
+                        before, part, total, whole, every
+                    ):
+                        raise _DifferentBasesError(total.source)
+                    return Term(concept.qualified, total), Term(concept.qualified, before, -1)
+        return ()
+
+    @staticmethod
+    def _trailing_year(
+        metric: Metric,
+        concept: Concept,
+        history: Mapping[Period, list[Fact]],
+        ends: Mapping[date, list[Period]],
+        column: Column,
+    ) -> tuple[Term, ...]:
+        """Last fiscal year, plus this year to date, minus the same stretch of last year."""
+        for current in _near(ends, column.end):
+            if current.start is None or current.span is Span.YEAR:
+                continue
+            year = next(
+                (
+                    period
+                    for period in history
+                    if period.span is Span.YEAR
+                    and abs((current.start - period.end).days) <= _LEEWAY
+                ),
+                None,
+            )
+            prior = _a_year_before(history, current)
+            if year is None or prior is None:
+                continue
+            whole, part = history[year][-1], history[prior][-1]
+            then = _as_known(history[prior], whole.source.filed)
+            if metric.unit == "currency" and abs(_change(then.value, part.value)) > _MATERIAL:
+                raise _DifferentBasesError(part.source)
+            name = concept.qualified
+            return Term(name, history[current][-1]), Term(name, whole), Term(name, part, -1)
+        return ()
+
+    def _concepts(self, names: Iterable[str]) -> list[Concept]:
+        found = (self._facts.concepts.get(n if ":" in n else f"us-gaap:{n}") for n in names)
+        return [concept for concept in found if concept is not None]
+
+    def _unit(self, metric: Metric, concept: Concept) -> str | None:
+        wanted = {
+            "currency": self.currency,
+            "currency/shares": f"{self.currency}/shares",
+            "shares": "shares",
+        }[metric.unit]
+        return wanted if wanted in concept.units else None
+
+    def _every_version(self, concept: Concept, unit: str) -> dict[Period, list[Fact]]:
+        key = (concept.qualified, unit)
+        if key not in self._versions:
+            self._versions[key] = concept.versions(unit, self._as_of)
+        return self._versions[key]
+
+    def _history(self, concept: Concept, unit: str) -> dict[Period, list[Fact]]:
+        versions = self._every_version(concept, unit)
+        if self._original:
+            return {period: facts[:1] for period, facts in versions.items()}
+        return versions
+
+    def _ends(self, concept: Concept, unit: str) -> dict[date, list[Period]]:
+        key = (concept.qualified, unit)
+        if key not in self._by_end:
+            by_end: dict[date, list[Period]] = {}
+            for period in self._history(concept, unit):
+                by_end.setdefault(period.end, []).append(period)
+            self._by_end[key] = by_end
+        return self._by_end[key]
+
+
+_QUARTERS_IN_YEAR = 4
+_SHORTEST_THREE_QUARTERS, _LONGEST = 250, 300
+_SHORTEST_YEAR, _LONGEST_YEAR = 350, 380
+_SHORTEST_GAP = 60
+_LEEWAY = 8
+"""Days by which stretches of 52 and 53-week years can differ."""
+_DAYS_IN_MONTH, _DAYS_IN_YEAR = 30.4, 365
+_MATERIAL = 0.05
+_NEVER_NEGATIVE = frozenset(
+    {
+        "revenue", "cost_of_revenue", "research_and_development", "selling_general_admin",
+        "dividends_per_share", "depreciation_amortization", "stock_compensation",
+        "capital_expenditure", "share_buybacks", "dividends_paid", "debt_issued", "debt_repaid",
+    }
+)  # fmt: skip
+_SHARE_COUNTS = ("shares_diluted", "shares_basic")
+_MAIN_METRICS = ("net_income", "revenue", "operating_cash_flow", "eps_diluted", "pretax_income")
+
+
+class _DifferentBasesError(Exception):
+    """Totals that should be subtracted come from before and after a restatement or a split."""
+
+    def __init__(self, change: Source | Split | None) -> None:
+        if change is None:
+            reason = "the year to date came out lower than a quarter earlier, so it was restated"
+        elif isinstance(change, Split):
+            reason = f"the {change.name} split came between the reports to compute it from"
+        else:
+            reason = (
+                f"{change.form} {change.accession}, filed {change.filed}, restated earlier "
+                "periods, but not all of those to compute it from"
+            )
+        super().__init__(reason)
+
+
+def _as_known(versions: Sequence[Fact], filed: date) -> Fact:
+    """Return the value as it stood on a day, or the first one if it came later."""
+    known = [fact for fact in versions if fact.source.filed <= filed]
+    return known[-1] if known else versions[0]
+
+
+def _a_year_before(history: Iterable[Period], period: Period) -> Period | None:
+    for other in history:
+        if other.start is None or period.start is None:
+            continue
+        apart = (period.start - other.start).days - _DAYS_IN_YEAR
+        if abs(apart) <= _LEEWAY and abs(other.days - period.days) <= _LEEWAY:
+            return other
+    return None
+
+
+def _was_restated_since(
+    part: Fact, part_period: Period, total: Fact, period: Period,
+    history: Mapping[Period, list[Fact]],
+) -> bool:  # fmt: skip
+    """Tell whether the report with a total is on another basis than the one with its first part.
+
+    A company that sells a business also restates the year before, so that both compare: it is
+    there that the change shows. If the first part's report made the same change, all is well.
+    """
+    before = _a_year_before(history, period)
+    before_part = _a_year_before(history, part_period)
+    if before is None or part.source == total.source:
+        return False
+    known = [f.value for f in history[before] if f.source.filed < total.source.filed]
+    now = _as_known(history[before], total.source.filed).value
+    change = _change(known[-1], now) if known else 0
+    if abs(change) <= _MATERIAL or before_part is None:
+        return abs(change) > _MATERIAL
+    versions = history[before_part]
+    earlier = _change(versions[0].value, _as_known(versions, part.source.filed).value)
+    return abs(change - earlier) > 2 * _MATERIAL
+
+
+def _change(before: float, now: float) -> float:
+    return (now - before) / abs(before) if before else float(now != 0)
+
+
+def _is_repeated(column: Column, newer: Column) -> bool:
+    """Check that a period is the one after it under a slightly different date."""
+    both_fiscal = column.fiscal is not None and newer.fiscal is not None
+    return both_fiscal and (newer.end - column.end).days < _SHORTEST_GAP
+
+
+def _near(ends: Mapping[date, list[Period]], end: date) -> list[Period]:
+    """Return the periods that end on a date, or within three days of it."""
+    if end in ends:
+        return ends[end]
+    for days in (1, -1, 2, -2, 3, -3):
+        if periods := ends.get(end + timedelta(days=days)):
+            return periods
+    return []
+
+
+def ratios(figures: Mapping[str, Figure | None]) -> dict[str, float]:
+    """Compute the ratios whose inputs are all there."""
+    values = {name: figure.value for name, figure in figures.items() if figure}
+    computed = {}
+    for name, (_, formula) in RATIOS.items():
+        try:
+            computed[name] = round(formula(values), 4)
+        except (KeyError, ZeroDivisionError):
+            continue
+    return computed

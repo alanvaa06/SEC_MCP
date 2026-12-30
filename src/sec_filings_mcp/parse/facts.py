@@ -6,21 +6,28 @@ fiscal labels are worked out from the company's own year ends.
 """
 
 import re
-from bisect import bisect_left
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from difflib import SequenceMatcher
 from enum import StrEnum
 from functools import cached_property
+from itertools import pairwise, starmap
 from typing import Any
+
+from sec_filings_mcp.parse.fiscal import FiscalCalendar, calendar_year, year_end_after
 
 _WORDS_IN_NAME = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z]+|\d+")
 _PAY_FORMS = ("DEF", "PRE")
 """Proxy statements repeat net income in the pay-versus-performance table, often unscaled."""
 _ANNUAL_FORMS = frozenset({"10-K", "10-KT", "20-F", "40-F", "10-K405"})
-_YEAR = 365.25
+_QUARTER_NAMES = {"Q1": 1, "Q2": 2, "Q3": 3}
+_SHORTEST_YEAR = 340
+_LEEWAY = 8
+"""Days between one period's end and the next one's start, where they do not touch."""
+_ENOUGH = 5
+"""A period that this many figures share is not a stray one."""
 _SYNONYMS = {
     "deferred revenue": "contract with customer liability",
     "unearned revenue": "contract with customer liability",
@@ -48,10 +55,10 @@ class Span(StrEnum):
 
 
 _SPAN_DAYS = (
-    (75, 125, Span.QUARTER),
-    (160, 215, Span.HALF),
-    (230, 300, Span.NINE_MONTHS),
-    (340, 385, Span.YEAR),
+    (75, 119, Span.QUARTER),  # 17 weeks; four months take at least 120 days.
+    (160, 205, Span.HALF),
+    (248, 290, Span.NINE_MONTHS),
+    (_SHORTEST_YEAR, 385, Span.YEAR),
 )
 
 
@@ -135,17 +142,6 @@ class Concept:
             if not known or known[-1].value != fact.value:
                 known.append(fact)
         return versions
-
-
-@dataclass(frozen=True, slots=True)
-class FiscalLabel:
-    """A company's own name for a period: fiscal year, and quarter unless it is a full year."""
-
-    year: int
-    quarter: int | None = None
-
-    def __str__(self) -> str:
-        return f"Q{self.quarter} FY{self.year}" if self.quarter else f"FY{self.year}"
 
 
 class CompanyFacts:
@@ -233,69 +229,74 @@ class CompanyFacts:
         return found
 
     @cached_property
-    def year_ends(self) -> list[date]:
-        """Last days of the fiscal years this company has reported on."""
-        ends: Counter[date] = Counter()
+    def calendar(self) -> FiscalCalendar:
+        """The fiscal years this company has reported on."""
+        counts: Counter[Period] = Counter()
+        for row in self._annual_rows():
+            counts[Period(date.fromisoformat(row["end"]), date.fromisoformat(row["start"]))] += 1
+        own = {end for source, (_, _, end) in self._sources.items() if _is_annual(source.form)}
+        years: list[Period] = []
+        for period in sorted(counts):
+            # Stray periods (a rolling 12 months in a note) are few; true years are many.
+            is_likely = period.end in own or counts[period] >= _ENOUGH
+            if period.span is not Span.YEAR or not is_likely:
+                continue
+            if years and (period.end - years[-1].end).days < _SHORTEST_YEAR:
+                known = years[-1]
+                if (period.end in own, counts[period]) > (known.end in own, counts[known]):
+                    years[-1] = period
+                continue
+            years.append(period)
+        if not years:
+            return self._calendar_before_an_annual_report()
+        transitions = dict(filter(None, starmap(_between_years, pairwise(years))))
+        for period, count in counts.items():
+            # The report on a transition comes months before that on the first new year.
+            is_short = _LEEWAY < period.days < _SHORTEST_YEAR
+            is_reported = period.end in own and count >= _ENOUGH
+            if period.start is None or not (is_short and is_reported):
+                continue
+            if 0 < (period.start - years[-1].end).days <= _LEEWAY:
+                transitions[period.end] = period.start
+        return FiscalCalendar([year.end for year in years], self._year_offset, transitions)
+
+    def _annual_rows(self) -> Iterator[Mapping[str, Any]]:
         for concept in self.concepts.values():
             for rows in concept.units.values():
                 for row in rows:
-                    if "start" in row and row["form"].removesuffix("/A") in _ANNUAL_FORMS:
-                        period = Period(
-                            date.fromisoformat(row["end"]), date.fromisoformat(row["start"])
-                        )
-                        if period.span is Span.YEAR:
-                            ends[period.end] += 1
-        own = {end for source, (_, _, end) in self._sources.items()
-               if source.form.removesuffix("/A") in _ANNUAL_FORMS}  # fmt: skip
-        kept: list[date] = []
-        for end in sorted(ends):
-            # Stray periods (a rolling 12 months in a note) are few; true year ends are many.
-            if end in own or ends[end] >= 5:
-                if kept and (end - kept[-1]).days < 330:
-                    if ends[end] > ends[kept[-1]]:
-                        kept[-1] = end
-                    continue
-                kept.append(end)
-        return kept
+                    if "start" in row and _is_annual(row["form"]):
+                        yield row
+
+    def _calendar_before_an_annual_report(self) -> FiscalCalendar:
+        newest_first = sorted(self._sources.items(), key=lambda item: item[0].filed, reverse=True)
+        for _, (year, name, end) in newest_first:
+            if year and name in _QUARTER_NAMES:
+                year_end = year_end_after(end, _QUARTER_NAMES[name])
+                return FiscalCalendar([year_end], year - calendar_year(year_end))
+        return FiscalCalendar([])
 
     @cached_property
     def _year_offset(self) -> int:
         """Difference between a fiscal year's name and the calendar year it ends in."""
         offsets = Counter(
-            year - _calendar_year(end)
+            year - calendar_year(end)
             for source, (year, quarter, end) in self._sources.items()
-            if year and quarter == "FY" and source.form in _ANNUAL_FORMS
+            if year and quarter == "FY" and _is_annual(source.form)
         )
         likely = [offset for offset, _ in offsets.most_common() if offset in {-1, 0, 1}]
         return likely[0] if likely else 0
 
-    def label(self, end: date) -> FiscalLabel | None:
-        """Name the fiscal year or quarter that ends on a date, or None between quarter ends."""
-        if not self.year_ends:
-            return None
-        position = bisect_left(self.year_ends, end - timedelta(days=6))
-        if position < len(self.year_ends) and abs((self.year_ends[position] - end).days) <= 6:
-            return FiscalLabel(_calendar_year(self.year_ends[position]) + self._year_offset)
-        before = self.year_ends[position - 1] if position else None
-        if before is None:
-            following = self.year_ends[0]
-            years = int((following - end).days / _YEAR) + 1
-            before = following - timedelta(days=round(years * _YEAR))
-        elapsed, days = divmod((end - before).days, _YEAR)
-        quarter = round(days / (_YEAR / 4))
-        year = _calendar_year(before) + int(elapsed) + self._year_offset
-        if quarter == 0:
-            return FiscalLabel(year)
-        if quarter == 4:
-            return FiscalLabel(year + 1)
-        return FiscalLabel(year + 1, quarter)
+    def is_reported_end(self, end: date) -> bool:
+        """Check that a filing of the company is about the period up to a date."""
+        return any(end == own for _, _, own in self._sources.values())
 
 
-def _calendar_year(end: date) -> int:
-    """A year that ends in the first days of January belongs to the one before."""
-    return (end - timedelta(days=10)).year
+def _between_years(before: Period, after: Period) -> tuple[date, date] | None:
+    """Find the short period between two fiscal years: its last and its first day."""
+    first = before.end + timedelta(days=1)
+    last = (after.start or after.end) - timedelta(days=1)
+    return (last, first) if _LEEWAY < (last - first).days < _SHORTEST_YEAR else None
 
 
-def latest(versions: Mapping[Period, list[Fact]], periods: Iterable[Period]) -> dict[Period, Fact]:
-    """Pick the newest version of each period that has one."""
-    return {period: versions[period][-1] for period in periods if period in versions}
+def _is_annual(form: str) -> bool:
+    return form.removesuffix("/A") in _ANNUAL_FORMS

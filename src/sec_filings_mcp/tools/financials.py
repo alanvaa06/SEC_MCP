@@ -1,5 +1,6 @@
 """A company's figures over time, from XBRL: metrics and concept histories."""
 
+import math
 from collections.abc import Sequence
 from datetime import date
 from typing import Annotated, Any, Literal
@@ -10,19 +11,16 @@ from pydantic import Field
 from sec_filings_mcp.edgar.financials import LoadedFacts
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.facts import CompanyFacts, Concept, Fact, Period, Span
-from sec_filings_mcp.parse.metrics import (
-    BY_NAME,
-    METRICS,
-    RATIOS,
+from sec_filings_mcp.parse.figures import (
     Column,
     Figure,
     Financials,
     Frequency,
-    Kind,
-    Metric,
     MetricSeries,
     ratios,
 )
+from sec_filings_mcp.parse.metrics import BY_NAME, METRICS, RATIOS, Kind, Metric
+from sec_filings_mcp.parse.splits import Split
 from sec_filings_mcp.tools.arguments import AsOfArg, CompanyArg, ManyArg, OffsetArg
 from sec_filings_mcp.tools.output import (
     CompanyRef,
@@ -45,7 +43,7 @@ class FinancialsResult(Output):
     company: CompanyRef
     currency: str
     periods: Table = Field(description="Each column's dates and the filing its values are from.")
-    values: Table = Field(description="In units of the currency; ratios as fractions.")
+    values: Table = Field(description="Whole units, not thousands; ratios as fractions.")
     concepts: dict[str, str] = Field(description="The XBRL concept or sum behind each metric.")
     differences: Table | None = Field(
         default=None,
@@ -99,11 +97,17 @@ async def get_financials(
             await _why_no_periods(context, filer.cik, frequency, as_of, loaded.facts)
         )
     series = [financials.series(metric, columns) for metric in chosen]
-    # Leave out what this company never reports, unless it was asked for by name.
-    shown = [s for s in series if any(s.figures) or s.metric.name in metrics]
+    shown = [s for s in series if any(s.figures)]
+    absent = [
+        s.metric.name for s in series
+        if (s.metric.key or s.metric.name in metrics)
+        and not any(s.figures)
+        and not any((s.metric.name, column.label) in financials.gaps for column in columns)
+    ]  # fmt: skip
     main = [_main_source(shown, number) for number in range(len(columns))]
     values = [
-        [s.metric.name, *(round(f.value, 6) if f else None for f in s.figures)] for s in shown
+        [s.metric.name, s.unit, *(round(f.value, 6) if f else None for f in s.figures)]
+        for s in shown
     ]
     concepts = {s.metric.name: _concepts_used(s, columns) for s in shown if any(s.figures)}
     if with_ratios:
@@ -114,7 +118,7 @@ async def get_financials(
                 for number in range(len(columns))
             ]
             if any(value is not None for value in row):
-                values.append([name, *row])
+                values.append([name, "ratio", *row])
                 concepts[name] = formula
     return FinancialsResult(
         company=CompanyRef.of(filer),
@@ -133,12 +137,17 @@ async def get_financials(
                 for column, fact in zip(columns, main, strict=True)
             ],
         ),
-        values=Table(columns=["metric", *(column.label for column in columns)], rows=values),
+        values=Table(
+            columns=["metric", "unit", *(column.label for column in columns)], rows=values
+        ),
         concepts=concepts,
-        differences=_differences(shown, columns, main),
+        differences=_differences(financials, shown, columns, main),
         warnings=[
             *_scale_warnings(financials, columns),
-            *_missing(shown, columns),
+            *_missing(shown, absent, columns),
+            *_not_computed(financials, chosen),
+            *_before_splits(financials, shown, columns),
+            *_changed_years(columns),
             *_loading_notes(loaded),
             *filter(None, [await tools.companies.succession_note(filer.cik)]),
         ],
@@ -193,7 +202,10 @@ def _concepts_used(series: MetricSeries, columns: Sequence[Column]) -> str:
 
 
 def _differences(
-    series: Sequence[MetricSeries], columns: Sequence[Column], main: Sequence[Fact | None]
+    financials: Financials,
+    series: Sequence[MetricSeries],
+    columns: Sequence[Column],
+    main: Sequence[Fact | None],
 ) -> Table | None:
     """List the values that are not simply what the period's own filing says."""
     restated: list[dict[str, Any]] = []
@@ -206,7 +218,8 @@ def _differences(
             elsewhere = newest.accession != source.source.accession
             accession = newest.accession if elsewhere else None
             filed = newest.filed if elsewhere else None
-            if figure.first:
+            split = _restated_for_split(financials, one.metric, figure)
+            if figure.first and not split:
                 restated.append(
                     {
                         "metric": one.metric.name,
@@ -218,8 +231,8 @@ def _differences(
                         "first_accession": figure.first.source.accession,
                     }
                 )
-            elif elsewhere or not figure.is_reported:
-                why = (
+            elif split or elsewhere or not figure.is_reported:
+                why = split or (
                     "from another filing"
                     if figure.is_reported
                     else _how_computed(one.metric, column, figure)
@@ -243,10 +256,22 @@ def _differences(
     return table(names, rows) if rows else None
 
 
+def _restated_for_split(financials: Financials, metric: Metric, figure: Figure) -> str | None:
+    """Recognize the changes that a stock split alone explains."""
+    if figure.first is None or metric.unit == "currency":
+        return None
+    since, by_now = figure.first, figure.terms[0].fact
+    splits = [s for s in financials.splits_since(since) if s.first_after <= by_now.source.filed]
+    ratio = math.prod(split.ratio for split in splits)
+    expected = since.value * ratio if metric.unit == "shares" else since.value / ratio
+    if not splits or abs(figure.value - expected) > max(0.011, 0.01 * abs(expected)):
+        return None
+    return f"restated for the {' and '.join(split.name for split in splits)} split"
+
+
 def _how_computed(metric: Metric, column: Column, figure: Figure) -> str:
-    restated = "; the part subtracted was restated later: check it" if figure.mixes_restated else ""
     if metric.kind is Kind.FLOW and column.span is Span.QUARTER and len(figure.terms) > 1:
-        return f"computed: year to date minus the year to date a quarter earlier{restated}"
+        return "computed: year to date minus the year to date a quarter earlier"
     if metric.kind is Kind.FLOW and column.is_trailing and len(figure.terms) > 1:
         return "computed: last fiscal year plus this year to date minus last year to date"
     return "computed: see concepts"
@@ -270,13 +295,15 @@ def _scale_warnings(financials: Financials, columns: Sequence[Column]) -> list[s
     return []
 
 
-def _missing(series: Sequence[MetricSeries], columns: Sequence[Column]) -> list[str]:
-    absent = [s.metric.name for s in series if not any(s.figures)]
+def _missing(
+    series: Sequence[MetricSeries], absent: Sequence[str], columns: Sequence[Column]
+) -> list[str]:
     notes = []
     if absent:
         notes.append(
-            f"Not reported under a standard concept: {', '.join(absent)}. The company may use one "
-            "of its own: see get_statement."
+            f"Not found under a standard concept for the whole company: {', '.join(absent)}. See "
+            "get_statement: it may use a concept of its own, report it by class of share, or not "
+            "have it."
         )
     per_share = [
         s.metric.name for s in series if s.metric.kind is Kind.AVERAGE and any(s.figures)
@@ -288,6 +315,52 @@ def _missing(series: Sequence[MetricSeries], columns: Sequence[Column]) -> list[
             "and per-share figures and averages cannot be subtracted."
         )
     return notes
+
+
+def _not_computed(financials: Financials, metrics: Sequence[Metric]) -> list[str]:
+    names = {metric.name for metric in metrics}
+    by_reason: dict[str, dict[str, list[str]]] = {}
+    for (metric, period), reason in financials.gaps.items():
+        if metric in names:
+            by_reason.setdefault(reason, {}).setdefault(period, []).append(metric)
+    notes = []
+    for reason, by_period in by_reason.items():
+        what = "; ".join(f"{', '.join(of)} for {period}" for period, of in by_period.items())
+        notes.append(f"Not computed: {what}. Reason: {reason}. basis='original' may have it.")
+    return notes
+
+
+def _before_splits(
+    financials: Financials, series: Sequence[MetricSeries], columns: Sequence[Column]
+) -> list[str]:
+    """Say which figures per share were never restated for a later split."""
+    periods: dict[Split, list[str]] = {}
+    for number, column in enumerate(columns):
+        figures = [one.figures[number] for one in series if one.metric.unit != "currency"]
+        missed = [
+            split
+            for figure in figures
+            if figure
+            for split in financials.splits_since(figure.terms[0].fact)
+        ]
+        for split in dict.fromkeys(missed):
+            periods.setdefault(split, []).append(column.label)
+    return [
+        f"{', '.join(labels)}: share counts and figures per share are from before the "
+        f"{split.name} split, first reflected in reports from {split.first_after}. To compare, "
+        f"multiply those counts by {split.ratio:g} and divide those figures per share by it."
+        for split, labels in periods.items()
+    ]
+
+
+def _changed_years(columns: Sequence[Column]) -> list[str]:
+    odd = [column.label for column in columns if column.fiscal is None]
+    if not odd:
+        return []
+    return [
+        f"The company changed the end of its fiscal year: {', '.join(odd)} belong to a transition "
+        "period, not to a fiscal year."
+    ]
 
 
 def _loading_notes(loaded: LoadedFacts) -> list[str]:
@@ -307,11 +380,12 @@ async def _why_no_periods(
             "This company has no quarterly XBRL data: foreign filers of 20-F and 40-F only tag "
             "annual reports. Use frequency='annual', or read its 6-K filings."
         )
-    if frequency == "annual" and Financials(facts).columns("quarterly", 1):
-        return (
-            "This company has not filed an annual report with XBRL yet. Use frequency='quarterly'."
-        )
     note = await services(context).companies.succession_note(cik)
+    if frequency != "quarterly" and Financials(facts).columns("quarterly", 1):
+        return (
+            "This company has not filed enough reports with XBRL to cover twelve months. Use "
+            f"frequency='quarterly'. {note or ''}".rstrip()
+        )
     return note or "This company has XBRL data but no income or cash flow figures in it."
 
 
@@ -457,7 +531,7 @@ def _version_rows(
 
 def _period_name(facts: CompanyFacts, period: Period) -> str | None:
     """Return the fiscal name of a period, when it is one the company closes its books on."""
-    label = facts.label(period.end)
+    label = facts.calendar.label(period.end)
     if label is None or period.span is Span.OTHER:
         return None
     if period.span is Span.YEAR:

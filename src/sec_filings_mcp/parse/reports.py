@@ -52,6 +52,9 @@ _CONCEPT = re.compile(r"defref_([^']+)'")
 _NUMBER = re.compile(r"^\(?-?[^\d\w(]*[A-Za-z]{0,4}\$?\s*\(?-?[\d,]*\.?\d+\)?\s*%?$")
 _DATA_TYPE = re.compile(r"Data Type:?\s*</strong>\s*</td>\s*<td>([^<]+)<", re.S)
 _BLANK = {"", "\xa0", "-", "—"}
+_HEADING_ROWS = 2
+_FOOTNOTE_MARKS = re.compile(r"\[\d+\]|,|\s")
+_COLUMN_CURRENCY = re.compile(r"\b([A-Z]{3}) \(([^)\s]+)\)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,7 +154,7 @@ def _parse_html_report(body: bytes) -> Report:
     types = _data_types(body)
     heads = [row for row in table.iter("tr") if row.find("th") is not None and not _label(row)]
     title, columns = _headings(heads)
-    scales = _Scales(title)
+    scales = _Scales(title, columns)
     rows = []
     for row in table.iter("tr"):
         label = _label(row)
@@ -189,27 +192,32 @@ def _is_value(cell: html.HtmlElement) -> bool:
 
 
 def _headings(rows: Sequence[html.HtmlElement]) -> tuple[str, list[str]]:
-    """Read the title and one name per column from the two header rows."""
+    """Read the title and one name per column from the two header rows.
+
+    A name such as "3 Months Ended" stands over several columns, footnote marks included.
+    """
     title = ""
-    above: list[str] = []
-    below: list[str] = []
-    for position, row in enumerate(rows):
+    lines: list[list[tuple[int, str]]] = []
+    for row in rows:
+        place, line = 0, []
         for cell in row.findall("th"):
             text = _clean(cell)
             if "tl" in (cell.get("class") or "").split():
                 title = title or text
-            elif cell.find(".//sup") is not None and not re.sub(r"\[\d+\]|,|\s", "", text):
-                continue  # A column of footnote marks.
-            elif position == 0:
-                above += [text] * int(cell.get("colspan") or 1)
-            else:
-                below.append(text)
-    if not below:
-        return title, above
-    if len(above) > len(below):
-        above = above[: len(below)]
-    spans = above + [above[-1] if above else ""] * (len(below) - len(above))
-    return title, [f"{span} {date}".strip() for span, date in zip(spans, below, strict=True)]
+                continue
+            marks_only = cell.find(".//sup") is not None and not _FOOTNOTE_MARKS.sub("", text)
+            if not marks_only:
+                line.append((place, text))
+            place += int(cell.get("colspan") or 1)
+        lines.append(line)
+    if len(lines) < _HEADING_ROWS or not lines[-1]:
+        return title, [text for _, text in lines[0]] if lines else []
+    above, below = lines[0], lines[-1]
+    names = []
+    for place, date in below:
+        span = next((text for start, text in reversed(above) if start <= place), "")
+        names.append(f"{span} {date}".strip())
+    return title, names
 
 
 def _data_types(body: bytes) -> dict[str, str]:
@@ -225,11 +233,13 @@ def _data_types(body: bytes) -> dict[str, str]:
 class _Scales:
     """Turns displayed figures back into base units."""
 
-    def __init__(self, heading: str) -> None:
-        self._by_name = {
-            name.strip("()").lower(): _SCALE[scale.lower()]
+    def __init__(self, heading: str, columns: Sequence[str] = ()) -> None:
+        scales = [
+            (name.strip("()").lower(), _SCALE[scale.lower()])
             for name, scale in _SCALES.findall(heading)
-        }
+        ]
+        self._by_name = dict(scales)
+        self._by_column = _scale_of_each_column(scales, columns)
         plain = _PLAIN_SCALE.search(heading.rpartition(") ")[2] or heading)
         self._plain = _SCALE[plain[1].lower()] if plain else None
         self._symbols: dict[int, str] = {}
@@ -250,19 +260,36 @@ class _Scales:
         symbol = re.sub(r"[\d.,()\-\s%]", "", text).lower()
         if symbol:
             self._symbols[column] = symbol
-        scaled = value * self._scale(data_type, symbol or self._symbols.get(column, ""))
+        scaled = value * self._scale(data_type, symbol or self._symbols.get(column, ""), column)
         return int(scaled) if scaled == int(scaled) else float(scaled)
 
-    def _scale(self, data_type: str, symbol: str) -> int:
+    def _scale(self, data_type: str, symbol: str, column: int) -> int:
         kind = data_type.lower()
         if kind.startswith("pershare"):
             return 1
         if kind.startswith("shares"):
             return self._by_name.get("shares", self._by_name.get("data", 1))
         if kind.startswith("monetary"):
+            if column in self._by_column:
+                return self._by_column[column]
             money = {n: s for n, s in self._by_name.items() if n not in {"shares", "data"}}
             return money.get(symbol) or next(iter(money.values()), self._plain or 1)
         return 1
+
+
+def _scale_of_each_column(
+    scales: Sequence[tuple[str, int]], columns: Sequence[str]
+) -> dict[int, int]:
+    """Tell apart currencies that share a sign: "$ in Thousands, $ in Millions" for MXN and USD."""
+    currencies = [_COLUMN_CURRENCY.search(column) for column in columns]
+    codes = [found[1] if found else "" for found in currencies]
+    signs = {found[2] for found in currencies if found}
+    money = [scale for name, scale in scales if name in signs]
+    in_order = [code for code in dict.fromkeys(codes) if code]
+    if len(signs) != 1 or len(money) != len(in_order):
+        return {}
+    by_code = dict(zip(in_order, money, strict=True))
+    return {number: by_code[code] for number, code in enumerate(codes) if code}
 
 
 def _parse_xml_report(body: bytes) -> Report:

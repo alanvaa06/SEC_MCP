@@ -17,7 +17,7 @@ async def test_annual_figures_of_apple(call: Call) -> None:
     """As printed in the statements of operations and cash flows of the fiscal 2025 10-K."""
     result = await call("annual")
     values = result["values"]
-    assert values["columns"] == ["metric", "FY2025", "FY2024", "FY2023"]
+    assert values["columns"] == ["metric", "unit", "FY2025", "FY2024", "FY2023"]
     expected = {
         "revenue": (416_161_000_000, 391_035_000_000, 383_285_000_000),
         "gross_profit": (195_201_000_000, 180_683_000_000, 169_148_000_000),
@@ -48,7 +48,7 @@ async def test_every_period_names_its_filing(call: Call) -> None:
 async def test_fourth_quarter_is_computed_and_says_so(call: Call) -> None:
     """No 10-Q covers it: it is the year less nine months. EPS does not subtract."""
     result = await call("quarterly")
-    fourth = result["values"]["columns"][1]
+    fourth = result["values"]["columns"][2]
     assert fourth == "Q4 FY2025"
     assert record(result["values"], metric="revenue")[fourth] == 102_466_000_000
     assert record(result["values"], metric="eps_diluted")[fourth] is None
@@ -77,8 +77,8 @@ async def test_as_of_returns_what_was_public_then(call: Call) -> None:
     assert record(before["values"], metric="eps_diluted")["FY2024"] == 11.93
     assert record(after["values"], metric="eps_diluted")["FY2024"] == 1.19
     assert record(before["values"], metric="net_income")["FY2024"] == 29_760_000_000
-    restated = record(after["differences"], metric="eps_diluted", period="FY2024")
-    assert restated["accession"] == "0001045810-25-000023"
+    (split,) = (row for row in records(after["differences"]) if "eps_diluted" in row["metric"])
+    assert split["why"] == "restated for the 10-for-1 split"
     assert max(row["filed"] for row in records(before["periods"])) <= "2024-03-31"
 
 

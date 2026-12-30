@@ -1,15 +1,16 @@
-"""Stock splits, recognized from how share counts and prices moved.
-
-Only splits that multiply the shares are looked for: a reverse split gives the security a new
-CUSIP, so the old position closes and another one opens.
-"""
+"""Stock splits, recognized from how share counts and prices moved."""
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import date
 from itertools import pairwise
 
 _RATIOS = (2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 40, 50, 100)
+"""Holdings only show splits that multiply the shares: a reverse split gives the security a new
+CUSIP, so the old position closes and another one opens."""
+_COMPANY_RATIOS = (1.5, *_RATIOS, 35, 60, 70, 75, 80, 125, 150, 200, 250, 300)
+_ROUNDING = 0.006
 _FEW_DAYS = 7
 _PRICE_COUNTS = 1.5
 """Next to a holder's shares, which trades change too, the price is the better evidence."""
@@ -61,3 +62,48 @@ def may_be_split(price: float, price_before: float) -> bool:
 def split_name(ratio: int) -> str | None:
     """Write a split the way companies announce it."""
     return f"{ratio}-for-1" if ratio > 1 else None
+
+
+@dataclass(frozen=True, slots=True)
+class Split:
+    """A split of a company's shares, dated by the filings around it."""
+
+    ratio: float
+    """How many shares each old one became: less than 1 in a reverse split."""
+    last_before: date
+    first_after: date
+
+    @property
+    def name(self) -> str:
+        """Write it the way companies announce it."""
+        return f"{self.ratio:g}-for-1" if self.ratio > 1 else f"1-for-{1 / self.ratio:g}"
+
+
+def splits_in(histories: Iterable[Sequence[tuple[date, float]]]) -> list[Split]:
+    """Find the splits after which a company restated its share counts, oldest first.
+
+    Each history has the counts given for one period, by the date of the filing that gave them.
+    """
+    found: dict[float, list[Split]] = {}
+    for history in histories:
+        for (filed, count), (next_filed, next_count) in pairwise(history):
+            if filed < next_filed and count and (ratio := _company_ratio(next_count / count)):
+                found.setdefault(ratio, []).append(Split(ratio, filed, next_filed))
+    splits = []
+    for ratio, seen in found.items():
+        left = sorted(seen, key=lambda split: split.first_after)
+        while left:
+            first = left[0].first_after
+            same = [split for split in left if split.last_before < first]
+            if len(same) > 1:  # A single count may have been corrected by chance to half or twice.
+                splits.append(Split(ratio, max(split.last_before for split in same), first))
+            left = [split for split in left if split not in same]
+    return sorted(splits, key=lambda split: split.first_after)
+
+
+def _company_ratio(change: float) -> float | None:
+    for ratio in _COMPANY_RATIOS:
+        for candidate in (float(ratio), 1 / ratio):
+            if abs(change / candidate - 1) < _ROUNDING:
+                return candidate
+    return None

@@ -1,0 +1,214 @@
+"""How figures are named and computed, on facts made up for one rule at a time."""
+
+from datetime import date, timedelta
+from itertools import count
+from typing import Any
+
+import pytest
+
+from sec_filings_mcp.parse.facts import CompanyFacts
+from sec_filings_mcp.parse.figures import Financials, Frequency
+from sec_filings_mcp.parse.metrics import BY_NAME
+from sec_filings_mcp.parse.reports import parse_report
+
+REVENUE = "Revenues"
+CASH_FLOW = "NetCashProvidedByUsedInOperatingActivities"
+SHARES = "WeightedAverageNumberOfDilutedSharesOutstanding"
+
+
+class Books:
+    """Facts of a company, filed one report at a time."""
+
+    def __init__(self) -> None:
+        self._concepts: dict[str, dict[str, Any]] = {}
+        self._numbers = count(1)
+
+    def file(
+        self, form: str, filed: str, year: int, name: str,
+        *values: tuple[str, str, str, float], unit: str = "USD",
+    ) -> None:  # fmt: skip
+        """File a report with values: concept, first day, last day, amount."""
+        accession = f"0000000001-{filed[2:4]}-{next(self._numbers):06}"
+        for concept, start, end, value in values:
+            body = self._concepts.setdefault(concept, {"units": {}})
+            body["units"].setdefault(unit, []).append(
+                {"start": start, "end": end, "val": value, "accn": accession, "form": form,
+                 "filed": filed, "fy": year, "fp": name}
+            )  # fmt: skip
+
+    def read(self, *, original: bool = False) -> Financials:
+        """Read them back."""
+        return Financials(CompanyFacts({"facts": {"us-gaap": self._concepts}}), original=original)
+
+
+def _figures(financials: Financials, metric: str, frequency: Frequency) -> dict[str, float | None]:
+    columns = financials.columns(frequency, 12)
+    series = financials.series(BY_NAME[metric], columns)
+    return {
+        column.label: figure.value if figure else None
+        for column, figure in zip(columns, series.figures, strict=True)
+    }
+
+
+def _years(books: Books, *years: int) -> None:
+    for year in years:
+        books.file(
+            "10-K",
+            f"{year + 1}-02-10",
+            year,
+            "FY",
+            (REVENUE, f"{year}-01-01", f"{year}-12-31", 100),
+        )
+
+
+def test_a_changed_fiscal_year_leaves_a_transition_period() -> None:
+    """The six months in between belong to no year, and keep the later years named right."""
+    books = Books()
+    for year in (2023, 2024):
+        books.file(
+            "10-K", f"{year}-08-14", year, "FY", (REVENUE, f"{year - 1}-07-01", f"{year}-06-30", 80)
+        )
+    books.file("10-KT", "2025-03-03", 2024, "FY", *5 * [(REVENUE, "2024-07-01", "2024-12-31", 50)])
+    books.file("10-Q", "2025-05-08", 2025, "Q1", (REVENUE, "2025-01-01", "2025-03-31", 26))
+    assert _figures(books.read(), "revenue", "annual") == {
+        "6M to 2024-12-31": 50,
+        "FY2024": 80,
+        "FY2023": 80,
+    }
+    assert "Q1 FY2025" in _figures(books.read(), "revenue", "quarterly")
+
+
+def test_a_company_without_annual_reports_has_quarters() -> None:
+    books = Books()
+    books.file(
+        "10-Q", "2026-08-05", 2026, "Q2",
+        (REVENUE, "2026-04-01", "2026-06-30", 12), (REVENUE, "2026-01-01", "2026-06-30", 22),
+    )  # fmt: skip
+    assert _figures(books.read(), "revenue", "quarterly") == {"Q2 FY2026": 12}
+
+
+@pytest.mark.parametrize(
+    ("closes", "name"), [(date(2025, 12, 28), "FY2025"), (date(2026, 1, 3), "FY2025")]
+)
+def test_a_year_of_52_weeks_is_named_for_the_months_in_it(closes: date, name: str) -> None:
+    books = Books()
+    starts = closes - timedelta(days=363)
+    books.file(
+        "10-K", "2026-02-20", 2025, "FY", (REVENUE, starts.isoformat(), closes.isoformat(), 9)
+    )
+    assert _figures(books.read(), "revenue", "annual") == {name: 9}
+
+
+def test_four_months_are_not_a_quarter() -> None:
+    """A company that moves its year end reports on the odd months along with the quarter."""
+    books = Books()
+    _years(books, 2024)
+    books.file(
+        "10-Q", "2025-05-10", 2025, "Q1",
+        (REVENUE, "2024-12-01", "2025-03-31", 40), (REVENUE, "2025-01-01", "2025-03-31", 30),
+    )  # fmt: skip
+    assert _figures(books.read(), "revenue", "quarterly")["Q1 FY2025"] == 30
+
+
+def _a_year_of_cash_flows(books: Books, first_half: float, half_a_year_before: float) -> None:
+    books.file("10-Q", "2024-05-08", 2024, "Q1", (CASH_FLOW, "2024-01-01", "2024-03-31", 90))
+    books.file(
+        "10-Q", "2024-08-08", 2024, "Q2",
+        (CASH_FLOW, "2024-01-01", "2024-06-30", 200), (REVENUE, "2024-04-01", "2024-06-30", 220),
+    )  # fmt: skip
+    books.file(
+        "10-K", "2025-02-10", 2024, "FY",
+        (CASH_FLOW, "2024-01-01", "2024-12-31", 420), (REVENUE, "2024-01-01", "2024-12-31", 900),
+    )  # fmt: skip
+    books.file("10-Q", "2025-05-08", 2025, "Q1", (CASH_FLOW, "2025-01-01", "2025-03-31", 100))
+    books.file(
+        "10-Q", "2025-08-08", 2025, "Q2",
+        (CASH_FLOW, "2025-01-01", "2025-06-30", first_half),
+        (CASH_FLOW, "2024-01-01", "2024-06-30", half_a_year_before),
+        (REVENUE, "2025-04-01", "2025-06-30", 230),
+    )  # fmt: skip
+
+
+def test_a_quarter_is_the_year_to_date_less_the_quarters_before() -> None:
+    books = Books()
+    _a_year_of_cash_flows(books, 230, 200)
+    financials = books.read()
+    assert _figures(financials, "operating_cash_flow", "quarterly")["Q2 FY2025"] == 130
+    assert _figures(financials, "operating_cash_flow", "ttm")["TTM Q2 FY2025"] == 450
+    assert not financials.gaps
+
+
+def test_totals_before_and_after_a_sale_are_not_subtracted() -> None:
+    """The half year leaves out a business just sold, and the first quarter still has it."""
+    books = Books()
+    _a_year_of_cash_flows(books, 150, 130)
+    financials = books.read()
+    assert _figures(financials, "operating_cash_flow", "quarterly")["Q2 FY2025"] is None
+    assert "TTM Q2 FY2025" not in _figures(financials, "operating_cash_flow", "ttm")
+    reasons = {financials.gaps["operating_cash_flow", of] for of in ("Q2 FY2025", "TTM Q2 FY2025")}
+    assert all("filed 2025-08-08, restated earlier periods" in reason for reason in reasons)
+    original = books.read(original=True)
+    assert _figures(original, "operating_cash_flow", "quarterly")["Q2 FY2024"] == 110
+
+
+def test_a_split_is_seen_in_restated_share_counts() -> None:
+    books = Books()
+    _years(books, 2022, 2023)
+    for year, counts in {2022: (100, 98), 2023: (1010, 1000)}.items():
+        books.file(
+            "10-K", f"{year + 1}-02-10", year, "FY",
+            (SHARES, f"{year}-01-01", f"{year}-12-31", counts[0]),
+            (SHARES, f"{year - 1}-01-01", f"{year - 1}-12-31", counts[1]),
+            unit="shares",
+        )  # fmt: skip
+    books.file(
+        "10-Q", "2024-05-01", 2024, "Q1",
+        (SHARES, "2022-01-01", "2022-12-31", 1000), (SHARES, "2021-01-01", "2021-12-31", 980),
+        unit="shares",
+    )  # fmt: skip
+    (split,) = books.read().splits
+    assert (split.name, split.first_after) == ("10-for-1", date(2024, 2, 10))
+
+
+HEADINGS = """<table class="report">
+<tr><th class="tl" colspan="1" rowspan="2"><div><strong>{title}</strong></div></th>{above}</tr>
+<tr>{below}</tr>
+<tr class="re"><td class="pl"><a onclick="Show.showAR(this, 'defref_us-gaap_Revenues', window);">
+Revenue</a></td>{values}</tr></table>
+<table id="defref_us-gaap_Revenues">
+<tr><td><strong> Data Type:</strong></td><td>xbrli:monetaryItemType</td></tr></table>
+"""
+
+
+def test_names_over_columns_also_cover_the_footnote_marks() -> None:
+    page = HEADINGS.format(
+        title="Income - USD ($)<br> $ in Millions",
+        above='<th class="th" colspan="3">3 Months Ended</th><th class="th" colspan="3">'
+        "9 Months Ended</th>",
+        below=2 * '<th class="th">Sep. 30, 2026</th><th class="th" colspan="2">Sep. 30, 2025</th>',
+        values="".join(
+            f'<td class="nump">{value}</td>'
+            + ('<td class="fn"><sup>[1]</sup></td>' if mark else "")
+            for value, mark in (("$ 4", False), ("3", True), ("12", False), ("9", True))
+        ),
+    )
+    report = parse_report(page.encode(), "R2.htm")
+    assert report.columns == (
+        "3 Months Ended Sep. 30, 2026", "3 Months Ended Sep. 30, 2025",
+        "9 Months Ended Sep. 30, 2026", "9 Months Ended Sep. 30, 2025",
+    )  # fmt: skip
+    assert report.rows[0].values == (4_000_000, 3_000_000, 12_000_000, 9_000_000)
+
+
+def test_two_currencies_with_one_sign_have_their_own_scale() -> None:
+    page = HEADINGS.format(
+        title="Income<br> $ in Thousands, $ in Millions",
+        above='<th class="th" colspan="3">12 Months Ended</th>',
+        below="".join(
+            f'<th class="th"><div>Dec. 31, {year}</div><div>{currency} ($)</div></th>'
+            for year, currency in ((2025, "MXN"), (2025, "USD"), (2024, "MXN"))
+        ),
+        values="".join(f'<td class="nump">{v}</td>' for v in ("$ 943,638", "$ 52", "$ 869,220")),
+    )
+    values = parse_report(page.encode(), "R4.htm").rows[0].values
+    assert values == (943_638_000, 52_000_000, 869_220_000)
