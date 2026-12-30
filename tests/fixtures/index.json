@@ -1,0 +1,673 @@
+{
+ "recorded_on": "2026-12-30",
+ "responses": {
+  "https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/companyfacts/CIK0001045810.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/companyfacts/CIK0001046179.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/ifrs-full/ProfitLoss/USD/CY2024.json": {
+   "status": 404,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/ifrs-full/ProfitLossAttributableToOwnersOfParent/USD/CY2024.json": {
+   "status": 404,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/ifrs-full/Revenue/USD/CY2024.json": {
+   "status": 404,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/ifrs-full/RevenueFromContractsWithCustomers/USD/CY2024.json": {
+   "status": 404,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ElectricUtilityRevenue/USD/CY2024.json": {
+   "status": 404,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/GrossInvestmentIncomeOperating/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/HealthCareOrganizationRevenue/USD/CY2024.json": {
+   "status": 404,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/InterestIncomeExpenseNet/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/NetIncomeLoss/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/NetIncomeLossAvailableToCommonStockholdersBasic/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/NoninterestIncome/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OilAndGasRevenue/USD/CY2024.json": {
+   "status": 404,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ProfitLoss/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RealEstateRevenueNet/USD/CY2024.json": {
+   "status": 404,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RegulatedAndUnregulatedOperatingRevenue/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenueFromContractWithCustomerExcludingAssessedTax/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenueFromContractWithCustomerIncludingAssessedTax/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/Revenues/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/RevenuesNetOfInterestExpense/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueGoodsNet/USD/CY2024.json": {
+   "status": 404,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueNet/USD/CY2024.json": {
+   "status": 404,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/SalesRevenueServicesNet/USD/CY2024.json": {
+   "status": 404,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000064803.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000104169.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000320193-submissions-001.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000320193.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000731766.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001018724.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001045810-submissions-001.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001045810.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001046179-submissions-001.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001046179.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001067983-submissions-001.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001067983.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001326380.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2026-01-01&enddt=2026-06-30&q=%22substantial+doubt%22+tariffs&forms=10-K&locationType=any": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?keysTyped=1067983": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?keysTyped=apple": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?keysTyped=zzxqj+nonexistent": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?q=0000320193-24-000123": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?q=0000320193-25-000079": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://www.sec.gov/Archives/edgar/data/102909/000110465923016010/tv0961-gamestopcorpclassa.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/102909/000110465924020991/tv0991-gamestopcorpclassa.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1046179/000162828026025362/0001628280-26-025362-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1046179/000162828026025362/tsm-20251231_htm.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526352200/0001193125-26-352200-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526352200/56757.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526352200/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526463399/0001193125-26-463399-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526463399/60471.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526463399/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000010290926001393/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189522000946/0000921895-22-000946-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189522000946/sc13da612128005_03222022.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189523001480/0000921895-23-001480-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189523001480/sc13da712128005_06132023.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189524001394/0000921895-24-001394-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189524001394/sc13da912128005_06112024.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189525000190/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189525000971/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189526000062/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189526000106/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189526000120/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189526002474/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189526002530/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189526002607/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189526002669/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189526002679/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189526002718/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189526002783/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000092189526003336/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000108636424004581/0001086364-24-004581-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000108636424004581/us36467w1099_012624.txt": {
+   "status": 200,
+   "type": "text/plain"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000110465923016010/0001104659-23-016010-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000110465924020991/0001104659-24-020991-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000119312522042029/0001193125-22-042029-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000119312526202465/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000119312526231493/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000119312526245833/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000119312526260340/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000119312526307988/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000119380524000707/0001193805-24-000707-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000119380524000707/sc13da812128005_05242024.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000130655023006550/0001306550-23-006550-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000130655023006550/us36467w1099_020323.txt": {
+   "status": 200,
+   "type": "text/plain"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000206357125000002/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1326380/000206357126000001/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1579982/000094040026037955/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1579982/000094040026050953/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/0000320193-24-000123-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/aapl-20240928.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/0000320193-25-000079-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/FilingSummary.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/R4.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927_htm.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927_lab.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126032884/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126033928/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126034741/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126035359/form3.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126035362/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126035636/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126036226/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126037020/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126037584/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126038021/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126038022/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126038024/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126038026/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126038027/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126038028/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126038307/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126038667/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126038669/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126038672/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126038674/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126039158/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126039785/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126040126/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126040127/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126040540/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126041201/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126042149/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126043484/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126044773/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126044952/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126045775/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126046128/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126046868/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000114036126047716/form4.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/0001308179-26-000008-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a_htm.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000192109426001188/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000195004726007959/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000195004726009738/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000195004726010286/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000195004726011519/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000195004726011560/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000195824426000636/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000195917326007235/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/320193/000196922326001055/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/934639/000119312522042029/d254393dsc13ga.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=S000042977&type=NPORT-P&count=10&output=atom": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/data-research/sec-markets-data/fails-deliver-data": {
+   "status": 200,
+   "type": "text/html; charset=utf-8"
+  },
+  "https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets": {
+   "status": 200,
+   "type": "text/html; charset=utf-8"
+  },
+  "https://www.sec.gov/data-research/sec-markets-data/insider-transactions-data-sets": {
+   "status": 200,
+   "type": "text/html; charset=utf-8"
+  },
+  "https://www.sec.gov/data-research/sec-markets-data/investment-company-series-class-information": {
+   "status": 200,
+   "type": "text/html; charset=utf-8"
+  },
+  "https://www.sec.gov/files/company_tickers_exchange.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://www.sec.gov/files/company_tickers_mf.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://www.sec.gov/files/data/fails-deliver-data/cnsfails202101b.zip": {
+   "status": 200,
+   "type": "application/zip"
+  },
+  "https://www.sec.gov/files/data/fails-deliver-data/cnsfails202606b.zip": {
+   "status": 200,
+   "type": "application/zip"
+  },
+  "https://www.sec.gov/files/data/fails-deliver-data/cnsfails202607a.zip": {
+   "status": 200,
+   "type": "application/zip"
+  },
+  "https://www.sec.gov/files/data/fails-deliver-data/cnsfails202607b.zip": {
+   "status": 200,
+   "type": "application/zip"
+  },
+  "https://www.sec.gov/files/data/fails-deliver-data/cnsfails202608a.zip": {
+   "status": 200,
+   "type": "application/zip"
+  },
+  "https://www.sec.gov/files/data/fails-deliver-data/cnsfails202608b.zip": {
+   "status": 200,
+   "type": "application/zip"
+  },
+  "https://www.sec.gov/files/data/fails-deliver-data/cnsfails202609a.zip": {
+   "status": 200,
+   "type": "application/zip"
+  },
+  "https://www.sec.gov/files/data/fails-deliver-data/cnsfails202609b.zip": {
+   "status": 200,
+   "type": "application/zip"
+  },
+  "https://www.sec.gov/files/data/fails-deliver-data/cnsfails202610a.zip": {
+   "status": 200,
+   "type": "application/zip"
+  },
+  "https://www.sec.gov/files/data/fails-deliver-data/cnsfails202610b.zip": {
+   "status": 200,
+   "type": "application/zip"
+  },
+  "https://www.sec.gov/files/datastandardsinnovation/data/form-13f-data-sets/01jun2026-31aug2026_form13f.zip": {
+   "status": 200,
+   "type": "application/zip"
+  },
+  "https://www.sec.gov/files/datastandardsinnovation/data/form-13f-data-sets/01sep2026-30nov2026_form13f.zip": {
+   "status": 200,
+   "type": "application/zip"
+  },
+  "https://www.sec.gov/files/datastandardsinnovation/data/insider-transactions-data-sets/2026q3_form345.zip": {
+   "status": 200,
+   "type": "application/zip"
+  }
+ }
+}

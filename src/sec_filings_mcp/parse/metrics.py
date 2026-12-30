@@ -494,6 +494,7 @@ class Figure:
 
     value: float
     terms: tuple[Term, ...]
+    """The first one is from the report on the period itself."""
     first: Fact | None = None
     """What was first reported, when a later filing changed it."""
     mixes_restated: bool = False
@@ -507,11 +508,10 @@ class Figure:
     @property
     def basis(self) -> str:
         """The concept, or the sum of concepts, behind the value."""
-        parts: list[str] = []
+        signs: dict[str, int] = {}
         for term in self.terms:
-            part = f"{'- ' if term.sign < 0 else '+ '}{term.concept.removeprefix('us-gaap:')}"
-            if part not in parts and not (part[0] == "-" and f"+{part[1:]}" in parts):
-                parts.append(part)
+            signs.setdefault(term.concept.removeprefix("us-gaap:"), term.sign)
+        parts = (f"{'-' if sign < 0 else '+'} {concept}" for concept, sign in signs.items())
         return " ".join(parts).removeprefix("+ ")
 
 
@@ -767,8 +767,8 @@ class Financials:
                 continue
             name = concept.qualified
             terms = (
-                Term(name, history[year][-1]),
                 Term(name, history[current][-1]),
+                Term(name, history[year][-1]),
                 Term(name, history[prior][-1], -1),
             )
             return Figure(sum(term.sign * term.fact.value for term in terms), terms)

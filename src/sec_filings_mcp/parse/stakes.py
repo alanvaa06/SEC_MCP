@@ -27,6 +27,11 @@ _ITEM_4_PERCENT = re.compile(
 _EVENT = re.compile(
     r"(?P<date>[A-Z][a-z]+\s+\d{1,2},\s+\d{4}|\d{1,2}/\d{1,2}/\d{4})[\s|_-]*\(?\s*Date\s+of\s+Event"
 )
+_PERSON = re.compile(
+    r"NAMES? OF REPORTING PERSONS?[.:]?(?:\s*\|)?(?:\s*(?:S\.S\.|I\.R\.S\.)[^\n|]*)?\s*"
+    r"(?P<name>[A-Z][^\n|]{2,80})",
+    re.I,
+)
 _CUSIP = re.compile(r"\b(?=[0-9A-Z]*\d)[0-9A-Z]{6}[ -]?[0-9A-Z]{2}[ -]?\d\b")
 
 
@@ -95,6 +100,12 @@ def parse_stake_text(text: str) -> tuple[Owner, ...]:
         shares = _number(amount["number"]) if amount else None
         owners.append(Owner("", shares, _number(item["number"])))
     return tuple(owners)
+
+
+def person_in(text: str) -> str:
+    """Find the first reporting person named on an older schedule's cover pages."""
+    found = _PERSON.search(text)
+    return found["name"].strip() if found else ""
 
 
 def event_in(text: str) -> date | None:

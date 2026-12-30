@@ -1,5 +1,6 @@
 """Financial data from XBRL: metrics, concept histories, statements and breakdowns."""
 
+import re
 from collections.abc import Sequence
 from datetime import date
 from typing import Annotated, Any, Literal
@@ -41,9 +42,14 @@ toolset = Toolset()
 
 _GROUPS = ("key", "income", "balance", "cash_flow", "industry", "ratios", "all")
 _STANDARD = frozenset({"us-gaap", "ifrs-full", "dei", "srt", "invest", "ecd", "ffd", "country"})
-_STATEMENTS: tuple[StatementName, ...] = (
-    "income", "balance", "cash_flow", "comprehensive_income", "equity",
-)  # fmt: skip
+_STATEMENTS: dict[StatementName, tuple[set[str], ...]] = {
+    "income": ({"income"}, {"operations"}, {"earnings"}, {"profit", "and", "loss"}),
+    "balance": ({"balance"}, {"financial", "position"}),
+    "cash_flow": ({"cash", "flow"}, {"cash", "flows"}),
+    "comprehensive_income": ({"comprehensive", "income"},),
+    "equity": ({"equity"}, {"shareholders", "equity"}, {"stockholders", "equity"}),
+}
+_FILLER = {"statement", "statements", "sheet", "sheets", "consolidated", "of", "the", "s"}
 
 
 class FinancialsResult(Output):
@@ -563,19 +569,24 @@ def _own_concepts(content: Report) -> list[str]:
     return sorted(names)
 
 
+def _statement_name(text: str) -> StatementName | None:
+    """Recognize a statement by the names people use, such as "balance sheet"."""
+    words = set(re.findall(r"[a-z]+", text.lower())) - _FILLER
+    return next((name for name, known in _STATEMENTS.items() if words in known), None)
+
+
 def _choose_report(entries: Sequence[ReportEntry], wanted: str) -> ReportEntry:
     text = wanted.strip()
-    for name in _STATEMENTS:
-        if text.lower().replace(" ", "_") == name:
-            if found := find_statement(entries, name):
-                return found
-            statements = "; ".join(
-                f"{e.number} {e.title}" for e in entries if e.category == "statement"
-            )
-            raise NotFoundError(
-                f"This filing has no {name} statement under that name. Its statements are: "
-                f"{statements or 'none'}. Pass a number, or report='list' for the notes too."
-            )
+    if name := _statement_name(text):
+        if found := find_statement(entries, name):
+            return found
+        statements = "; ".join(
+            f"{e.number} {e.title}" for e in entries if e.category == "statement"
+        )
+        raise NotFoundError(
+            f"This filing has no {name} statement under that name. Its statements are: "
+            f"{statements or 'none'}. Pass a number, or report='list' for the notes too."
+        )
     if text.isdigit():
         matches = [entry for entry in entries if entry.number == int(text)]
     else:

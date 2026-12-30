@@ -23,6 +23,7 @@ from sec_filings_mcp.parse.stakes import (
     event_in,
     parse_stake,
     parse_stake_text,
+    person_in,
 )
 from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.sec.client import FOREVER, SecClient
@@ -87,10 +88,13 @@ class Ownership:
         text = (await self._filings.read(opened, opened.index.primary)).text
         subject = next((p for p in opened.index.parties if "subject" in p.role.lower()), None)
         filer = next((p for p in opened.index.parties if "filed" in p.role.lower()), None)
+        if filer and subject and filer.cik == subject.cik:
+            # Companies file for their executives: the name is only on the cover.
+            filer = None
+        name = filer.name if filer else person_in(text)
         owners = parse_stake_text(text) or (Owner("", None, None),)
         largest = max(owners, key=lambda o: (o.percent or 0, o.shares or 0))
-        if filer:
-            owners = tuple(replace(o, name=filer.name) if o is largest else o for o in owners)
+        owners = tuple(replace(o, name=name) if o is largest else o for o in owners)
         return Stake(
             issuer_cik=subject.cik if subject else "",
             issuer=subject.name if subject else "",

@@ -1,6 +1,8 @@
 """Insiders and large owners."""
 
+import re
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
 from fastmcp import Context
@@ -349,18 +351,47 @@ async def get_large_owners(
     )
 
 
+@dataclass
+class _Position:
+    """An owner's stake in one security: its last report, and every name it reported under."""
+
+    filing: Filing
+    stake: Stake
+    names: set[frozenset[str]]
+    cusip: str
+
+    def covers(self, stake: Stake, names: set[frozenset[str]], *, by_issuer: bool) -> bool:
+        """Tell whether an older report is about this same position."""
+        if self.cusip and stake.cusip and self.cusip != stake.cusip:
+            return False
+        if by_issuer:
+            return self.stake.issuer_cik == stake.issuer_cik
+        # Only the main owner counts: a member that left a group does not speak for the others.
+        same_filer = bool(stake.filer_cik) and self.stake.filer_cik == stake.filer_cik
+        return same_filer or bool(names & self.names)
+
+
 def _last_of_each(
     stakes: Iterable[tuple[Filing, Stake]], *, by_issuer: bool
 ) -> list[tuple[Filing, Stake]]:
-    newest: dict[tuple[str, str], tuple[Filing, Stake]] = {}
+    """Keep the last report on each position. Reports come newest first."""
+    positions: list[_Position] = []
     for filing, stake in stakes:
-        who = stake.issuer_cik if by_issuer else stake.filer_cik
-        newest.setdefault((who, stake.cusip), (filing, stake))
-    return sorted(
-        newest.values(),
-        key=lambda item: (item[1].main.percent or 0) if item[1].main else 0,
-        reverse=True,
-    )
+        main = {_words(stake.main.name)} if stake.main and stake.main.name else set()
+        names = {_words(owner.name) for owner in stake.owners if owner.name}
+        known = next((p for p in positions if p.covers(stake, main, by_issuer=by_issuer)), None)
+        if known:
+            known.names |= names
+            known.cusip = known.cusip or stake.cusip
+        else:
+            positions.append(_Position(filing, stake, names, stake.cusip))
+    positions.sort(key=lambda p: (p.stake.main.percent or 0) if p.stake.main else 0, reverse=True)
+    return [(position.filing, position.stake) for position in positions]
+
+
+def _words(name: str) -> frozenset[str]:
+    """Compare names whatever the order: COHEN RYAN is Ryan Cohen."""
+    return frozenset(re.findall(r"[A-Z0-9]+", name.upper()))
 
 
 def _stake_row(filing: Filing, stake: Stake, *, held: bool) -> dict[str, Any]:

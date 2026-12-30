@@ -1,0 +1,111 @@
+"""The tool calls the tests make: `tests.record` saves what the SEC answers to each."""
+
+from typing import Any
+
+APPLE_2025 = "0000320193-25-000079"
+APPLE_2024 = "0000320193-24-000123"
+
+SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
+    "find_apple": ("find_company", {"query": "apple"}),
+    "find_by_cik": ("find_company", {"query": "1067983"}),
+    "find_nothing": ("find_company", {"query": "zzxqj nonexistent"}),
+    "annual_reports": ("list_filings", {"company": "AAPL", "forms": ["10-K"], "limit": 3}),
+    "earnings_releases": ("list_filings", {"company": "AAPL", "items": ["2.02"], "limit": 2}),
+    "search": (
+        "search_filings",
+        {
+            "query": '"substantial doubt" tariffs',
+            "forms": ["10-K"],
+            "filed_from": "2026-01-01",
+            "filed_to": "2026-06-30",
+            "limit": 5,
+        },
+    ),
+    "filing": ("get_filing", {"filing": APPLE_2025}),
+    "risk_factors": ("read_filing", {"filing": APPLE_2025, "section": "1A", "max_chars": 4000}),
+    "passages": ("search_in_filing", {"filing": APPLE_2025, "query": "tariffs", "limit": 3}),
+    "what_changed": (
+        "compare_filings",
+        {"baseline": APPLE_2024, "filing": APPLE_2025, "section": "1A", "limit": 10},
+    ),
+    "annual": ("get_financials", {"company": "AAPL", "periods": 3, "as_of": "2025-12-31"}),
+    "quarterly": (
+        "get_financials",
+        {"company": "AAPL", "frequency": "quarterly", "periods": 5, "as_of": "2025-12-31"},
+    ),
+    "trailing": (
+        "get_financials",
+        {"company": "AAPL", "frequency": "ttm", "periods": 1, "as_of": "2025-08-31"},
+    ),
+    "before_restated": (
+        "get_financials",
+        {"company": "NVDA", "periods": 2, "as_of": "2024-03-31"},
+    ),
+    "split_adjusted": ("get_financials", {"company": "NVDA", "periods": 3, "as_of": "2025-03-31"}),
+    "foreign": ("get_financials", {"company": "TSM", "periods": 2}),
+    "concept": (
+        "get_concept_history",
+        {
+            "company": "AAPL",
+            "concept": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "span": "year",
+            "limit": 5,
+        },
+    ),
+    "statement": ("get_statement", {"filing": APPLE_2025, "report": "income statement"}),
+    "segments": ("get_breakdown", {"filing": APPLE_2025}),
+    "revenue_by_product": (
+        "get_breakdown",
+        {
+            "filing": APPLE_2025,
+            "axis": "ProductOrServiceAxis",
+            "concept": "RevenueFromContractWithCustomerExcludingAssessedTax",
+        },
+    ),
+    "screen": (
+        "screen_companies",
+        {
+            "metrics": ["revenue", "net_income"],
+            "period": "2024",
+            "sort_by": "revenue",
+            "limit": 5,
+        },
+    ),
+    "insider_trades": (
+        "get_insider_activity",
+        {"company": "AAPL", "filed_from": "2026-08-01", "filed_to": "2026-12-15"},
+    ),
+    "all_insider_transactions": (
+        "get_insider_activity",
+        {
+            "company": "AAPL",
+            "show": "all_transactions",
+            "filed_from": "2026-08-01",
+            "filed_to": "2026-12-15",
+        },
+    ),
+    "planned_sales": (
+        "get_insider_activity",
+        {
+            "company": "AAPL",
+            "show": "planned_sales",
+            "filed_from": "2026-08-01",
+            "filed_to": "2026-12-15",
+        },
+    ),
+    "large_owners": ("get_large_owners", {"company": "GME"}),
+    "berkshire": ("get_13f_portfolio", {"manager": "1067983", "quarter": "2026Q3", "limit": 10}),
+    "berkshire_changes": (
+        "get_13f_portfolio",
+        {"manager": "1067983", "quarter": "2026Q3", "view": "changes", "limit": 10},
+    ),
+    "apple_holders": ("get_13f_holders", {"security": "AAPL", "quarter": "2026Q3", "limit": 5}),
+    "fund": ("get_fund_holdings", {"fund": "ARKK", "limit": 10}),
+    "fund_changes": ("get_fund_holdings", {"fund": "ARKK", "view": "changes", "limit": 10}),
+    "pay": ("get_executive_pay", {"company": "AAPL"}),
+    "insider_ranking": ("rank_insider_trades", {"quarter": "2026Q3", "limit": 5}),
+    "fails": (
+        "get_fails_to_deliver",
+        {"security": "GME", "settled_from": "2021-01-16", "settled_to": "2021-01-31"},
+    ),
+}
