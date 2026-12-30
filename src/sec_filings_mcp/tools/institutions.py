@@ -28,7 +28,7 @@ from sec_filings_mcp.tools.arguments import (
 from sec_filings_mcp.tools.output import CompanyRef, Output, Page, Table, paginate, table
 from sec_filings_mcp.tools.registry import Toolset, services
 
-toolset = Toolset("institutions")
+toolset = Toolset()
 
 _LIMITS = (
     "13F covers long positions in US-listed shares and options over them: no shorts, cash, bonds "

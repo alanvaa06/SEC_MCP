@@ -17,7 +17,7 @@ from sec_filings_mcp.tools.arguments import AsOfArg, OffsetArg
 from sec_filings_mcp.tools.output import Output, Page, Table, paginate, source_url, table
 from sec_filings_mcp.tools.registry import Toolset, services
 
-toolset = Toolset("funds")
+toolset = Toolset()
 
 _EXPOSURES = 6
 _NAME_CHARS = 60

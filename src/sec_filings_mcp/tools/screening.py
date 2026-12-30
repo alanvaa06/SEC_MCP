@@ -17,7 +17,7 @@ from sec_filings_mcp.tools.arguments import OffsetArg
 from sec_filings_mcp.tools.output import Output, Page, Table, paginate, table
 from sec_filings_mcp.tools.registry import Toolset, services
 
-toolset = Toolset("screening")
+toolset = Toolset()
 
 _CONCEPT = re.compile(r"(?:[a-z-]+:)?[A-Z][A-Za-z0-9]+")
 _ANNUAL_REPORTS_ARE_IN = 4

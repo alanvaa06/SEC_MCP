@@ -35,7 +35,7 @@ from sec_filings_mcp.tools.output import (
 )
 from sec_filings_mcp.tools.registry import Toolset, services
 
-toolset = Toolset("filings")
+toolset = Toolset()
 
 FormsArg = Annotated[
     list[str] | None,

@@ -16,7 +16,7 @@ from sec_filings_mcp.tools.arguments import OffsetArg, QuarterArg, SecurityArg, 
 from sec_filings_mcp.tools.output import Output, Page, Table, paginate, table
 from sec_filings_mcp.tools.registry import Toolset, services
 
-toolset = Toolset("market")
+toolset = Toolset()
 
 _USUAL_WINDOW = timedelta(days=60)
 _LONGEST_WINDOW = timedelta(days=366)

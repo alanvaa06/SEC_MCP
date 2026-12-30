@@ -25,10 +25,9 @@ def services(context: Context) -> Services:
 
 
 class Toolset:
-    """A group of tools that can be switched on or off together."""
+    """A group of tools defined in one module."""
 
-    def __init__(self, name: str) -> None:
-        self.name = name
+    def __init__(self) -> None:
         self._tools: list[tuple[str, Callable[..., Awaitable[BaseModel]]]] = []
 
     def tool(self, title: str) -> Callable[[F], F]:
@@ -40,7 +39,7 @@ class Toolset:
 
         return add
 
-    def register(self, server: FastMCP[Any]) -> None:
+    def register(self, server: FastMCP[Any], tag: str) -> None:
         """Put every tool of the set on a server."""
         for title, function in self._tools:
             result: type[BaseModel] = get_type_hints(function)["return"]
@@ -48,7 +47,7 @@ class Toolset:
                 _explaining_errors(function),
                 title=title,
                 annotations=READS_THE_SEC,
-                tags={self.name},
+                tags={tag},
                 output_schema=_compact(result.model_json_schema(mode="validation")),
             )
 

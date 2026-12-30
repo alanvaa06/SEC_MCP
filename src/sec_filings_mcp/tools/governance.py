@@ -12,7 +12,7 @@ from sec_filings_mcp.tools.arguments import AsOfArg, CompanyArg
 from sec_filings_mcp.tools.output import CompanyRef, FilingSource, Output, Table, table
 from sec_filings_mcp.tools.registry import Toolset, services
 
-toolset = Toolset("governance")
+toolset = Toolset()
 
 _FULL_TOTALS_SINCE = 2006
 _LEAST_LIKELY_TOTAL = 20_000

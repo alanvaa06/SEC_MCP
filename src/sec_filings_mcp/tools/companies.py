@@ -12,7 +12,7 @@ from sec_filings_mcp.parse.submissions import FilerHistory, Filing
 from sec_filings_mcp.tools.output import Output, Table, table
 from sec_filings_mcp.tools.registry import Toolset, services
 
-toolset = Toolset("companies")
+toolset = Toolset()
 
 _PERIODIC = ("10-K", "10-Q", "8-K", "20-F", "40-F", "6-K", "DEF 14A", "S-1", "13F-HR", "NPORT-P")
 

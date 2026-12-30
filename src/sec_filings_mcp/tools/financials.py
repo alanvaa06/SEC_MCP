@@ -37,7 +37,7 @@ from sec_filings_mcp.tools.output import (
 )
 from sec_filings_mcp.tools.registry import Toolset, services
 
-toolset = Toolset("financials")
+toolset = Toolset()
 
 _GROUPS = ("key", "income", "balance", "cash_flow", "industry", "ratios", "all")
 _STANDARD = frozenset({"us-gaap", "ifrs-full", "dei", "srt", "invest", "ecd", "ffd", "country"})

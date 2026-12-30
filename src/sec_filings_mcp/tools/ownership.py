@@ -14,7 +14,7 @@ from sec_filings_mcp.tools.arguments import CompanyArg, FiledFromArg, FiledToArg
 from sec_filings_mcp.tools.output import CompanyRef, Output, Page, Table, paginate, table
 from sec_filings_mcp.tools.registry import Toolset, services
 
-toolset = Toolset("ownership")
+toolset = Toolset()
 
 _MARKET = ("P", "S")
 _PURPOSE_CHARS = 300
