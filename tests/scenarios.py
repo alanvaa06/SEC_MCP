@@ -26,6 +26,16 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "current_report": ("get_filing", {"filing": "0000320193-26-000024"}),
     "report_from_1996": ("get_filing", {"filing": "0000320193-96-000023"}),
     "risk_factors": ("read_filing", {"filing": APPLE_2025, "section": "1A", "max_chars": 4000}),
+    "latest_annual_report": ("get_filing", {"filing": "AAPL 10-K"}),
+    "exhibit": (
+        "read_filing",
+        {"filing": "0000320193-26-000024", "document": "EX-99.1", "max_chars": 3000},
+    ),
+    "structured_form": ("read_filing", {"filing": "0001959173-26-007235", "max_chars": 3000}),
+    "search_by_item": (
+        "search_filings",
+        {"items": ["4.02"], "filed_from": "2026-06-01", "filed_to": "2026-06-30", "limit": 5},
+    ),
     "passages": ("search_in_filing", {"filing": APPLE_2025, "query": "tariffs", "limit": 3}),
     "what_changed": (
         "compare_filings",
@@ -46,6 +56,11 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     ),
     "split_adjusted": ("get_financials", {"company": "NVDA", "periods": 3, "as_of": "2025-03-31"}),
     "foreign": ("get_financials", {"company": "TSM", "periods": 2}),
+    "bank": (
+        "get_financials",
+        {"company": "OVLY", "metrics": ["key", "industry", "ratios"], "periods": 2},
+    ),
+    "concepts_by_words": ("get_concept_history", {"company": "AAPL", "concept": "inventory"}),
     "concept": (
         "get_concept_history",
         {
@@ -74,6 +89,18 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
             "period": "2024",
             "sort_by": "revenue",
             "limit": 5,
+        },
+    ),
+    "screen_of_a_fourth_quarter": (
+        "screen_companies",
+        {"metrics": ["revenue", "eps_diluted"], "period": "2024Q4", "limit": 5},
+    ),
+    "peers": (
+        "screen_companies",
+        {
+            "metrics": ["operating_cash_flow", "net_margin", "us-gaap:InventoryNet"],
+            "period": "2025Q3",
+            "companies": ["AAPL", "NVDA"],
         },
     ),
     "insider_trades": (
@@ -111,6 +138,7 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "apple_holders": ("get_13f_holders", {"security": "AAPL", "quarter": "2026Q3", "limit": 5}),
     "fund": ("get_fund_holdings", {"fund": "ARKK", "limit": 10}),
     "fund_changes": ("get_fund_holdings", {"fund": "ARKK", "view": "changes", "limit": 10}),
+    "leveraged_fund": ("get_fund_holdings", {"fund": "TQQQ", "limit": 5}),
     "pay": ("get_executive_pay", {"company": "AAPL"}),
     "insider_ranking": ("rank_insider_trades", {"quarter": "2026Q3", "limit": 5}),
     "fails": (

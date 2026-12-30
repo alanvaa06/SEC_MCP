@@ -107,3 +107,29 @@ async def test_compare_filings(call: Call) -> None:
     assert result["similarity"] == 0.921
     assert {row["kind"] for row in records(result["changes"])} >= {"added"}
     assert result["baseline"]["filed"] < result["filing"]["filed"]
+
+
+async def test_company_and_form_stand_for_the_latest_filing(call: Call) -> None:
+    result = await call("latest_annual_report")
+    assert result["filing"]["accession"] == "0000320193-26-000026"
+    assert result["filing"]["period"] == "2026-09-26"
+
+
+async def test_read_an_exhibit(call: Call) -> None:
+    result = await call("exhibit")
+    assert result["document"] == "EX-99.1 a8-kex991q4202609262026.htm"
+    assert result["text"].startswith("Exhibit 99.1\nApple reports fourth quarter results\n")
+
+
+async def test_a_form_filed_as_data_reads_as_an_outline(call: Call) -> None:
+    text = (await call("structured_form"))["text"]
+    assert "    issuerName: Apple Inc.\n" in text
+    assert "    noOfUnitsSold: 218078\n" in text
+
+
+async def test_search_by_item_without_words(call: Call) -> None:
+    result = await call("search_by_item")
+    rows = records(result["results"])
+    assert len(rows) == 5
+    assert all("4.02" in row["items"].split(",") for row in rows)
+    assert result["item_names"]["4.02"].startswith("Non-Reliance")

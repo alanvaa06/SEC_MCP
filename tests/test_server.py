@@ -17,7 +17,7 @@ from sec_filings_mcp.auth import SharedToken
 from sec_filings_mcp.config import Settings
 from sec_filings_mcp.server import TOOLSETS, build_server
 from tests.replay import Recordings
-from tests.scenarios import SCENARIOS
+from tests.scenarios import APPLE_2025, SCENARIOS
 
 TOOLS = {
     "find_company", "list_filings", "search_filings", "get_filing", "read_filing",
@@ -90,6 +90,34 @@ async def test_prompts(client: Client[Any]) -> None:
             "list_filings",
             {"company": "AAPL", "filed_from": "2025-02-01", "filed_to": "2025-01-01"},
             "filed_from",
+        ),
+        ("get_filing", {"filing": "AAPL 20-F"}, "list_filings"),
+        ("read_filing", {"filing": APPLE_2025, "document": "EX-77"}, "EX-21.1"),
+        ("read_filing", {"filing": APPLE_2025, "offset": 9_999_999}, "past the end"),
+        ("search_filings", {"items": ["9.99"]}, "8.01 Other Events"),
+        ("search_filings", {"query": "x", "offset": 9_999, "limit": 20}, "Narrow the dates"),
+        ("search_filings", {"query": "x", "filed_to": "1999-01-01"}, "list_filings"),
+        ("get_financials", {"company": "AAPL", "metrics": ["zebra"]}, "free_cash_flow"),
+        ("get_financials", {"company": "AAPL", "as_of": "2005-01-01"}, "2005-01-01"),
+        ("get_concept_history", {"company": "AAPL", "concept": "zebra"}, "get_statement"),
+        (
+            "get_concept_history",
+            {"company": "AAPL", "concept": "InventoryNet", "unit": "EUR"},
+            "USD",
+        ),
+        ("get_statement", {"filing": APPLE_2025, "report": "zebra"}, "report='list'"),
+        ("get_statement", {"filing": APPLE_2025, "report": "details"}, "Pass a number"),
+        ("get_breakdown", {"filing": APPLE_2025, "axis": "zebra"}, "srt:ProductOrServiceAxis"),
+        (
+            "get_breakdown",
+            {"filing": APPLE_2025, "axis": "product", "concept": "Assets"},
+            "CostOfGoodsAndServicesSold",
+        ),
+        ("rank_insider_trades", {"quarter": "2001Q1"}, "get_insider_activity"),
+        (
+            "get_fails_to_deliver",
+            {"security": "GME", "settled_from": "2001-01-01", "settled_to": "2001-02-01"},
+            "from 2004-",
         ),
     ],
 )

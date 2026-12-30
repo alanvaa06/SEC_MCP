@@ -1,6 +1,10 @@
 """Figures from XBRL, checked against the filings they come from."""
 
+from typing import Any
+
 import pytest
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
 
 from tests.conftest import Call
 from tests.helpers import record, records
@@ -145,3 +149,47 @@ async def test_screen_companies(call: Call) -> None:
     apple = record(result["companies"], ticker="AAPL")
     assert (apple["revenue"], apple["net_income"]) == (391_035_000_000, 93_736_000_000)
     assert apple["end"] == "2024-09-28"
+
+
+async def test_a_bank_has_lines_and_ratios_of_its_own(call: Call) -> None:
+    result = await call("bank")
+    values = result["values"]
+    assert record(values, metric="deposits")["FY2025"] == 1_792_962_000
+    assert record(values, metric="revenue")["FY2025"] == 74_615_000 + 7_114_000
+    assert record(values, metric="return_on_assets")["FY2025"] == 0.0118
+    assert result["concepts"]["revenue"] == "InterestIncomeExpenseNet + NoninterestIncome"
+
+
+async def test_words_find_concepts(call: Call) -> None:
+    result = await call("concepts_by_words")
+    assert result["matches"]["rows"][0][0] == "us-gaap:InventoryNet"
+    assert "values" not in result
+
+
+async def test_a_screen_computes_fourth_quarters(call: Call) -> None:
+    """Amazon's release of 2025-02-06: fourth-quarter net sales of $187.8 billion."""
+    result = await call("screen_of_a_fourth_quarter")
+    rows = records(result["companies"])
+    assert [row["ticker"] for row in rows] == ["AMZN", "WMT", "AAPL", "UNH", "CVS"]
+    amazon, apple = rows[0], rows[2]
+    assert (amazon["revenue"], amazon["computed"]) == (187_792_000_000, "revenue")
+    assert (apple["revenue"], apple["computed"]) == (124_300_000_000, "")
+    assert amazon["eps_diluted"] is None
+    assert any("`computed`" in warning for warning in result["warnings"])
+
+
+async def test_peers_have_quarters_reported_only_since_the_start_of_the_year(call: Call) -> None:
+    """The cash flow of a quarter: 111,482 in fiscal 2025 less 81,754 by June, for Apple."""
+    result = await call("peers")
+    apple = record(result["companies"], ticker="AAPL")
+    assert apple["operating_cash_flow"] == 29_728_000_000
+    assert apple["us-gaap:InventoryNet"] == 5_718_000_000
+    assert apple["end"] == "2025-09-27"
+    assert "operating_cash_flow" in apple["computed"]
+
+
+async def test_a_ranking_that_would_mislead_is_refused(client: Client[Any]) -> None:
+    with pytest.raises(ToolError, match="name up to 40 `companies`"):
+        await client.call_tool(
+            "screen_companies", {"metrics": ["free_cash_flow"], "period": "2025Q3"}
+        )

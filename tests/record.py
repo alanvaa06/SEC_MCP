@@ -40,9 +40,9 @@ from tests.scenarios import PAY_TABLES, SCENARIOS
 
 LARGEST_COMPANIES = 400
 """The SEC lists companies by market value: the first ones stay."""
-FUNDS = {"ARKK", "SPY", "VOO", "VFIAX"}
-TICKERS = {"AAPL", "GME", "NVDA", "BRK-B", "BRKB", "TSM", "JEF", "SPG", "KOD", "AMRZ"}
-FUND_COMPANIES = (b"ARK ETF Trust", b"SPDR S&P 500")
+FUNDS = {"ARKK", "SPY", "VOO", "VFIAX", "TQQQ"}
+TICKERS = {"AAPL", "GME", "NVDA", "BRK-B", "BRKB", "TSM", "JEF", "SPG", "KOD", "AMRZ", "OVLY"}
+FUND_COMPANIES = (b"ARK ETF Trust", b"SPDR S&P 500", b"ProShares UltraPro QQQ")
 CUSIPS = {"037833100", "36467W109"}
 BERKSHIRE = "0001067983"
 HOLDERS = 40
@@ -100,7 +100,7 @@ def trim(url: str, body: bytes) -> bytes:
         data = json.loads(body)
         data["data"] = sorted(data["data"], key=lambda row: -abs(row["val"]))[:LARGEST_COMPANIES]
         return json.dumps(data).encode()
-    if name.startswith("investment-company-series-class"):
+    if name.startswith("investment-company-series-class") and name.endswith(".csv"):
         header, *rows = body.splitlines(keepends=True)
         return header + b"".join(row for row in rows if any(f in row for f in FUND_COMPANIES))
     if name.endswith(".zip"):

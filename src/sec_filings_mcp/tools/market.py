@@ -1,7 +1,8 @@
 """Data about the whole market, from the SEC's bulk files."""
 
-from collections.abc import Mapping
-from datetime import UTC, date, datetime, timedelta
+import asyncio
+from collections.abc import Awaitable, Mapping
+from datetime import date, timedelta
 from typing import Annotated, Any, Literal
 
 from fastmcp import Context
@@ -19,6 +20,8 @@ from sec_filings_mcp.tools.registry import Toolset, services
 toolset = Toolset()
 
 _USUAL_WINDOW = timedelta(days=60)
+_HALF_MONTH = timedelta(days=14)
+"""What a file on fails to deliver covers."""
 _LONGEST_WINDOW = timedelta(days=366)
 
 
@@ -48,6 +51,7 @@ class FailsToDeliver(Output):
     peak: Table
     published_through: date
     page: Page
+    warnings: list[str] = Field(default_factory=list)
 
 
 @toolset.tool("Insider buying and selling across the market")
@@ -144,21 +148,25 @@ async def get_fails_to_deliver(
     short sales, so alone they do not prove short selling. Windows of up to a year.
     """
     tools = services(context)
-    newest = (await tools.bulk.datasets(FAILS))[0].last
+    files = await tools.bulk.datasets(FAILS)
+    oldest, newest = files[-1].first, files[0].last
     last = min(settled_to or newest, newest)
-    first = settled_from or last - _USUAL_WINDOW
+    first = max(settled_from or last - _USUAL_WINDOW, oldest)
     if first > last:
         raise InvalidInputError(
-            f"Nothing to show from {first} to {last}: the SEC has published through {newest}."
+            f"Nothing to show for those dates: the SEC has published from {oldest} to {newest}."
         )
     if last - first > _LONGEST_WINDOW:
         raise InvalidInputError("Ask for a year at most: move `settled_from` or `settled_to`.")
-    cusip = await tools.bulk.cusip(security, min(last, datetime.now(UTC).date()))
+    cusip, cusip_before = await asyncio.gather(
+        tools.bulk.cusip(security, last),
+        _cusip_or_none(tools.bulk.cusip(security, min(first + _HALF_MONTH, last))),
+    )
     fails = await tools.bulk.fails({cusip}, first, last)
     if not fails:
         raise NotFoundError(
-            f"No fails to deliver of {security} (CUSIP {cusip}) from {first} to {last}. That is "
-            "good news for its settlement, or the CUSIP was another one then."
+            f"No fails to deliver of {security} (CUSIP {cusip}) from {first} to {last}: either all "
+            "trades settled on time, or it had another CUSIP then, which you can pass."
         )
     shown, page = paginate(fails[::-1], offset, limit)
     columns = ("date", "shares", "price", "value")
@@ -170,7 +178,20 @@ async def get_fails_to_deliver(
         peak=table(columns, [_fail_row(max(fails, key=lambda fail: fail.shares))]),
         published_through=newest,
         page=page,
+        warnings=[
+            f"By {first} {security} had another CUSIP, {cusip_before}: pass it to see the days "
+            "before the change."
+        ]
+        if cusip_before not in {cusip, None}
+        else [],
     )
+
+
+async def _cusip_or_none(finding: Awaitable[str]) -> str | None:
+    try:
+        return await finding
+    except NotFoundError:
+        return None
 
 
 def _fail_row(fail: Fail) -> dict[str, Any]:

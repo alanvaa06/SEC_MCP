@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date
+from textwrap import shorten
 from typing import Annotated, Literal
 
 from fastmcp import Context
@@ -533,7 +534,7 @@ def _item_codes(items: list[str] | None) -> tuple[str, ...]:
     if unknown := [code for code in codes if code not in CURRENT_REPORT]:
         raise InvalidInputError(
             f"Unknown 8-K Item {', '.join(unknown)}. Codes: "
-            + "; ".join(f"{code} {name}" for code, name in CURRENT_REPORT.items() if code < "6")
+            + "; ".join(f"{code} {name}" for code, name in CURRENT_REPORT.items())
         )
     return codes
 
@@ -583,7 +584,8 @@ def _choose_section(content: ReadableDocument, wanted: str, filing: OpenFiling) 
             options = ", ".join(f"{s.id} ({names.get(s.id) or s.title})" for s in matches[:8])
             raise InvalidInputError(f"Section {wanted!r} could be: {options}. Pass its id.")
     available = ", ".join(
-        f"{s.id} ({names.get(s.id) or s.title})"[:60] for s in content.sections[:40]
+        f"{s.id} ({shorten(names.get(s.id) or s.title, 50, placeholder=' [...]')})"
+        for s in content.sections[:40]
     )
     raise NotFoundError(
         f"No section {wanted!r} in {filing.index.form} {filing.accession}. It has: {available}."

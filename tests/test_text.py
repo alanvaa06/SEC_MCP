@@ -27,6 +27,13 @@ def test_only_visible_text_is_kept() -> None:
     assert render(page).text == "Net sales rose.\na\nb"
 
 
+def test_the_header_edgar_adds_is_not_part_of_the_document() -> None:
+    page = (
+        b"<DOCUMENT>\n<TYPE>EX-99.1\n<SEQUENCE>2\n<FILENAME>a.htm\n<TEXT>\n<html><p>Hi</p></html>"
+    )
+    assert render(page).text == "Hi"
+
+
 @pytest.mark.parametrize("encoding", ["utf-8", "windows-1252"])
 def test_quotes_survive_whatever_the_encoding(encoding: str) -> None:
     page = "<p>Registrant\u2019s \u201cmoat\u201d</p>".encode(encoding)

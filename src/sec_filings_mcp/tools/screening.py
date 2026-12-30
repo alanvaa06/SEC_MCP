@@ -9,10 +9,10 @@ from typing import Annotated, Any, Literal
 from fastmcp import Context
 from pydantic import Field
 
-from sec_filings_mcp.edgar.screening import Observation
+from sec_filings_mcp.edgar.screening import Observation, ingredients
 from sec_filings_mcp.edgar.services import Services
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
-from sec_filings_mcp.parse.metrics import BY_NAME, RATIOS
+from sec_filings_mcp.parse.metrics import BY_NAME, METRICS, RATIOS
 from sec_filings_mcp.tools.arguments import OffsetArg
 from sec_filings_mcp.tools.output import Output, Page, Table, paginate, table
 from sec_filings_mcp.tools.registry import Toolset, services
@@ -22,6 +22,18 @@ toolset = Toolset()
 _CONCEPT = re.compile(r"(?:[a-z-]+:)?[A-Z][A-Za-z0-9]+")
 _ANNUAL_REPORTS_ARE_IN = 4
 """By April most companies have filed their report for the year before."""
+
+_COMPUTED = (
+    "`computed` names figures that no filing states for the quarter alone: they are the year to "
+    "date less what came before it. A restatement in between can distort them. Per-share figures "
+    "cannot be derived like that and stay null."
+)
+_FROM_THE_START_OF_THE_YEAR = {
+    name
+    for metric in METRICS
+    if metric.group == "cash_flow"
+    for name in (metric.name, *(f"us-gaap:{concept}" for concept in metric.concepts))
+}
 
 Values = Mapping[str, Mapping[str, Observation]]
 
@@ -101,12 +113,22 @@ async def screen_companies(
     key = _known(sort_by) if sort_by else names[0]
     every = list(dict.fromkeys([*names, *(name for name, _, _ in limits), key]))
     period = period or _last_reported_year()
-    peers, industry, (values, entity_names) = await asyncio.gather(
+    partial = [] if companies else _partly_reported(every, period)
+    if not period.endswith("Q1") and {key, *(name for name, _, _ in limits)} & set(partial):
+        raise InvalidInputError(
+            f"Companies report {', '.join(partial)} from the start of their fiscal year, so few "
+            f"state {period} by itself and a ranking of all of them would mislead. Pass a year, "
+            "or name up to 40 `companies`: for those the quarter is computed."
+        )
+    peers, industry = await asyncio.gather(
         asyncio.gather(*(tools.companies.resolve(company) for company in companies)),
         tools.screener.in_industry(sic) if sic else _nothing(),
-        tools.screener.values(every, period, currency),
     )
-    entity_names |= {peer.cik: peer.name for peer in peers}
+    if peers:
+        entity_names = {peer.cik: peer.name for peer in peers}
+        values = await tools.screener.values_of(entity_names, every, period, currency)
+    else:
+        values, entity_names = await tools.screener.values(every, period, currency)
     if not any(values[name] for name in every):
         raise NotFoundError(
             f"No company reports {', '.join(every)} in {currency} for {period}. Check the period; "
@@ -128,16 +150,44 @@ async def screen_companies(
         period=period,
         currency=currency,
         companies=table(
-            ("company", "ticker", "cik", *every, "end", "industry", "accession", "filed"), rows
+            (
+                "company",
+                "ticker",
+                "cik",
+                *every,
+                "end",
+                "computed",
+                "industry",
+                "accession",
+                "filed",
+            ),
+            rows,
         ),
         concepts={name: _sources(values[name]) for name in every},
         page=page,
         warnings=[
             "Figures are as tagged by each company, mistakes included: check an outlier in its "
             "filing.",
+            *([_only_first_quarters(partial, values)] if partial else []),
+            *([_COMPUTED] if any(row.get("computed") for row in rows) else []),
             *([f"No data for {period}: {', '.join(absent)}."] if absent else []),
             *filter(None, notes),
         ],
+    )
+
+
+def _partly_reported(names: Sequence[str], period: str) -> list[str]:
+    """Return the metrics that few companies give for the quarter alone."""
+    if "Q" not in period:
+        return []
+    return [name for name in names if _FROM_THE_START_OF_THE_YEAR.intersection(ingredients(name))]
+
+
+def _only_first_quarters(names: Sequence[str], values: Values) -> str:
+    counts = ", ".join(f"{name} ({len(values[name]):,} companies)" for name in names)
+    return (
+        f"Incomplete: {counts}. Companies report cash flows from the start of their fiscal year, "
+        "so most state a quarter alone only if it is their first. Name `companies` to compute it."
     )
 
 
@@ -200,6 +250,7 @@ async def _row(
         if cik in values[name]:
             value = values[name][cik].value
             row[name] = int(value) if value == int(value) else value
+    row["computed"] = ", ".join(n for n in names if cik in values[n] and values[n][cik].is_computed)
     history = await tools.companies.history(cik)
     tickers = history.profile.get("tickers") or []
     row["ticker"] = tickers[0] if tickers else None

@@ -41,6 +41,8 @@ _FOOTER_PAGES = 4
 _CONTENTS_LINK = re.compile(r"(?:back to |return to )?(?:table of )?contents", re.I)
 _CLOSES_PREVIOUS = re.compile(r"[)%\]]+%?")
 _OPENS_NEXT = re.compile(r"[$€£¥(]+|\(?[A-Z]{0,3}\$\(?")
+_SGML_HEADER = re.compile(rb"\s*<DOCUMENT>\s*<TYPE>.{0,2000}?<TEXT>\s*", re.S)
+"""What EDGAR puts before most documents: their type, number, file name and description."""
 _SGML_TAG = re.compile(r"^\s*</?(?:PAGE|TABLE|CAPTION|S|C|FN|F\d+|TEXT)>.*$", re.I | re.M)
 
 
@@ -84,6 +86,8 @@ def render(body: bytes) -> TextDocument:
 
 def parse_html(body: bytes) -> html.HtmlElement:
     """Parse an HTML document in whichever encoding it is."""
+    if header := _SGML_HEADER.match(body):
+        body = body[header.end() :]
     encoding = "utf-8"
     try:
         body.decode("utf-8")

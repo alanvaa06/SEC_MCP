@@ -108,6 +108,13 @@ async def test_fund_changes(call: Call) -> None:
     assert record(result["holdings"], ticker="SHOP")["change"] == -855_788
 
 
+async def test_a_fund_that_borrows_holds_swaps(call: Call) -> None:
+    result = await call("leveraged_fund")
+    swap = next(row for row in records(result["holdings"]) if row["type"] == "equity derivative")
+    assert swap["contract"].startswith("swap on NASDAQ-100 Index notional ")
+    assert result["returns"]["rows"] == [["TQQQ", -3.81, -20.46, 11.45]]
+
+
 async def test_executive_pay(call: Call) -> None:
     result = await call("pay")
     cook = record(result["summary"], name="Tim Cook", year=2025)
