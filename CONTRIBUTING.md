@@ -23,7 +23,7 @@ Each layer imports only from the ones below it.
 
 | Layer | Holds |
 | --- | --- |
-| `cli.py`, `auth.py`, `config.py` | Transports, authentication and settings. Nothing else knows about them |
+| `cli.py`, `auth.py`, `config.py` | Transports, authentication and settings. No tool knows how it is reached |
 | `server.py`, `prompts.py` | Puts tools and prompts together |
 | `tools/` | What the model sees: typed inputs, descriptions, output tables, warnings |
 | `edgar/` | What the tools need from EDGAR: companies, filings, facts, portfolios |
@@ -50,6 +50,8 @@ responses in `tests/fixtures`, and the tests replay them:
 ```bash
 SEC_USER_AGENT="Jane Doe jane@example.com" uv run python -m tests.record
 ```
+
+Name scenarios after it to record only those and keep the rest as it is.
 
 The recorder leaves request headers out and stops if your contact details appear in a response.
 Files about the whole market are cut down to the rows the tests ask for; the rest is kept as it came.

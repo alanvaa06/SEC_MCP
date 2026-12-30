@@ -1840,7 +1840,9 @@ dependencies = [
     { name = "fastmcp" },
     { name = "httpx2" },
     { name = "lxml" },
+    { name = "mcp-types" },
     { name = "pydantic" },
+    { name = "starlette" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
 
@@ -1860,7 +1862,9 @@ requires-dist = [
     { name = "fastmcp", specifier = "==4.2.12" },
     { name = "httpx2", specifier = ">=2.18,<3" },
     { name = "lxml", specifier = ">=6.1,<7" },
+    { name = "mcp-types", specifier = ">=2.4,<3" },
     { name = "pydantic", specifier = ">=2.12,<3" },
+    { name = "starlette", specifier = ">=1.0,<2" },
     { name = "tzdata", marker = "sys_platform == 'win32'", specifier = ">=2025.2" },
 ]
 
