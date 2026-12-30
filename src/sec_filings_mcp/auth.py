@@ -3,6 +3,7 @@
 import os
 import secrets
 from collections.abc import Mapping
+from urllib.parse import urlsplit
 
 from fastmcp.server.auth import AccessToken, AuthProvider, JWTVerifier, RemoteAuthProvider
 from fastmcp.server.auth import TokenVerifier as BaseVerifier
@@ -52,6 +53,9 @@ def auth_from_env(
             "Signed tokens need SEC_MCP_JWT_JWKS_URL, SEC_MCP_JWT_ISSUER and SEC_MCP_JWT_AUDIENCE, "
             "all three."
         )
+    for name, url in (("JWKS_URL", jwks_url), ("ISSUER", issuer)):
+        if urlsplit(url).scheme != "https" or not urlsplit(url).hostname:
+            raise ConfigError(f"SEC_MCP_JWT_{name} must be an https:// address, not {url!r}.")
     verifier = JWTVerifier(
         jwks_uri=jwks_url, issuer=issuer, audience=audience, algorithms=["RS256", "ES256"]
     )

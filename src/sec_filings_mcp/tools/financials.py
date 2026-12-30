@@ -351,7 +351,8 @@ async def get_concept_history(
         Field(description="Only periods of this length. Default: all the concept has."),
     ] = None,
     unit: Annotated[
-        str | None, Field(description="Such as USD or USD/shares. Default: the most used.")
+        str | None,
+        Field(description="Such as USD or USD/shares. Default: the most used.", max_length=150),
     ] = None,
     restated_only: Annotated[
         bool, Field(description="Only periods whose value changed after the first report.")

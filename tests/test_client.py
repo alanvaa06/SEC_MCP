@@ -1,11 +1,13 @@
 """The SEC client: retries, limits, caching and the hosts it may talk to."""
 
 import asyncio
+import io
 import os
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from zipfile import ZipFile
 
 import httpx2
 import pytest
@@ -13,6 +15,7 @@ import time_machine
 
 from sec_filings_mcp.config import Settings
 from sec_filings_mcp.errors import NotFoundError, UpstreamError
+from sec_filings_mcp.sec.cache import ResponseCache
 from sec_filings_mcp.sec.client import FOREVER, SecClient
 from sec_filings_mcp.sec.limiter import RateLimiter
 
@@ -107,6 +110,44 @@ async def test_retries_what_is_temporary(make: Make, pauses: list[float]) -> Non
         assert sum(pauses) > 1
 
 
+@pytest.mark.parametrize(
+    ("url", "right"),
+    [
+        ("https://data.sec.gov/submissions/CIK0000000001.json", b'{"name": "x"}'),
+        ("https://www.sec.gov/Archives/edgar/data/1/1/1-index.htm", b"<div class=infoHead>"),
+    ],
+)
+async def test_an_error_page_is_not_kept_as_data(
+    make: Make, pauses: list[float], url: str, right: bytes
+) -> None:
+    answers = (httpx2.Response(200, content=b"<h1>We are down</h1>"),) * 2
+    async with make(*answers, httpx2.Response(200, content=right)) as client:
+        assert await client.get(url, ttl=FOREVER) == right
+
+
+async def test_a_damaged_answer_is_asked_for_again(make: Make, pauses: list[float]) -> None:
+    broken = httpx2.DecodingError("bad gzip")
+    async with make(broken, httpx2.Response(200, content=b"x")) as client:
+        assert await client.get(PAGE, ttl=FOREVER) == b"x"
+
+
+async def test_turns_are_taken_with_a_connection_in_hand(settings: Settings) -> None:
+    """Requests that waited for a connection must not leave all at once."""
+    left: list[float] = []
+
+    class Slow(httpx2.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            left.append(time.monotonic())
+            await asyncio.sleep(0.4)
+            return httpx2.Response(200, content=b"x")
+
+    fast = Settings(settings.user_agent, settings.cache_dir, 50)
+    async with SecClient(fast, transport=Slow()) as client:
+        await asyncio.gather(*(client.get(f"{PAGE}{n}", ttl=FOREVER) for n in range(25)))
+    in_a_moment = max(sum(start <= t < start + 0.1 for t in left) for start in left)
+    assert in_a_moment <= 7
+
+
 async def test_search_gets_more_attempts(make: Make, pauses: list[float]) -> None:
     """Full-text search fails at random in four requests of ten."""
     answers = [httpx2.Response(500)] * 9 + [httpx2.Response(200, content=b"{}")]
@@ -155,9 +196,11 @@ async def test_a_missing_page_is_not_retried(make: Make, status: int) -> None:
 async def test_reads_the_twin_when_a_page_comes_as_a_feed(make: Make, pauses: list[float]) -> None:
     index = "https://www.sec.gov/Archives/edgar/data/1/1/0000000001-26-000001-index.htm"
     feed = httpx2.Response(200, headers={"content-type": "application/atom+xml"}, content=b"<feed>")
-    page = httpx2.Response(200, headers={"content-type": "text/html"}, content=b"<html>")
+    page = httpx2.Response(
+        200, headers={"content-type": "text/html"}, content=b"<div class=infoHead>"
+    )
     async with make(feed, page) as client:
-        assert await client.get(index, ttl=FOREVER) == b"<html>"
+        assert await client.get(index, ttl=FOREVER) == b"<div class=infoHead>"
         assert str(script(client).requests[1].url) == f"{index}l"
 
 
@@ -181,7 +224,10 @@ async def test_does_not_follow_a_redirect_elsewhere(make: Make) -> None:
 
 async def test_downloads_are_kept_and_the_oldest_deleted(settings: Settings) -> None:
     small = Settings(settings.user_agent, settings.cache_dir, 100_000, cache_max_bytes=250)
-    answer = httpx2.Response(200, content=b"x" * 100)
+    archive = io.BytesIO()
+    with ZipFile(archive, "w") as file:
+        file.writestr("x", "")
+    answer = httpx2.Response(200, content=archive.getvalue())
     async with SecClient(small, transport=Script(answer)) as client:
         first, second = [
             await client.download(f"https://www.sec.gov/files/{name}.zip") for name in "ab"
@@ -192,6 +238,23 @@ async def test_downloads_are_kept_and_the_oldest_deleted(settings: Settings) -> 
         os.utime(first, (an_hour_ago, an_hour_ago))
         third = await client.download("https://www.sec.gov/files/c.zip")
         assert (first.exists(), second.exists(), third.exists()) == (False, True, True)
+
+
+async def test_a_page_in_place_of_an_archive_is_refused(make: Make, pauses: list[float]) -> None:
+    async with make(httpx2.Response(200, content=b"<h1>We are down</h1>")) as client:
+        with pytest.raises(UpstreamError, match="something else"):
+            await client.download("https://www.sec.gov/files/a.zip")
+        assert list(client.bulk_dir.iterdir()) == []
+
+
+async def test_a_missing_archive_holds_nothing_back(make: Make, pauses: list[float]) -> None:
+    """The SEC answers 403 for files it has not published yet."""
+    answers = (httpx2.Response(403, content=b"AccessDenied"), httpx2.Response(200, content=b"x"))
+    async with make(*answers) as client:
+        with pytest.raises(NotFoundError):
+            await client.download("https://www.sec.gov/files/a.zip")
+        assert await client.get(PAGE, ttl=FOREVER) == b"x"
+        assert sum(pauses) < 1
 
 
 async def test_a_failed_download_leaves_nothing_behind(make: Make, pauses: list[float]) -> None:
@@ -215,3 +278,28 @@ async def test_a_long_wait_is_refused_instead_of_held(tmp_path: Path, pauses: li
     await limiter.back_off(300)
     with pytest.raises(UpstreamError, match="Try again in 300 seconds"):
         await limiter.acquire()
+
+
+async def test_the_limit_survives_a_clock_set_back(tmp_path: Path, pauses: list[float]) -> None:
+    with time_machine.travel("2026-01-05 10:00", tick=False) as clock:
+        limiter = RateLimiter(tmp_path / "slots", 10)
+        await limiter.acquire()
+        clock.shift(-300)
+        await limiter.acquire()
+    assert pauses == []
+
+
+def test_a_damaged_cache_is_replaced(tmp_path: Path) -> None:
+    file = tmp_path / "cache.sqlite3"
+    file.write_bytes(b"not a database, " * 100)
+    cache = ResponseCache(file, 1_000_000)
+    cache.put(PAGE, b"x", None)
+    assert cache.get(PAGE) == b"x"
+
+
+def test_a_cache_that_fails_is_a_cache_that_misses(tmp_path: Path) -> None:
+    cache = ResponseCache(tmp_path / "cache.sqlite3", 1_000_000)
+    cache.close()
+    cache.put(PAGE, b"x", None)
+    assert cache.get(PAGE) is None
+    assert cache.filer_of("0000000001-26-000001") is None

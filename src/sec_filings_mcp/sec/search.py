@@ -6,6 +6,7 @@ defences: a location type that carries those filters into the key, and a compari
 the service says it ran with the one we sent.
 """
 
+import asyncio
 import json
 import re
 from collections.abc import Mapping
@@ -70,7 +71,7 @@ async def search(client: SecClient, query: SearchQuery) -> SearchPage:
     """Run a full-text search and return only an answer to that same search."""
     params = _params(query)
     cache_key = f"{SEARCH_URL}?verified&{json.dumps(params, sort_keys=True)}"
-    if (cached := client.cache.get(cache_key)) is not None:
+    if (cached := await asyncio.to_thread(client.cache.get, cache_key)) is not None:
         return _parse(json.loads(cached))
     for _ in range(_ATTEMPTS):
         body = await client.get_uncached(SEARCH_URL, params)
@@ -81,7 +82,7 @@ async def search(client: SecClient, query: SearchQuery) -> SearchPage:
                 "-exclusions and a trailing * are supported."
             )
         if _is_answer_to(answer["query"], params):
-            client.cache.put(cache_key, body, MINUTES_10)
+            await asyncio.to_thread(client.cache.put, cache_key, body, MINUTES_10)
             return _parse(answer)
     raise UpstreamError(
         "EDGAR full-text search kept answering a different query, so its results were discarded. "

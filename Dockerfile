@@ -16,6 +16,6 @@ VOLUME /cache
 EXPOSE 8000
 HEALTHCHECK --start-period=10s CMD ["python", "-c", \
     "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3)"]
-ENTRYPOINT ["sec-filings-mcp"]
 # Listening beyond localhost, the server only starts with authentication set up: see the README.
-CMD ["--transport", "http", "--host", "0.0.0.0"]
+# What follows the image's name in `docker run`, such as --public-url, is added to this.
+ENTRYPOINT ["sec-filings-mcp", "--transport", "http", "--host", "0.0.0.0"]

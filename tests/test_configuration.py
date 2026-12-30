@@ -17,11 +17,12 @@ JWT = {
 }
 
 
-def test_settings() -> None:
+def test_settings(tmp_path: Path) -> None:
+    folder = tmp_path / "new" / "cache"
     settings = Settings.from_env(
-        AGENT | {"SEC_MCP_CACHE_DIR": "/var/cache/x", "SEC_MCP_CACHE_MAX_MB": "5"}
+        AGENT | {"SEC_MCP_CACHE_DIR": str(folder), "SEC_MCP_CACHE_MAX_MB": "5"}
     )
-    assert settings.cache_dir == Path("/var/cache/x")
+    assert settings.cache_dir == folder
     assert settings.cache_max_bytes == 5_000_000
     assert settings.requests_per_second < 10
 
@@ -36,6 +37,8 @@ def test_settings() -> None:
         (AGENT | {"SEC_MCP_REQUESTS_PER_SECOND": "11"}, "at most 10"),
         (AGENT | {"SEC_MCP_REQUESTS_PER_SECOND": "fast"}, "must be a number"),
         (AGENT | {"SEC_MCP_CACHE_MAX_MB": "0"}, "above 0"),
+        (AGENT | {"SEC_MCP_CACHE_MAX_MB": "inf"}, "must be a number"),
+        (AGENT | {"SEC_MCP_CACHE_DIR": f"{__file__}/x"}, "Cannot write to the cache folder"),
     ],
 )
 def test_bad_settings_say_what_to_change(env: dict[str, str], message: str) -> None:
@@ -64,6 +67,7 @@ def test_signed_tokens() -> None:
         ({"SEC_MCP_AUTH_TOKEN": "short"}, "at least 32"),
         ({"SEC_MCP_JWT_ISSUER": "https://id.example.com"}, "all three"),
         (JWT | {"SEC_MCP_AUTH_TOKEN": "s" * 40}, "not both"),
+        (JWT | {"SEC_MCP_JWT_ISSUER": "id.example.com"}, "ISSUER must be an https"),
     ],
 )
 def test_bad_authentication_says_what_to_change(env: dict[str, str], message: str) -> None:
@@ -78,6 +82,7 @@ def test_bad_authentication_says_what_to_change(env: dict[str, str], message: st
         (["--transport", "http", "--public-url", "https://sec.example.com"], "without authentic"),
         (["--transport", "http", "--public-url", "sec.example.com"], "full address"),
         (["--toolsets", "filings,prices"], "Unknown toolset: prices"),
+        (["--port", "9000"], "--port only make sense with --transport http"),
     ],
 )
 def test_refuses_to_start(

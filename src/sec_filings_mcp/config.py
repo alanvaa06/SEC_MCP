@@ -1,10 +1,12 @@
 """Settings, read once from the environment at startup."""
 
+import math
 import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryFile
 
 SEC_LIMIT_PER_SECOND = 10
 """The SEC's fair-access ceiling, per user and across all of that user's machines."""
@@ -46,9 +48,19 @@ class Settings:
         max_megabytes = _number(env, "SEC_MCP_CACHE_MAX_MB", 2_000)
         if max_megabytes <= 0:
             raise ConfigError("SEC_MCP_CACHE_MAX_MB must be above 0.")
+        cache_dir = _cache_dir(env)
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            with TemporaryFile(dir=cache_dir):
+                pass
+        except OSError as error:
+            raise ConfigError(
+                f"Cannot write to the cache folder {cache_dir} ({error.strerror}). Set "
+                "SEC_MCP_CACHE_DIR to one that this user can write to."
+            ) from error
         return cls(
             user_agent=user_agent,
-            cache_dir=_cache_dir(env),
+            cache_dir=cache_dir,
             requests_per_second=rate,
             cache_max_bytes=int(max_megabytes * 1_000_000),
         )
@@ -59,9 +71,12 @@ def _number(env: Mapping[str, str], name: str, default: float) -> float:
     if not raw:
         return default
     try:
-        return float(raw)
+        value = float(raw)
     except ValueError:
-        raise ConfigError(f"{name} must be a number, not {raw!r}.") from None
+        value = math.nan
+    if not math.isfinite(value):
+        raise ConfigError(f"{name} must be a number, not {raw!r}.")
+    return value
 
 
 def _cache_dir(env: Mapping[str, str]) -> Path:

@@ -40,7 +40,7 @@ def render_xml(body: bytes) -> tuple[TextDocument, list[Section]]:
     for child in children:
         starts.append((local_name(child), position))
         before = len(lines)
-        _outline(child, 0, lines)
+        _outline(child, lines)
         position += sum(len(line.text) + 1 for line in lines[before:])
     document = TextDocument(lines)
     end = len(document.text)
@@ -54,18 +54,20 @@ def render_xml(body: bytes) -> tuple[TextDocument, list[Section]]:
     return document, sections
 
 
-def _outline(element: etree._Element, depth: int, lines: list[Line]) -> None:
-    text = " ".join((element.text or "").split())
-    attributes = " ".join(
-        f"{etree.QName(str(k)).localname}={v!s}" for k, v in element.attrib.items()
-    )
-    children = [child for child in element if isinstance(child.tag, str)]
-    if not text and not attributes and not children:
-        return
-    label = "  " * depth + local_name(element) + (f" [{attributes}]" if attributes else "")
-    # Values are often wrapped in a lone <value>: put them on the same line.
-    if len(children) == 1 and not len(children[0]) and local_name(children[0]) == "value":
-        text, children = " ".join((children[0].text or "").split()), []
-    lines.append(Line(f"{label}: {text}" if text else f"{label}:"))
-    for child in children:
-        _outline(child, depth + 1, lines)
+def _outline(root: etree._Element, lines: list[Line]) -> None:
+    to_visit = [(root, 0)]
+    while to_visit:
+        element, depth = to_visit.pop()
+        text = " ".join((element.text or "").split())
+        attributes = " ".join(
+            f"{etree.QName(str(k)).localname}={v!s}" for k, v in element.attrib.items()
+        )
+        children = [child for child in element if isinstance(child.tag, str)]
+        if not text and not attributes and not children:
+            continue
+        label = "  " * depth + local_name(element) + (f" [{attributes}]" if attributes else "")
+        # Values are often wrapped in a lone <value>: put them on the same line.
+        if len(children) == 1 and not len(children[0]) and local_name(children[0]) == "value":
+            text, children = " ".join((children[0].text or "").split()), []
+        lines.append(Line(f"{label}: {text}" if text else f"{label}:"))
+        to_visit.extend((child, depth + 1) for child in reversed(children))

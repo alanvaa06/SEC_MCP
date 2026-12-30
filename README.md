@@ -121,14 +121,18 @@ docker build -t sec-filings-mcp https://github.com/alanvaa06/SEC_MCP.git
 ```
 
 ```bash
-docker run -p 8000:8000 -v sec-cache:/cache -e SEC_USER_AGENT="Jane Doe jane@example.com" -e SEC_MCP_AUTH_TOKEN="$(openssl rand -hex 32)" sec-filings-mcp
+export SEC_MCP_AUTH_TOKEN="$(openssl rand -hex 32)" && echo "$SEC_MCP_AUTH_TOKEN"
+```
+
+```bash
+docker run -p 8000:8000 -v sec-cache:/cache -e SEC_USER_AGENT="Jane Doe jane@example.com" -e SEC_MCP_AUTH_TOKEN sec-filings-mcp
 ```
 
 Clients send the token as `Authorization: Bearer ...`. Instead of a shared token, the server can
 check signed tokens (JWT) from your identity provider with the three `SEC_MCP_JWT_` variables.
 
-Put a proxy that terminates TLS in front of it and add `--public-url https://sec.example.com`. That
-also turns on the check of the `Host` and `Origin` headers, and with signed tokens tells clients
+Put a proxy that terminates TLS in front of it and add `--public-url https://sec.example.com` at the
+end of the command. That also turns on the check of the `Host` and `Origin` headers, and with signed tokens tells clients
 where to sign in. `/health` answers without a token. The server keeps no sessions, so several
 instances can share the load, but the SEC's limit covers all of them together: divide
 `SEC_MCP_REQUESTS_PER_SECOND` among machines.
@@ -139,7 +143,7 @@ instances can share the load, but the SEC's limit covers all of them together: d
 | --- | --- |
 | `SEC_USER_AGENT` | **Required.** Your name and email, sent to the SEC with each request |
 | `SEC_MCP_CACHE_DIR` | Where responses are kept. Default: `~/.cache/sec-filings-mcp` |
-| `SEC_MCP_CACHE_MAX_MB` | Most disk space to use. Default: 2000 |
+| `SEC_MCP_CACHE_MAX_MB` | Most disk space for responses, and as much again for bulk files. Default: 2000 |
 | `SEC_MCP_REQUESTS_PER_SECOND` | Default: 8. The SEC allows 10 |
 | `SEC_MCP_AUTH_TOKEN` | HTTP: the shared secret, at least 32 characters |
 | `SEC_MCP_JWT_JWKS_URL`, `_ISSUER`, `_AUDIENCE` | HTTP: how to check signed tokens |

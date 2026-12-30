@@ -173,3 +173,11 @@ def test_xml_entities_are_not_expanded() -> None:
     document, _ = render_xml(body)
     assert "root:" not in document.text
     assert "b: ok" in document.text
+
+
+def test_reads_tags_nested_thousands_deep() -> None:
+    """Old filings leave tags open on every line, and each one nests in the last."""
+    page = b"<html><body>" + b"<font><b>a</b> " * 3000 + b"</body></html>"
+    assert render(page).text.split() == ["a"] * 3000
+    form = b"<?xml version='1.0'?><form><part>" + b"<x>" * 2000 + b"y" + b"</x>" * 2000
+    assert render_xml(form + b"</part></form>")[0].text.endswith("x: y")

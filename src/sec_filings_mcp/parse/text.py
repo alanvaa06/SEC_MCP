@@ -51,6 +51,7 @@ _SGML_HEADER = re.compile(rb"\s*<DOCUMENT>\s*<TYPE>.{0,2000}?<TEXT>\s*", re.S)
 _SGML_PAGE = re.compile(r"^[ \t]*<PAGE>[ \t\divx-]*$", re.I | re.M)
 _SGML_TAG = re.compile(r"</?(?:PAGE|TABLE|CAPTION|S|C|FN|TEXT|DOCUMENT)>", re.I)
 _ENTITY = re.compile(r"&(?:amp|lt|gt|quot|nbsp|#\d{2,4});")
+_INLINE_TAG = re.compile(rb"</?(?:font|b|i|u|em|strong|big|small|span)\b[^>]{0,500}>", re.I)
 _SGML_NOTE = re.compile(r"<F(\d{1,2})>", re.I)
 
 
@@ -108,7 +109,11 @@ def parse_html(body: bytes) -> html.HtmlElement:
     except UnicodeDecodeError:
         encoding = "cp1252"
     parser = html.HTMLParser(encoding=encoding, huge_tree=True)
-    return html.document_fromstring(body, parser=parser)
+    tree = html.document_fromstring(body, parser=parser)
+    if any("depth" in error.message for error in parser.error_log):
+        # Past some 2,000 open tags the rest of the document is dropped without them.
+        return html.document_fromstring(_INLINE_TAG.sub(b"", body), parser=parser)
+    return tree
 
 
 def decode(body: bytes) -> str:
@@ -151,42 +156,52 @@ class _HtmlRenderer:
         self._end_line()
         return self._without_page_furniture()
 
-    def _walk(self, element: html.HtmlElement, *, bold: bool) -> None:
+    def _walk(self, root: html.HtmlElement, *, bold: bool) -> None:
+        """Visit a tree in order, without recursion: tags left open nest hundreds deep."""
+        to_visit = [(root, bold, False)]
+        while to_visit:
+            element, outer, is_closing = to_visit.pop()
+            if not is_closing and (inner := self._open(element, bold=outer)) is not None:
+                to_visit.append((element, outer, True))
+                to_visit.extend((child, inner, False) for child in reversed(element))
+                continue
+            if is_closing:
+                self._close(element)
+            if element is not root:
+                self._add(element.tail, bold=outer)
+
+    def _open(self, element: html.HtmlElement, *, bold: bool) -> bool | None:
+        """Start an element. Return whether its children are bold, or None to leave them out."""
         tag = element.tag
         if not isinstance(tag, str):
-            return
+            return None
         style = element.get("style") or ""
         if tag in _SKIPPED or (style and _HIDDEN.search(style)):
-            return
+            return None
         for name in (element.get("id"), element.get("name") if tag == "a" else None):
             if name:
                 self._anchors.setdefault(name, len(self._lines))
-        block = tag in _BLOCKS
-        if block or tag == "br":
+        if tag in _BLOCKS or tag == "br":
             self._end_line()
         if tag == "hr" or (style and _PAGE_BREAK.search(style)):
             self._breaks.add(len(self._lines))
         if tag == "tr":
             self._row(element, bold=bold)
-        else:
-            bold = bold or tag in {"b", "strong"} or bool(style and _BOLD.search(style))
-            self._inside(element, bold=bold)
-        if block:
             self._end_line()
-
-    def _inside(self, element: html.HtmlElement, *, bold: bool) -> None:
-        if element.tag == "a" and (element.get("href") or "").startswith("#"):
+            return None
+        if tag == "a" and (element.get("href") or "").startswith("#"):
             self._open_link = element.get("href")[1:]
-        self._as_typed += element.tag == "pre"
+        self._as_typed += tag == "pre"
+        bold = bold or tag in {"b", "strong"} or bool(style and _BOLD.search(style))
         self._add(element.text, bold=bold)
-        for child in element:
-            self._walk(child, bold=bold)
-            self._add(child.tail, bold=bold)
+        return bold
+
+    def _close(self, element: html.HtmlElement) -> None:
         if element.tag == "a":
             self._open_link = None
-        if element.tag == "pre":
+        if element.tag in _BLOCKS:
             self._end_line()
-            self._as_typed -= 1
+        self._as_typed -= element.tag == "pre"
 
     def _row(self, row: html.HtmlElement, *, bold: bool) -> None:
         cells: list[str] = []
@@ -195,10 +210,10 @@ class _HtmlRenderer:
                 continue
             if cell.find(".//table") is not None or cell.find(".//tr") is not None:
                 self._flush_cells(cells)
-                self._walk_children(cell, bold=bold)
+                self._walk(cell, bold=bold)
                 continue
             inner = _HtmlRenderer()
-            inner._walk_children(cell, bold=bold)
+            inner._walk(cell, bold=bold)
             inner._end_line()
             for name in inner._anchors:
                 self._anchors.setdefault(name, len(self._lines))
@@ -213,11 +228,6 @@ class _HtmlRenderer:
             else:
                 cells.append(text)
         self._flush_cells(cells)
-
-    def _walk_children(self, element: html.HtmlElement, *, bold: bool) -> None:
-        if name := element.get("id"):
-            self._anchors.setdefault(name, len(self._lines))
-        self._inside(element, bold=bold or bool(_BOLD.search(element.get("style") or "")))
 
     def _flush_cells(self, cells: list[str]) -> None:
         if cells:

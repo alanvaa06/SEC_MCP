@@ -31,6 +31,8 @@ _QUARTER = re.compile(r"(\d{4})Q([1-4])")
 _LEEWAY = 7
 """Days between one quarter's end and the next one's start, where they do not touch."""
 _ALL_PERIODS = 100
+_COMPANIES_AT_ONCE = 4
+"""All the facts of a large company take some 25 MB of memory."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,12 +83,14 @@ class Screener:
         """
         needed = list(dict.fromkeys(part for name in names for part in ingredients(name)))
         found: dict[str, dict[str, Observation]] = {name: {} for name in needed}
+        turns = asyncio.Semaphore(_COMPANIES_AT_ONCE)
 
         async def read(cik: str) -> None:
-            with suppress(NotFoundError):
-                facts = (await self._financials.company_facts(cik)).facts
-                for name, value in _in_period(facts, needed, period, currency).items():
-                    found[name][cik] = value
+            async with turns:
+                with suppress(NotFoundError):
+                    facts = (await self._financials.company_facts(cik)).facts
+                    for name, value in _in_period(facts, needed, period, currency).items():
+                        found[name][cik] = value
 
         await asyncio.gather(*(read(cik) for cik in ciks))
         for name in names:

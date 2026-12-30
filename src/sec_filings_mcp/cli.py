@@ -36,24 +36,27 @@ def _run(options: argparse.Namespace) -> None:
     settings = Settings.from_env()
     toolsets = _toolsets(options.toolsets)
     if options.transport == "stdio":
+        if ignored := [name for name in ("host", "port", "public_url") if getattr(options, name)]:
+            names = ", ".join(f"--{name.replace('_', '-')}" for name in ignored)
+            raise ConfigError(f"{names} only make sense with --transport http.")
         build_server(settings, toolsets=toolsets).run(show_banner=False)
         return
-    public_host = _public_host(options.public_url)
+    host, public_host = options.host or "127.0.0.1", _public_host(options.public_url)
     auth = auth_from_env(options.public_url)
-    if auth is None and not (_is_loopback(options.host) and public_host is None):
+    if auth is None and not (_is_loopback(host) and public_host is None):
         raise ConfigError(
             "Refusing to serve beyond this machine without authentication. Set SEC_MCP_AUTH_TOKEN, "
             "or the SEC_MCP_JWT_ variables, or listen on 127.0.0.1."
         )
     build_server(settings, toolsets=toolsets, auth=auth).run(
         transport="http",
-        host=options.host,
-        port=options.port,
+        host=host,
+        port=options.port or 8000,
         log_level=options.log_level,
         show_banner=False,
         # No tool keeps anything between calls, so any request can go to any instance.
         stateless_http=True,
-        host_origin_protection=public_host is not None or _is_loopback(options.host),
+        host_origin_protection=public_host is not None or _is_loopback(host),
         allowed_hosts=[public_host] if public_host else None,
     )
 
@@ -66,8 +69,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=version("sec-filings-mcp"))
     parser.add_argument("--transport", choices=("stdio", "http"), default="stdio")
-    parser.add_argument("--host", default="127.0.0.1", help="HTTP: address to listen on")
-    parser.add_argument("--port", type=int, default=8000, help="HTTP: port (default: 8000)")
+    parser.add_argument("--host", help="HTTP: address to listen on (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, help="HTTP: port (default: 8000)")
     parser.add_argument(
         "--public-url",
         help="HTTP: address clients use, if there is a proxy in front: https://sec.example.com",

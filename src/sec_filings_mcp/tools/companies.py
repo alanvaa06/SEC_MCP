@@ -56,6 +56,7 @@ async def find_company(
             description="Ticker, CIK, or a name, present or former, or how it starts. People and "
             "funds work too.",
             min_length=1,
+            max_length=150,
         ),
     ],
     context: Context,

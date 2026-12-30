@@ -15,6 +15,7 @@ from types import TracebackType
 from typing import Any, Self
 from urllib.parse import urlencode, urljoin, urlsplit
 from weakref import WeakValueDictionary
+from zipfile import is_zipfile
 
 import httpx2
 
@@ -34,6 +35,7 @@ HOURS_6 = 21_600.0
 DAYS_1 = 86_400.0
 DAYS_7 = 7 * DAYS_1
 
+_CONNECTIONS = 10
 _MAX_BODY_BYTES = 80_000_000
 _MAX_REDIRECTS = 3
 _DOWNLOAD_ATTEMPTS = 3
@@ -66,7 +68,6 @@ class SecClient:
     def __init__(
         self, settings: Settings, *, transport: httpx2.AsyncBaseTransport | None = None
     ) -> None:
-        settings.cache_dir.mkdir(parents=True, exist_ok=True)
         self._max_bytes = settings.cache_max_bytes
         self.bulk_dir = settings.cache_dir / "bulk"
         self.cache = ResponseCache(settings.cache_dir / "cache.sqlite3", settings.cache_max_bytes)
@@ -76,10 +77,12 @@ class SecClient:
         self._http = httpx2.AsyncClient(
             headers={"User-Agent": settings.user_agent, "Accept-Encoding": "gzip, deflate"},
             timeout=httpx2.Timeout(30.0, read=60.0),
-            limits=httpx2.Limits(max_connections=10),
+            limits=httpx2.Limits(max_connections=_CONNECTIONS),
             follow_redirects=False,
             transport=transport,
         )
+        # Taken before a turn is: requests that waited for a connection would leave all at once.
+        self._connections = asyncio.Semaphore(_CONNECTIONS)
         self._in_flight: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     async def __aenter__(self) -> Self:
@@ -117,7 +120,7 @@ class SecClient:
         self, url: str, params: Mapping[str, str] | None = None, *, ttl: float | None
     ) -> Any:
         """Return a parsed JSON body."""
-        return json.loads(await self.get(url, params, ttl=ttl))
+        return await asyncio.to_thread(json.loads, await self.get(url, params, ttl=ttl))
 
     async def get_uncached(self, url: str, params: Mapping[str, str]) -> bytes:
         """Fetch without reading or writing the cache, for answers that need checking first."""
@@ -154,18 +157,19 @@ class SecClient:
                 await asyncio.sleep(patience.pause(attempt))
             try:
                 status, body, headers = await self._request(url)
-            except httpx2.TransportError as error:
+            except (httpx2.TransportError, httpx2.DecodingError) as error:
                 failure = type(error).__name__
                 continue
             if status == httpx2.codes.OK:
-                if not _is_feed(url, headers):
+                if _is_feed(url, headers):
+                    url = url.removesuffix("l") if url.endswith(".html") else f"{url}l"
+                    failure = "it sent a feed in place of the page"
+                elif _is_whole(url, body):
                     return body
-                url = url.removesuffix("l") if url.endswith(".html") else f"{url}l"
-                failure = "it sent a feed in place of the page"
+                else:
+                    failure = "it sent something else in place of the data"
                 continue
-            if status == httpx2.codes.TOO_MANY_REQUESTS or (
-                status == httpx2.codes.FORBIDDEN and _THROTTLED.search(body)
-            ):
+            if _is_throttled(status, body):
                 await self._limiter.back_off(_retry_after(headers))
                 logger.warning("The SEC throttled %s", urlsplit(url).path)
                 failure = "throttled"
@@ -184,8 +188,7 @@ class SecClient:
     async def _request(self, url: str) -> tuple[int, bytes, httpx2.Headers]:
         for _ in range(_MAX_REDIRECTS):
             _require_sec_host(url)
-            await self._limiter.acquire()
-            async with self._http.stream("GET", url) as response:
+            async with self._turn(), self._http.stream("GET", url) as response:
                 if response.is_redirect:
                     url = urljoin(url, response.headers.get("location", ""))
                     continue
@@ -200,6 +203,12 @@ class SecClient:
                 return response.status_code, bytes(body), response.headers
         raise UpstreamError(f"{url} redirected too many times.")
 
+    @asynccontextmanager
+    async def _turn(self) -> AsyncIterator[None]:
+        async with self._connections:
+            await self._limiter.acquire()
+            yield
+
     async def _download_to(self, url: str, path: Path) -> None:
         for attempt in range(1, _DOWNLOAD_ATTEMPTS + 1):
             try:
@@ -211,26 +220,44 @@ class SecClient:
 
     async def _stream_to(self, url: str, path: Path) -> None:
         _require_sec_host(url)
-        await self._limiter.acquire()
         try:
-            async with self._http.stream("GET", url) as response:
-                if response.status_code == httpx2.codes.NOT_FOUND:
-                    raise NotFoundError(f"The SEC has nothing at {url}")
-                if response.status_code in {httpx2.codes.TOO_MANY_REQUESTS, httpx2.codes.FORBIDDEN}:
-                    await self._limiter.back_off(_retry_after(response.headers))
-                if response.status_code != httpx2.codes.OK:
-                    raise UpstreamError(f"The SEC answered HTTP {response.status_code} for {url}.")
+            async with self._turn(), self._http.stream("GET", url) as response:
+                status = response.status_code
+                if status != httpx2.codes.OK:
+                    if _is_throttled(status, await response.aread()):
+                        await self._limiter.back_off(_retry_after(response.headers))
+                    elif status in {httpx2.codes.NOT_FOUND, httpx2.codes.FORBIDDEN}:
+                        raise NotFoundError(f"The SEC has nothing at {url}")
+                    raise UpstreamError(f"The SEC answered HTTP {status} for {url}.")
                 with path.open("wb") as file:
                     async for chunk in response.aiter_bytes(1 << 20):
                         await asyncio.to_thread(file.write, chunk)
-        except httpx2.TransportError as error:
+        except (httpx2.TransportError, httpx2.DecodingError) as error:
             raise UpstreamError(f"Downloading {url} failed: {type(error).__name__}.") from error
+        if url.endswith(".zip") and not await asyncio.to_thread(is_zipfile, path):
+            raise UpstreamError(f"The SEC sent something else in place of {url}.")
 
 
 def _require_sec_host(url: str) -> None:
     parts = urlsplit(url)
     if parts.scheme != "https" or parts.netloc not in ALLOWED_HOSTS:
         raise UpstreamError(f"Refusing to fetch {url}: this server only reads sec.gov.")
+
+
+def _is_throttled(status: int, body: bytes) -> bool:
+    return status == httpx2.codes.TOO_MANY_REQUESTS or (
+        status == httpx2.codes.FORBIDDEN and _THROTTLED.search(body) is not None
+    )
+
+
+def _is_whole(url: str, body: bytes) -> bool:
+    """Notice a maintenance or error page sent as if it were the data, before it is kept."""
+    path = urlsplit(url).path
+    if path.endswith(".json"):
+        return body.lstrip().startswith((b"{", b"["))
+    if path.endswith(("-index.htm", "-index.html")):
+        return b"infoHead" in body
+    return bool(body)
 
 
 def _is_feed(url: str, headers: httpx2.Headers) -> bool:

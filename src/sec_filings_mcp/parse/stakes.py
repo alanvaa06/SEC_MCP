@@ -13,7 +13,7 @@ _PERSON = {"reportingPersonInfo", "coverPageHeaderReportingPersonDetails"}
 _NUMBER = r"(?P<number>\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 _AGGREGATE = re.compile(
     r"aggregate\s+amount\s+(?:of\s+\w+\s+)?beneficially\s+owned(?:\s+by\s+(?:each\s+)?"
-    r"(?:reporting\s+)?(?:persons?|owner))?[\s:.*|)]*(?:\(\w+\))?[\s:.*|]*" + _NUMBER,
+    r"(?:reporting\s+)?(?:persons?|owner))?[\s:.*|)]*+(?:\(\w+\))?+[\s:.*|]*+" + _NUMBER,
     re.I,
 )
 _PERCENT = re.compile(

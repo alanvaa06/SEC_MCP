@@ -41,7 +41,7 @@ Values = Mapping[str, Mapping[str, Observation]]
 class Condition(Output):
     """A limit on one metric."""
 
-    metric: str
+    metric: str = Field(max_length=150)
     min: float | None = None
     max: float | None = None
 
@@ -93,7 +93,9 @@ async def screen_companies(
             description="Only this SIC industry code; find_company shows them.", pattern=r"^\d{4}$"
         ),
     ] = None,
-    sort_by: Annotated[str | None, Field(description="Default: the first metric.")] = None,
+    sort_by: Annotated[
+        str | None, Field(description="Default: the first metric.", max_length=150)
+    ] = None,
     order: Literal["highest", "lowest"] = "highest",
     currency: Annotated[
         str, Field(description="Only companies that report in it.", pattern=r"^[A-Z]{3}$")
