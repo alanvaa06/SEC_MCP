@@ -245,8 +245,9 @@ def test_an_amended_trade_counts_once(tmp_path: Path) -> None:
     columns = "ACCESSION_NUMBER\tTRANS_CODE\tSECURITY_TITLE\tTRANS_DATE\tTRANS_SHARES"
     archive = _archive(
         tmp_path / "i.zip",
-        SUBMISSION="ACCESSION_NUMBER\tFILING_DATE\tISSUERCIK\tISSUERNAME\tAFF10B5ONE\n"
-        "a\t02-JUL-2026\t1\tAcme\t0\nb\t09-JUL-2026\t1\tAcme\t1\n",
+        SUBMISSION="ACCESSION_NUMBER\tDOCUMENT_TYPE\tFILING_DATE\tDATE_OF_ORIG_SUB\tISSUERCIK\t"
+        "ISSUERNAME\tAFF10B5ONE\n"
+        "a\t4\t02-JUL-2026\t\t1\tAcme\t0\nb\t4/A\t09-JUL-2026\t02-JUL-2026\t1\tAcme\t1\n",
         REPORTINGOWNER="ACCESSION_NUMBER\tRPTOWNERCIK\tRPTOWNER_RELATIONSHIP\n"
         "a\t7\tDirector\nb\t7\tDirector\n",
         NONDERIV_TRANS=f"{columns}\tTRANS_PRICEPERSHARE\tSHRS_OWND_FOLWNG_TRANS\n"
@@ -265,3 +266,10 @@ def test_an_amended_trade_counts_once(tmp_path: Path) -> None:
 )  # fmt: skip
 def test_numbers_as_filers_write_them(text: str | None, value: float | None) -> None:
     assert number(text) == value
+
+
+def test_codes_are_found_in_any_case(tmp_path: Path) -> None:
+    archive = _archive(
+        tmp_path / "a.zip", INFOTABLE="ID\tCUSIP\tN\n1\t00217d100\t\n2\t00217D100\t\n"
+    )
+    assert [row["ID"] for row in matching_rows(archive, "INFOTABLE", "00217D100")] == ["1", "2"]

@@ -21,10 +21,11 @@ from sec_filings_mcp.tools import (
     financials,
     funds,
     governance,
+    insiders,
     institutions,
     market,
-    ownership,
     screening,
+    stakes,
     statements,
 )
 from sec_filings_mcp.tools.registry import ArgumentErrors
@@ -32,7 +33,7 @@ from sec_filings_mcp.tools.registry import ArgumentErrors
 TOOLSETS = {
     "filings": (filings.toolset,),
     "financials": (financials.toolset, statements.toolset),
-    "ownership": (ownership.toolset, institutions.toolset, funds.toolset),
+    "ownership": (insiders.toolset, stakes.toolset, institutions.toolset, funds.toolset),
     "governance": (governance.toolset,),
     "market": (screening.toolset, market.toolset),
 }

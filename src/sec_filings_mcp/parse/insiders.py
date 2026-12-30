@@ -1,7 +1,7 @@
 """Insider ownership reports: Forms 3, 4 and 5, and the sale notices on Form 144."""
 
 import datetime as dt
-from collections.abc import Iterator
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from lxml import etree
@@ -32,6 +32,9 @@ CODES = {
 }
 """Transaction codes, from the general instructions of Form 4."""
 
+_ONE_SHARE = 1.01
+"""Balances that differ by a share are the same one, rounded."""
+
 
 @dataclass(frozen=True, slots=True)
 class Insider:
@@ -59,7 +62,6 @@ class Position:
     underlying_shares: float | None = None
     exercise_price: float | None = None
     expires: dt.date | None = None
-    footnotes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,8 +74,8 @@ class InsiderReport:
     is_planned: bool
     """The box for trades under a Rule 10b5-1 plan, on forms since April 2023."""
     positions: tuple[Position, ...]
-    footnotes: dict[str, str]
-    remarks: str
+    amends: dt.date | None
+    """For an amendment, the day its original was filed."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,11 +112,7 @@ def parse_insider_report(body: bytes) -> InsiderReport:
         insiders=tuple(_insider(owner) for owner in root.findall("reportingOwner")),
         is_planned=_is_true(_get(root, "aff10b5One")),
         positions=tuple(positions),
-        footnotes={
-            note.get("id", ""): " ".join("".join(map(str, note.itertext())).split())
-            for note in root.iterfind("footnotes/footnote")
-        },
-        remarks=_get(root, "remarks"),
+        amends=_date(_get(root, "dateOfOriginalSubmission")),
     )
 
 
@@ -146,6 +144,39 @@ def parse_sale_notice(body: bytes) -> SaleNotice:
         sold_past_3_months=total("amountOfSecuritiesSold"),
         plan_adopted=_date(first("planAdoptionDate")),
     )
+
+
+def balances(lines: Sequence[Position], *, one_account: bool) -> list[float]:
+    """Return what was left in each account after a report's lines on one security.
+
+    Lines are successive trades of an account, where one starts from what another left, or belong
+    to different accounts, such as two trusts. Holdings without a trade are an account each.
+    """
+    oldest_first, newest_first = _followed(lines), _followed(lines[::-1])
+    left = newest_first[::-1] if len(newest_first) < len(oldest_first) else oldest_first
+    return left[-1:] if one_account else left
+
+
+def _followed(lines: Sequence[Position]) -> list[float]:
+    """Follow each account from one trade to the next, and return where they end."""
+    left: list[float] = []
+    for line in lines:
+        after = line.owned_after if line.owned_after is not None else line.underlying_shares
+        if after is None:
+            continue
+        # Some give the balance at the end of the day on every line.
+        known = (after - (line.shares or 0), after) if line.code else ()
+        for index, balance in enumerate(left):
+            if any(_is_same(balance, one) for one in known):
+                left[index] = after
+                break
+        else:
+            left.append(after)
+    return left
+
+
+def _is_same(balance: float, other: float) -> bool:
+    return abs(balance - other) < _ONE_SHARE
 
 
 def _insider(owner: etree._Element) -> Insider:
@@ -187,16 +218,7 @@ def _position(row: etree._Element, *, is_derivative: bool) -> Position:
         underlying_shares=number(_get(row, "underlyingSecurity/underlyingSecurityShares/value")),
         exercise_price=number(_get(row, "conversionOrExercisePrice/value")),
         expires=_date(_get(row, "expirationDate/value")),
-        footnotes=tuple(_footnotes(row)),
     )
-
-
-def _footnotes(row: etree._Element) -> Iterator[str]:
-    seen = set()
-    for reference in row.iter("footnoteId"):
-        if (name := reference.get("id", "")) not in seen:
-            seen.add(name)
-            yield name
 
 
 def _get(element: etree._Element, path: str) -> str:

@@ -1,13 +1,14 @@
 """The SEC's quarterly file of all insider reports: every open-market trade in it."""
 
 from collections import defaultdict
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
 from sec_filings_mcp.parse.datasets import read_table
 from sec_filings_mcp.parse.numbers import number
+from sec_filings_mcp.parse.repeats import ReportedTrade, replaced, shared
 
 PURCHASE, SALE = "P", "S"
 _INSIDE_ROLES = ("Director", "Officer")
@@ -36,21 +37,19 @@ class MarketTrade:
 
 
 def read_market_trades(archive: Path, code: str) -> list[MarketTrade]:
-    """Read the priced trades of one kind, each once.
-
-    An amendment repeats the trades of the report it corrects, and so do the reports of the other
-    members of a group: among reports with the same trade, the newest one counts.
-    """
+    """Read the priced trades of one kind, each once, however many reports repeat it."""
     reports = {row["ACCESSION_NUMBER"]: row for row in read_table(archive, "SUBMISSION")}
     owners: dict[str, list[dict[str, str]]] = defaultdict(list)
     for row in read_table(archive, "REPORTINGOWNER"):
         owners[row["ACCESSION_NUMBER"]].append(row)
-    same: dict[tuple[str, ...], dict[str, list[MarketTrade]]] = defaultdict(
-        lambda: defaultdict(list)
-    )
+    found: list[tuple[MarketTrade, ReportedTrade]] = []
     for row in read_table(archive, "NONDERIV_TRANS"):
         accession = row["ACCESSION_NUMBER"]
-        if row["TRANS_CODE"] != code or accession not in reports or accession not in owners:
+        if (
+            row["TRANS_CODE"] not in {PURCHASE, SALE}
+            or accession not in reports
+            or accession not in owners
+        ):
             continue
         shares, price = number(row["TRANS_SHARES"]), number(row["TRANS_PRICEPERSHARE"])
         if not shares or not price:
@@ -67,16 +66,41 @@ def read_market_trades(archive: Path, code: str) -> list[MarketTrade]:
             price=price,
             is_planned=report.get("AFF10B5ONE", "") in _YES,
         )
-        key = (trade.issuer_cik, row["TRANS_DATE"], row["TRANS_SHARES"])
-        same[(*key, row["SHRS_OWND_FOLWNG_TRANS"])][accession].append(trade)
+        found.append((trade, _as_reported(trade, row, report, owners[accession])))
+    # Of the trades of a group, keep the report of its officer or director.
+    found.sort(key=lambda pair: not pair[0].is_officer_or_director)
+    corrected = replaced(line for _, line in found)
+    standing = [pair for pair in found if pair[1] not in corrected]
+    repeated = shared(line for _, line in standing)
+    return [trade for trade, line in standing if line not in repeated and line.code == code]
 
-    def filed(accession: str) -> tuple[date, str]:
-        return _day(reports[accession]["FILING_DATE"]), accession
 
-    return [trade for by_report in same.values() for trade in by_report[max(by_report, key=filed)]]
+def _as_reported(
+    trade: MarketTrade,
+    row: Mapping[str, str],
+    report: Mapping[str, str],
+    owners: Collection[Mapping[str, str]],
+) -> ReportedTrade:
+    filed, original = _day(report["FILING_DATE"]), report.get("DATE_OF_ORIG_SUB", "")
+    return ReportedTrade(
+        accession=row["ACCESSION_NUMBER"],
+        issuer_cik=trade.issuer_cik,
+        insiders=frozenset(owner["RPTOWNERCIK"] for owner in owners),
+        filed=filed,
+        amends=(_day(original) if original else filed)
+        if report["DOCUMENT_TYPE"].endswith("/A")
+        else None,
+        has_large_owner=any("Ten" in owner["RPTOWNER_RELATIONSHIP"] for owner in owners),
+        code=row["TRANS_CODE"],
+        day=trade.day,
+        security=trade.security,
+        shares=trade.shares,
+        price=trade.price,
+        owned_after=number(row["SHRS_OWND_FOLWNG_TRANS"]) or 0,
+    )
 
 
-def _is_inside(owners: Collection[dict[str, str]]) -> bool:
+def _is_inside(owners: Collection[Mapping[str, str]]) -> bool:
     return any(role in owner["RPTOWNER_RELATIONSHIP"] for owner in owners for role in _INSIDE_ROLES)
 
 
