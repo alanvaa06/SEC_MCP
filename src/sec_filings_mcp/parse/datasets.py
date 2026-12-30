@@ -59,12 +59,12 @@ def month_end(year: int, month: int) -> date:
 
 
 def matching_rows(archive: Path, table: str, value: str) -> list[dict[str, str]]:
-    """Find the rows of a tab-separated table that hold a value in some column.
+    """Find the rows of a tab-separated table that hold a value, in any case, in an inner column.
 
     The holdings table of a quarter is over 400 MB: scanning the compressed file takes seconds
     and needs neither the memory to load it nor the disk to index it.
     """
-    needle = f"\t{value}\t".encode()
+    needle = f"\t{value}\t".upper().encode()
     rows: list[bytes] = []
     with ZipFile(archive) as bundle, bundle.open(_member(bundle, table)) as file:
         names = file.readline().decode().rstrip("\r\n").split("\t")
@@ -82,11 +82,12 @@ def matching_rows(archive: Path, table: str, value: str) -> list[dict[str, str]]
 
 
 def _lines_with(needle: bytes, block: bytes) -> Iterator[bytes]:
-    position = block.find(needle)
+    searched = block.upper()
+    position = searched.find(needle)
     while position >= 0:
         end = block.find(b"\n", position)
         yield block[block.rfind(b"\n", 0, position) + 1 : end]
-        position = block.find(needle, end)
+        position = searched.find(needle, end)
 
 
 def read_table(archive: Path, table: str, delimiter: str = "\t") -> Iterator[dict[str, str]]:

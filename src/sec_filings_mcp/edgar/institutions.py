@@ -154,7 +154,7 @@ class Institutions:
             )
         quarter = period.isoformat()
         rows = await self._bulk.extract(
-            f"13f-holders:{cusip}", dataset, lambda path: _lines_about(path, cusip)
+            f"13f-lines:{cusip}", dataset, lambda path: _lines_about(path, cusip)
         )
         filers = await self._bulk.extract("13f-full-reports", dataset, _filers)
         lines = [row for row in rows if row["period"] == quarter and row["put_call"] == position]
