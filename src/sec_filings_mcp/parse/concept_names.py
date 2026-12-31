@@ -28,7 +28,8 @@ _WHOLE_WORD = 3
 """Letters up to which a word is not taken for the start of a longer one."""
 _ENDINGS = (("sses", "ss"), ("ies", "y"), ("ss", "ss"), ("s", ""))
 _ALSO_CALLED = {
-    "revenue": "sales, net sales, turnover, net revenue, total revenue",
+    "revenue": "sales, net sales, total net sales, turnover, net revenue, total revenue, "
+    "total net revenue",
     "cost_of_revenue": "cost of sales, cost of goods sold, cogs",
     "research_and_development": "r&d, rnd",
     "selling_general_admin": "sg&a, sga, g&a, selling general and administrative",
@@ -54,12 +55,13 @@ _ALSO_CALLED = {
     "current_assets current_liabilities": "working capital",
     "accounts_payable": "trade payables, payables",
     "current_debt": "short-term debt, short-term borrowings",
-    "long_term_debt": "long-term borrowings",
+    "long_term_debt": "long-term borrowings, long-term debt excluding current portion, "
+    "long-term debt less current portion, long-term debt net of current portion",
     "long_term_debt current_debt": "debt, total debt, borrowings",
     "long_term_debt current_debt cash": "net debt",
     "operating_income depreciation_amortization": "ebitda",
     "retained_earnings": "accumulated deficit",
-    "shareholders_equity": "equity, total equity, book value",
+    "shareholders_equity": "equity, total equity, total shareholders equity, book value",
     "operating_cash_flow": "cash from operations, cash flow from operations, cfo, ocf",
     "depreciation_amortization": "d&a, depreciation, amortization",
     "stock_compensation": "stock-based compensation, stock comp, sbc",
@@ -68,14 +70,17 @@ _ALSO_CALLED = {
     "return_on_equity": "roe",
     "return_on_assets": "roa",
     "gross_margin operating_margin net_margin": "margins, profitability",
+    "gross_margin": "gross profit margin, gross margin percentage",
+    "operating_margin": "op margin, operating profit margin, ebit margin",
     "net_margin": "profit margin, net profit margin",
     "debt_to_equity": "leverage, debt equity ratio",
     "investing_cash_flow": "cash from investing",
     "financing_cash_flow": "cash from financing",
     "share_buybacks": "buybacks, repurchases, share repurchases, repurchases of common stock",
     "dividends_paid": "dividends",
-    "premiums_earned": "premiums",
-    "claims_incurred": "claims, losses incurred",
+    "net_interest_income": "nii",
+    "premiums_earned": "premiums, net premiums earned",
+    "claims_incurred": "claims, losses incurred, losses and loss adjustment expenses",
     "credit_loss_provision": "provision, provisions, provision for credit losses, "
     "loan loss provision, provision for loan losses",
     "ContractWithCustomerLiability": "deferred revenue, unearned revenue, contract liabilities",

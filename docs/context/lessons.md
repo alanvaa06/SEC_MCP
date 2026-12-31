@@ -26,3 +26,7 @@ it before.
 - Sorting a dataclass with an optional field fails as soon as one has it and another has not: give `sorted` a key.
 - Facts under a company's CIK are not always about that company (joint reports, 8-Ks with a target's accounts, shells): check with total assets.
 - Commit only after the full suite is green: a fixture recorded on another day changed the dates that other tests replay.
+- A log test must run at the level a user can choose, with the loggers as the CLI sets them: FastMCP's debug line with every argument stayed unseen while its logger was at info.
+- Before saying that a library does not log something, start the real server with `--log-level debug` and search its stderr.
+- Test logs over HTTP with a client of an older protocol too: it gets events, which another library logs, so silencing the first logger found was not enough.
+- To say what was first reported, read the facts as of that day. The first value under today's concept is not it when the concept changed.

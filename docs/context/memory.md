@@ -26,7 +26,8 @@ docs/context/archive/memory/<YYYY-MM-DD>.md, then compact in place. -->
 # what a short section leaves elsewhere (EX-13, EX-15, 40-F exhibits, the later DEF 14A) is named by `tools/pointers.py`, never fetched unasked: the model decides whether to spend the tokens.
 # comparing two texts pairs whole paragraphs first and then their parts, so that a paragraph split in two is no change.
 # text parsers must take linear time on any input: filings repeat headings thousands of times, so chains look up what can come before instead of trying everything.
-# toolsets let a client load part of the tools: all 20 definitions take about 7k tokens.
+# toolsets let a client load part of the tools: all 21 definitions take about 7.5k tokens.
+# what users send is never logged: at debug level FastMCP writes down the arguments of every call, and the MCP libraries write down whole answers for clients of older protocols, so the CLI keeps those loggers at info.
 
 ## Financial figures (2026-12-31)
 # four modules, one question each: `facts` (what was reported, by version), `fiscal` (which year and quarter is it), `metrics` (which concepts make a metric), `figures` (the value of a period).
@@ -45,6 +46,8 @@ docs/context/archive/memory/<YYYY-MM-DD>.md, then compact in place. -->
 # `as_of` cuts the facts when they are loaded, so that no later step can see what came after.
 # scales of a rendered statement are settled with the facts of the same filing when the heading is ambiguous.
 # doubts about a figure (`tools/caveats.py`) are warnings next to the value, never a correction of it.
+# what is added or subtracted to compute a quarter or a trailing year must be on one basis: each term as it was known when the others were last given. If a restatement came between and left part of them behind, the figure is missing with its reason.
+# a split declared without restated share counts is dated by restated earnings per share: Alphabet gave no count of all its classes for years.
 # trailing twelve months exist only for sums: an average, or a figure per share, of four quarters is not derived.
 # a value that looks a thousand times too small or large is returned as filed, with a warning.
 
@@ -52,6 +55,14 @@ docs/context/archive/memory/<YYYY-MM-DD>.md, then compact in place. -->
 # facts from an 8-K whose total assets later reports contradict are left out: they are of a company that was bought.
 # revenue, main costs, pretax income, capex and debt flows follow the last report on a period even if it uses another concept. For other metrics the later concept is too often a narrower one (measured over 900 companies).
 # an amount that a later report only rounds is not a restatement, and the exact one is kept.
+
+## Checking figures (2026-12-31)
+# a figure to check comes as text, because its written digits say how far it was rounded: 416.2 agrees with 416.161, 416.20 does not. Notations that can be read two ways ("1,5") are refused.
+# verdicts compare exact decimals with the value in force; a hint only explains a mismatch and never changes it.
+# `restated` compares with what was known on the day of a period's first report, not with the first value of today's concept: companies change the concept when they restate. It needs a later filing that changed a term; two readings of the same reports are not a restatement.
+# a hint that another period or concept agrees needs four digits, or three among the nearest periods: with fewer some amount agrees by chance.
+# adjusted names, other currencies and dates that end no period are `no_data`, never matched to the nearest thing.
+# `tools/provenance.py` says where a figure comes from (concepts, splits, computed quarters) for `get_financials` and `check_figures` alike.
 
 ## Ownership and pay (2026-12-30)
 # trades of one insider, day and security are merged into one row with the average price; filer mistakes are copied and flagged, never corrected.

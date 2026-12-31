@@ -8,6 +8,20 @@ JOINT_REPORT = "0001628280-26-070205"
 """By American States Water and its subsidiary Golden State Water."""
 AS_THE_SUBSIDIARY = "https://www.sec.gov/Archives/edgar/data/92116/000162828026070205/"
 
+APPLE_IN_MILLIONS = (
+    ("revenue", "416,161", "391,035", "383,285", "394,328", "365,817"),
+    ("cost_of_revenue", "220,960", "210,352", "214,137", "223,546", "212,981"),
+    ("gross_profit", "195,201", "180,683", "169,148", "170,782", "152,836"),
+    ("research_and_development", "34,550", "31,370", "29,915", "26,251", "21,914"),
+    ("selling_general_admin", "27,601", "26,097", "24,932", "25,094", "21,973"),
+    ("operating_income", "133,050", "123,216", "114,301", "119,437", "108,949"),
+    ("net_income", "112,010", "93,736", "96,995", "99,803", "94,680"),
+    ("operating_cash_flow", "111,482", "118,254", "110,543", "122,151", "104,038"),
+    ("capital_expenditure", "12,715", "9,447", "10,959", "10,708", "11,085"),
+    ("total_assets", "359,241", "364,980", "352,583", "352,755", "351,002"),
+)
+"""Fiscal 2025 back to 2021, as printed in its annual reports."""
+
 SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "find_apple": ("find_company", {"query": "apple"}),
     "find_by_cik": ("find_company", {"query": "1067983"}),
@@ -95,6 +109,44 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "trailing": (
         "get_financials",
         {"company": "AAPL", "frequency": "ttm", "periods": 1, "as_of": "2025-08-31"},
+    ),
+    "checked": (
+        "check_figures",
+        {
+            "company": "AAPL",
+            "figures": [
+                {"ref": "B2", "metric": "revenue", "period": "FY2025", "value": "416,161"},
+                {"ref": "B3", "metric": "gross_margin", "period": "FY2025", "value": "46.9%"},
+                {"ref": "B4", "metric": "revenue", "period": "FY2009", "value": "36,537"},
+                {"ref": "B5", "metric": "net_income", "period": "FY2025", "value": "112,100"},
+                {"ref": "B6", "metric": "adjusted EBITDA", "period": "FY2025", "value": "144,748"},
+            ],
+            "scale": "millions",
+            "as_of": "2025-12-31",
+        },
+    ),
+    "checked_abroad": (
+        "check_figures",
+        {
+            "company": "TSM",
+            "figures": [{"metric": "revenue", "period": "2024-12-31", "value": "NT$2,894.3"}],
+            "scale": "billions",
+        },
+    ),
+    "checked_fifty": (
+        "check_figures",
+        {
+            "company": "AAPL",
+            "figures": [
+                {"ref": f"Model!{column}{row}", "metric": metric, "period": year, "value": value}
+                for row, (metric, *values) in enumerate(APPLE_IN_MILLIONS, 5)
+                for column, year, value in zip(
+                    "BCDEF", ("FY2025", "FY2024", "FY2023", "FY2022", "FY2021"), values, strict=True
+                )
+            ],
+            "scale": "millions",
+            "as_of": "2025-12-31",
+        },
     ),
     "before_restated": (
         "get_financials",

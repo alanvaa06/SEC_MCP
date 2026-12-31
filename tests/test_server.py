@@ -5,18 +5,15 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from typing import Any
 
-import httpx2
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 
-from sec_filings_mcp.auth import SharedToken
 from sec_filings_mcp.config import Settings
 from sec_filings_mcp.server import TOOLSETS, build_server
+from tests.helpers import HEADERS, call_of, web
 from tests.replay import Recordings
 from tests.scenarios import APPLE_2025, SCENARIOS
 
@@ -25,9 +22,8 @@ TOOLS = {
     "search_in_filing", "compare_filings", "get_financials", "get_concept_history",
     "get_statement", "get_breakdown", "screen_companies", "get_insider_activity",
     "get_large_owners", "get_13f_portfolio", "get_13f_holders", "get_fund_holdings",
-    "get_executive_pay", "rank_insider_trades", "get_fails_to_deliver",
+    "get_executive_pay", "rank_insider_trades", "get_fails_to_deliver", "check_figures",
 }  # fmt: skip
-TOKEN = "a-secret-of-more-than-thirty-two-characters"
 CHARACTERS_PER_TOKEN = 4
 
 
@@ -113,6 +109,15 @@ async def test_prompts_name_only_tools_that_are_loaded(settings: Settings) -> No
         ("search_filings", {"query": "x", "filed_to": "1999-01-01"}, "list_filings"),
         ("get_financials", {"company": "AAPL", "metrics": ["zebra"]}, "free_cash_flow"),
         ("get_financials", {"company": "AAPL", "as_of": "2005-01-01"}, "2005-01-01"),
+        (
+            "check_figures",
+            {
+                "company": "AAPL",
+                "figures": [{"metric": "revenue", "period": "FY2004", "value": "1"}],
+                "as_of": "2005-01-01",
+            },
+            "2005-01-01",
+        ),
         ("get_concept_history", {"company": "AAPL", "concept": "zebra"}, "get_statement"),
         (
             "get_concept_history",
@@ -171,6 +176,17 @@ async def test_errors_say_what_to_do(
     assert advice in str(result.content)
 
 
+async def test_a_refused_list_is_not_repeated(client: Client[Any]) -> None:
+    """It may be long, or hold what the user would not have in a log."""
+    figure = {"metric": "revenue", "period": "FY2025", "value": "918,273"}
+    for figures in ([figure] * 51, figure):
+        arguments = {"company": "AAPL", "figures": figures}
+        result = await client.call_tool("check_figures", arguments, raise_on_error=False)
+        assert result.is_error
+        assert "`figures`" in str(result.content)
+        assert "918" not in str(result.content)
+
+
 async def test_bugs_are_not_shown_to_the_caller(
     client: Client[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -183,36 +199,11 @@ async def test_bugs_are_not_shown_to_the_caller(
     assert "secret detail" not in str(result.content)
 
 
-@asynccontextmanager
-async def web(settings: Settings, recordings: Recordings) -> AsyncIterator[httpx2.AsyncClient]:
-    """Serve the HTTP app behind a token, without a socket."""
-    server = build_server(settings, auth=SharedToken(TOKEN), transport=recordings)
-    app = server.http_app(stateless_http=True, host_origin_protection=True)
-    async with (
-        app.router.lifespan_context(app),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app), base_url="http://127.0.0.1:8000"
-        ) as http,
-    ):
-        yield http
-
-
-def _call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    params = {"name": tool, "arguments": arguments}
-    return {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
-
-
-HEADERS = {
-    "authorization": f"Bearer {TOKEN}",
-    "accept": "application/json, text/event-stream",
-}
-
-
 @pytest.mark.usefixtures("recorded_day")
 async def test_http_answers_a_call_with_the_token(
     settings: Settings, recordings: Recordings
 ) -> None:
-    body = _call(*SCENARIOS["annual_reports"])
+    body = call_of(*SCENARIOS["annual_reports"])
     async with web(settings, recordings) as http:
         answer = await http.post("/mcp", json=body, headers=HEADERS)
     assert answer.status_code == 200
@@ -232,7 +223,7 @@ async def test_http_answers_a_call_with_the_token(
 async def test_http_turns_away(
     settings: Settings, recordings: Recordings, changed: dict[str, str], status: int
 ) -> None:
-    body = _call(*SCENARIOS["annual_reports"])
+    body = call_of(*SCENARIOS["annual_reports"])
     async with web(settings, recordings) as http:
         answer = await http.post("/mcp", json=body, headers=HEADERS | changed)
     assert answer.status_code == status
