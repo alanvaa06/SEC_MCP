@@ -414,12 +414,25 @@ def _headings_in(
 
 
 def _best_sequence(candidates: list[_Candidate], end: int) -> list[_Candidate]:
-    """Pick the in-order chain with the best headings and the most text between them."""
+    """Pick the in-order chain with the best headings and the most text between them.
+
+    Beyond a certain length text earns nothing more. So of the headings that are further on than
+    that, only the best one of each Item can follow.
+    """
     best: list[tuple[float, int | None]] = [(0.0, None)] * len(candidates)
+    far: dict[int, int] = {}
+    near_until = len(candidates)
     for i in range(len(candidates) - 1, -1, -1):
         this = candidates[i]
+        while near_until > i + 1 and (
+            candidates[near_until - 1].offset - this.offset >= _LONG_SECTION
+        ):
+            near_until -= 1
+            known = far.get(candidates[near_until].order)
+            if known is None or best[near_until][0] >= best[known][0]:
+                far[candidates[near_until].order] = near_until
         value, following = this.score + _reward(end - this.offset), None
-        for j in range(i + 1, len(candidates)):
+        for j in (*range(i + 1, near_until), *sorted(far.values())):
             if candidates[j].order > this.order and candidates[j].line > this.line:
                 total = this.score + _reward(candidates[j].offset - this.offset) + best[j][0]
                 if total > value:

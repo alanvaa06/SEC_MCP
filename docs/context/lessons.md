@@ -19,7 +19,7 @@ it before.
 - `SCENARIOS` holds successful calls only: a call that ends in an error belongs in `test_errors_say_what_to_do`.
 - When two taxonomies name the same thing, take the one the filing uses more, not the first of a list: one stray tag hid Diageo's sales by country.
 - Heuristics on filing text: measure them against a truth from elsewhere (FilingSummary titles, tagged facts) over hundreds of filings, and again after every change.
-- Feed every text parser half a megabyte of one repeated heading, paragraph and table row: three of them took quadratic time and no real filing had shown it.
+- Feed every text parser half a megabyte of one repeated heading, paragraph and table row: several took quadratic time. One cost 12 s on a real proxy: a pattern that starts with `[^.]*` tries every position. `tests/test_long_text.py` holds the phrases; add one for each new parser.
 - Independent reviewers with their own questions found what thousands of automatic checks had not: ask for them before calling a tool finished.
 - A warning that fires on a true fact is worse than none: test it on cases that look alike and are not (a crash against a split).
 - Read the whole log of a soak test before saying that nothing failed: the last lines do not show a crash in the middle.

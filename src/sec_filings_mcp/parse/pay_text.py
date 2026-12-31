@@ -10,6 +10,7 @@ from itertools import pairwise
 from sec_filings_mcp.parse.pay import A_TITLE, PARTS, PayRow, name_and_title
 
 _HEADING = re.compile(r"summary\s+compensation\s+table", re.I)
+_A_YEAR = re.compile(r"20\d{2}")
 _A_ROW = re.compile(
     r"(?<![\w,/-])(?P<year>20\d{2})(?:\s*\(\w{1,2}\))*"
     r"(?P<amounts>(?:[\s|$]+(?:\d{1,3}(?:,\d{3})*|[-–—]{1,3})(?![\d,.–—-])(?:\s?\(\w{1,3}\))*){3,10})"
@@ -35,6 +36,8 @@ def read_pay_as_text(text: str) -> list[PayRow]:
     """Find the table in a document's text, and return it if its rows add up."""
     best: list[PayRow] = []
     for heading in _HEADING.finditer(text):
+        if not _A_YEAR.search(text, heading.end(), heading.end() + _LONGEST_HEADER + 4):
+            continue
         window = text[heading.end() : heading.end() + _REACH]
         found = list(_A_ROW.finditer(window))
         if len(found) < _FEWEST_ROWS or found[0].start() > _LONGEST_HEADER:

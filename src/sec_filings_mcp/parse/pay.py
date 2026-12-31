@@ -81,10 +81,11 @@ _RATIO = re.compile(
     re.I,
 )
 _CURRENCY = re.compile(
-    r"[^.\n]*\b(?:(?:Canadian|Australian|New Zealand|Singapore|Hong Kong) dollars|euros?|"
-    r"pounds? sterling|British pounds|Swiss francs|Israeli shekels|NIS)\b[^.\n]*",
+    r"\b(?:(?:Canadian|Australian|New Zealand|Singapore|Hong Kong) dollars|euros?|"
+    r"pounds? sterling|British pounds|Swiss francs|Israeli shekels|NIS)\b",
     re.I,
 )
+_SENTENCE_END = re.compile(r"[.\n]")
 _ALL_AMOUNTS = re.compile(
     r"\b(?:all|unless|otherwise)\b.*\b(?:amounts?|figures|values|references)\b|"
     r"\b(?:amounts?|figures|values|references)\b.*\b(?:all|unless|otherwise)\b",
@@ -98,6 +99,7 @@ _RATIO_TOPIC = re.compile(
 )
 _SENTENCE_START = re.compile(r"\n|(?<!Mr)(?<!Ms)(?<!Dr)(?<!Mrs)\.\s+(?=[A-Z])")
 _RATIO_REACH = 2500
+_LONGEST_RATIO = 100
 _SENTENCE = 400
 _ABBREVIATION = re.compile(r"\s*(?!III\b)[A-Z]{3,5}")
 _OF_A_TITLE = re.compile(
@@ -109,6 +111,7 @@ _FEWEST_ROWS = 2
 _FEWEST_AMOUNTS = 3
 _LONGEST_HEADER = 6
 _LONGEST_LABEL = 200
+_LONGEST_TITLE = 1_000
 _A_YEAR = 365
 _ROUNDING = 0.002
 _LINES_OF_TITLE = 3
@@ -261,7 +264,9 @@ def _all_add_up(rows: Sequence[PayRow]) -> bool:
 def stated_currency(text: str) -> str | None:
     """Return the sentence that says amounts are in a currency other than the US dollar."""
     for found in _CURRENCY.finditer(text):
-        sentence = " ".join(found[0].split())
+        before = _SENTENCE_END.split(text[max(0, found.start() - _SENTENCE) : found.start()])[-1]
+        after = _SENTENCE_END.split(text[found.start() : found.end() + _SENTENCE])[0]
+        sentence = " ".join((before + after).split())
         if (
             len(sentence) < _SENTENCE
             and _ALL_AMOUNTS.search(sentence)
@@ -273,17 +278,20 @@ def stated_currency(text: str) -> str | None:
 
 def pay_ratio(text: str) -> tuple[float, str] | None:
     """Find the ratio of the CEO's pay to the median employee's, and the sentence that says it."""
+    searched = 0
     for topic in _RATIO_TOPIC.finditer(text):
         window = text[topic.start() : topic.start() + _RATIO_REACH]
-        for match in _RATIO.finditer(window):
+        start = max(0, searched - _LONGEST_RATIO - topic.start())
+        searched = topic.start() + _RATIO_REACH
+        for match in _RATIO.finditer(window, start):
             written = next(filter(None, match.groups()))
             ratio = _in_words(written) if match["words"] else _in_digits(written)
             before, after = window[: match.start()], window[match.end() :]
             if ratio not in {0, 1} and re.search(
                 r"ratio|times", before[-_SENTENCE:] + match[0], re.I
             ):
-                start = max((m.end() for m in _SENTENCE_START.finditer(before)), default=0)
-                sentence = f"{before[start:]}{match[0]}{after.partition(chr(10))[0]}"
+                begins = max((m.end() for m in _SENTENCE_START.finditer(before)), default=0)
+                sentence = f"{before[begins:]}{match[0]}{after.partition(chr(10))[0]}"
                 return ratio, " ".join(sentence[:_SENTENCE].split()).strip("■•| .")
     return None
 
@@ -475,7 +483,7 @@ def _fields(header: Sequence[Row]) -> dict[int, str]:
     width = max((cell.last + 1 for row in header for cell in row), default=0)
     fields = {}
     for column, title in enumerate(column_titles(header, width)):
-        words = " ".join(title.lower().split())
+        words = " ".join(title.lower().split())[:_LONGEST_TITLE]
         if subtotal := _SUBTOTAL.search(words):
             of = subtotal["awards"] or subtotal["of"] or "incentive"
             part = {"option": "option_awards", "incentive": "incentive_plan"}.get(of)
