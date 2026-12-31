@@ -16,4 +16,7 @@ it before.
 - Metrics: preferring an exact amount to a rounded one looked safe and was not: it swapped net income for the one that includes minority interests.
 - Lists of reports: count how many real filings lack each statement. Two cases (banks, early 2022) were 1.5% of filings and no single test showed them.
 - Joint reports: never trust the CIK under which the SEC files a fact; check whose it is on the cover.
+- `SCENARIOS` holds successful calls only: a call that ends in an error belongs in `test_errors_say_what_to_do`.
+- When two taxonomies name the same thing, take the one the filing uses more, not the first of a list: one stray tag hid Diageo's sales by country.
+- Heuristics on filing text: measure them against a truth from elsewhere (FilingSummary titles, tagged facts) over hundreds of filings, and again after every change.
 - Commit only after the full suite is green: a fixture recorded on another day changed the dates that other tests replay.

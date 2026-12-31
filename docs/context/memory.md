@@ -20,6 +20,9 @@ docs/context/archive/memory/<YYYY-MM-DD>.md, then compact in place. -->
 # wide lists are `{columns, rows}`: about half the tokens of a list of objects.
 # text offsets count from the start of the document, also when reading a section, so tools can pass them to each other.
 # no tool for structured forms (D, 144, N-CEN...): `read_filing` renders any XML form as an outline.
+# scenarios in `tests/scenarios.py` are the one list of calls: they are recorded, replayed, checked for size and run live every week.
+# a ticker that no company has today is looked up through the filer counts of full-text search; the answer says "seems" unless EDGAR shows the ticker beside the name.
+# notes to the statements are found by the numbering that makes the longest chain in one style, not by a list of heading formats.
 # toolsets let a client load part of the tools: all 20 definitions take about 7k tokens.
 
 ## Financial figures (2026-12-31)
@@ -34,9 +37,15 @@ docs/context/archive/memory/<YYYY-MM-DD>.md, then compact in place. -->
 # screens rank with frames and confirm the first ones with the companies' own facts, because frames mix proxies, scales and joint reports.
 # screen_companies refuses to rank cash flows by quarter market-wide: only first fiscal quarters are reported alone. For named peers it computes them.
 # ties are ordered by CIK, so that the same question has the same answer in every process.
+# `as_of` cuts the facts when they are loaded, so that no later step can see what came after.
+# scales of a rendered statement are settled with the facts of the same filing when the heading is ambiguous.
+# doubts about a figure (`tools/caveats.py`) are warnings next to the value, never a correction of it.
+# trailing twelve months exist only for sums: an average, or a figure per share, of four quarters is not derived.
 # a value that looks a thousand times too small or large is returned as filed, with a warning.
 
 ## Ownership and pay (2026-12-30)
 # trades of one insider, day and security are merged into one row with the average price; filer mistakes are copied and flagged, never corrected.
 # amounts of 13F filers that still use thousands are converted when share prices prove it, with a warning.
+# a holding whose CUSIP changed is carried over with the switches seen in the fails-to-deliver files; with an unknown ratio it stays closed plus new, with a warning.
+# trades with code P or S that a footnote or a common price shows to be off the market are marked `off_market`.
 # net income is left out of pay versus performance: filers tag it with the wrong scale too often.

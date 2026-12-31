@@ -12,6 +12,8 @@ Behavior seen in live responses in December 2026, most of it documented nowhere.
   gives 404, so a filing's URL needs its CIK and its accession number.
 - `company_tickers_exchange.json` has CIK, name, ticker and exchange; `company_tickers_mf.json` has
   the CIK, series, class and ticker of funds. The first ones listed are the largest companies.
+- Those lists hold today's tickers only. The one of a company that was acquired, delisted or renamed
+  can be found with full-text search: see below.
 
 ## Filings
 
@@ -42,6 +44,11 @@ Behavior seen in live responses in December 2026, most of it documented nowhere.
   index instead ("Item 7 … Pages 40-65"), or contents in two columns.
 - Statements may come after the last Item, in an exhibit (EX-13) or in both; MD&A too.
 - 10-Q headings may leave out "Part I", and its Items may come out of order.
+- Notes to the financial statements are numbered in many ways: "Note 1 –", "1.", "(1)", "NOTE A.".
+  Letters mostly divide note 1, and number the notes only where nothing else does. Page heads repeat
+  "Notes to … Statements". The number of a subject changes from year to year.
+- Executive pay: Item 6 of a 20-F, often as a reference to an exhibit. Companies that file 40-F put
+  it in the meeting circular, an EX-99 of a 6-K.
 
 ## Full-text search (efts)
 
@@ -54,6 +61,10 @@ Behavior seen in live responses in December 2026, most of it documented nowhere.
   searched as a word. An accession number as the query finds its filing.
 - `forms=10-K/A` only works alone: mixed with plain forms it asks for both at once.
 - Straight and curly apostrophes are different characters to it.
+- `aggregations.entity_filter` counts the matches by filer, for the whole result and not the page.
+  Its labels have the last ticker of many filers, `Walgreens Boots Alliance, Inc.  (WBA)  (CIK …)`,
+  and searching `"TWTR" "trading symbol"` puts the company that had the ticker first. A buyer's
+  filings can outnumber those of the company it bought.
 - `keysTyped` suggests filers of every kind: companies, managers and people. Punctuation breaks it.
 
 ## XBRL
@@ -110,6 +121,12 @@ total. Seen in many large companies, and handled in `parse/metrics.py`:
   or a quarter with wrong dates.
 - The same amount comes back with the opposite sign in about 4,300 cases over 2,000 companies. For
   something paid or owed the positive one is right.
+- After a split, all that was filed before the first restated report is on the old basis, the last
+  10-K included.
+- An instance has the same fact several times, exact in a table and rounded in a sentence. The one
+  with the most `decimals` is right.
+- Utilities and real estate companies tag a small `PropertyPlantAndEquipmentNet` next to the real
+  one.
 - In 1 to 2% of company-years the share count is in the wrong scale, by 1,000 or a million.
 - `NetIncomeLoss` and `ProfitLoss` in `frames` often come from the pay table of a proxy, rounded or
   in the wrong scale.
@@ -127,7 +144,10 @@ total. Seen in many large companies, and handled in `parse/metrics.py`:
 
 - Figures have the sign that the statement prints, not the one of the fact.
 - The heading gives a scale only for the currencies that have one. With "₫ in Millions" the dollar
-  columns are whole. "$ in Thousands, $ in Millions" follows the order of the columns.
+  columns are whole. It scales other units too: "ft² in Thousands, $ in Millions".
+- The unit of a row follows a bar in its label, or ends the name of the column, or is in the heading.
+- With several currencies that share the `$` sign, the order of the scales is not that of the
+  columns. Only the facts of the filing settle it.
 - About 1 in 2,500 headings gives a scale to amounts that are whole. The other statements tell.
 - In early 2022 many balance sheets were listed as `Uncategorized`; the long name still says
   `Statement`. Banks call theirs a "Statement of Condition".
@@ -142,11 +162,20 @@ total. Seen in many large companies, and handled in `parse/metrics.py`:
 - **13F data sets**: one ZIP per three months of *filing* dates, such as
   `01sep2026-30nov2026_form13f.zip`; `2023q4_form13f.zip` and the like before 2024.
 - **Schedules 13D and 13G**: XML as `SCHEDULE 13D/13G` since December 2024; text or HTML as
-  `SC 13D/13G` before. A company sometimes files them for its own executives. A split or a merger
-  changes the CUSIP, so match old ones by company too.
+  `SC 13D/13G` before. A company sometimes files them for its own executives. The covers of the old
+  ones are free text, one per person, and the filer that EDGAR names is often not the largest owner
+  (Polestar: Volvo filed with 18%, for a group whose head had 82%).
+- **CUSIPs change** with reverse splits, some forward ones, mergers, a new state or name, and when an
+  ETF moves to another trust: 200 to 450 a quarter. Exxon Mobil and Lam Research changed theirs. The
+  fails-to-deliver files show the switch: the same ticker with another CUSIP, days apart. A ticker
+  that comes back months later is another company.
 - **Forms 3, 4, 5 and 144**: the XML is `primaryDocument` without its `xsl…/` folder. Prices are
   typed by hand: totals entered as a price are common. Insiders of foreign issuers report since
-  2026.
+  2026, and filed some 144s before. Codes P and S are not always open-market trades: they cover
+  private deals, purchases in an offering, tender offers and savings plans too, and at most a
+  footnote says so. Reports may list the trades of a day newest first. An insider may report
+  ordinary shares and ADSs side by side.
+- Form 144 is on EDGAR in bulk since April 2023.
 - **Insider data sets**: quarterly since 2006. A 4/A repeats the trades of the form it amends, and
   the members of a group each report the same ones.
 - **N-PORT**: public since 2019. The third of the three monthly returns is the latest. A security
@@ -165,6 +194,7 @@ total. Seen in many large companies, and handled in `parse/metrics.py`:
 
 ## Fails to deliver
 
+- A price can be wrong on the day of a merger (Exxon Mobil at 0.01 on 2026-07-02).
 - Two files a month since July 2009, quarterly ones back to 2004. Before September 2008 only
   balances over 10,000 shares are listed, and 2004 has no prices.
 - The quantity is the balance still open, not new fails. The price is the close of the day before. A

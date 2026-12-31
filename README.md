@@ -50,7 +50,7 @@ Then ask, for example:
 
 | Tool | Returns | Source |
 | --- | --- | --- |
-| `find_company` | CIK, tickers, industry, fiscal year end, former names, latest reports | submissions |
+| `find_company` | CIK, tickers present and past, industry, fiscal year end, latest reports | submissions |
 | **filings** | | |
 | `list_filings` | One filer's filings since the 1990s, by form, date or 8-K Item | submissions |
 | `search_filings` | Filings of any company that contain some words, since 2001 | full-text search |
@@ -99,8 +99,8 @@ as_of="2025-08-15")`
     ]
   },
   "values": {
-    "columns": ["metric", "Q4 FY2025", "Q3 FY2025"],
-    "rows": [["revenue", 76441000000, 70066000000]]
+    "columns": ["metric", "unit", "Q4 FY2025", "Q3 FY2025"],
+    "rows": [["revenue", "USD", 76441000000, 70066000000]]
   },
   "concepts": {"revenue": "RevenueFromContractWithCustomerExcludingAssessedTax"},
   "differences": {
@@ -163,7 +163,9 @@ divide `SEC_MCP_REQUESTS_PER_SECOND` among machines.
   It has no short positions and no cash. Portfolios go back to 2013.
 - **N-PORT** is public for the last month of each fiscal quarter, about 60 days later.
 - **Insider prices and Form 144 values** are typed by hand. The server flags those far from other
-  trades of the same weeks.
+  trades of the same weeks, and purchases that were not made on the market.
+- **Notes to the financial statements** can be read by number in most reports. A few foreign ones
+  number them in ways that are not recognized: search those by words.
 - **`rank_insider_trades` and `get_13f_holders`** use files the SEC publishes after the quarter. The
   first question about a quarter downloads one (10 to 110 MB); later ones are answered from disk.
 - Prices, estimates and news are not in EDGAR, and not here.
