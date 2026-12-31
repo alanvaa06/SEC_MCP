@@ -42,9 +42,21 @@ from sec_filings_mcp.parse.reports import (
     part_of,
     part_without,
 )
-from sec_filings_mcp.parse.splits import split_among_holders, split_of_position
+from sec_filings_mcp.parse.splits import (
+    split_among_holders,
+    split_at_switch,
+    split_at_switch_among_holders,
+    split_of_position,
+)
 from sec_filings_mcp.parse.stakes import cusip_in, event_in, parse_stake_text, person_in
 from sec_filings_mcp.parse.submissions import Filing, own_reports
+from sec_filings_mcp.parse.switches import (
+    Switch,
+    carried_over,
+    find_switches,
+    read_spells,
+    same_security,
+)
 from tests.replay import FIXTURES
 
 
@@ -367,6 +379,62 @@ FAILS = """SETTLEMENT DATE|CUSIP|SYMBOL|QUANTITY (FAILS)|DESCRIPTION|PRICE
 20210126|874039100|TSM|100|TAIWAN SEMICONDUCTOR SPON ADS|.
 Trailer record count 3
 """
+
+
+HEADER = "SETTLEMENT DATE|CUSIP|SYMBOL|QUANTITY (FAILS)|DESCRIPTION|PRICE"
+
+
+def _switches(tmp_path: Path, *rows: str) -> dict[str, Switch]:
+    archive = _archive(tmp_path / "f.zip", cnsfails="\r\n".join([HEADER, *rows]))
+    return find_switches([read_spells(archive)])
+
+
+def test_a_ticker_goes_on_under_a_new_cusip(tmp_path: Path) -> None:
+    switches = _switches(
+        tmp_path,
+        "20241002|512807108|LRCX|10|LAM RESEARCH CORP|801.10",
+        "20241003|512807108|LRCX|10|LAM RESEARCH CORP|814.09",
+        "20241004|512807306|LRCX|10|LAM RESH CORP COM NEW (DE)|81.11",
+        "20241001|09247X101|BLK|10|BLACKROCK INC|934.02",
+        "20241003|09290D101|BLK|10|BLACKROCK INC FDG INC COM|957.25",
+        # Another company took the ticker months after the first one left it.
+        "20260407|19423L672|SPCX|10|COLLABORATIVE INVT SER TR|21.98",
+        "20260615|84615Q103|SPCX|10|SPACE EXPL TECHNOLOGIES CORP|160.95",
+    )
+    assert {old: switch.cusip for old, switch in switches.items()} == {
+        "512807108": "512807306",
+        "09247X101": "09290D101",
+    }
+    assert same_security("09290D101", switches) == ["09247X101", "09290D101"]
+    before: dict[tuple[str, ...], float]
+    before = {("512807108", ""): 100.0, ("09247X101", ""): 7.0, ("09247X101", "Put"): 5.0}
+    now: dict[tuple[str, ...], float] = {("512807306", ""): 1_150.0, ("09290D101", ""): 6.0}
+    assert carried_over(before, now, switches) == {
+        ("512807306", ""): (("512807108", ""), 10),
+        ("09290D101", ""): (("09247X101", ""), 1),
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "amount", "before", "expected"),
+    [
+        (1.02, 90, 100, 1),
+        (0.0996, 1_150, 100, 10),
+        (8.7, 1_000, 9_000, 1 / 9),  # The price is off, but the holder did not trade.
+        (8.7, 1_100, 9_000, None),
+        (0.8, 100, 100, 1),
+    ],
+)
+def test_the_ratio_of_a_split_with_a_new_cusip(
+    change: float, amount: float, before: float, expected: float | None
+) -> None:
+    assert split_at_switch(change, amount, before) == expected
+
+
+def test_the_typical_holder_tells_the_ratio_of_a_reverse_split() -> None:
+    assert split_at_switch_among_holders(8.7, 0.108) == 1 / 9
+    assert split_at_switch_among_holders(24.6, 0.0409) == 1 / 25
+    assert split_at_switch_among_holders(24.6, 1.0) is None
 
 
 def test_fails_to_deliver(tmp_path: Path) -> None:

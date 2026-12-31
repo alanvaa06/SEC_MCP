@@ -1,6 +1,7 @@
 """Institutional managers' holdings, from Form 13F."""
 
 import asyncio
+import math
 from collections.abc import Collection, Mapping, Sequence
 from datetime import date, timedelta
 from typing import Annotated, Any, Literal
@@ -18,6 +19,7 @@ from sec_filings_mcp.parse.holdings import (
 )
 from sec_filings_mcp.parse.splits import may_be_split, split_name, split_of_position
 from sec_filings_mcp.parse.submissions import Filing
+from sec_filings_mcp.parse.switches import Switch, carried_over, same_security
 from sec_filings_mcp.tools.arguments import (
     AsOfArg,
     OffsetArg,
@@ -38,7 +40,12 @@ _DUE = timedelta(days=46)
 _UNKNOWN = "no earlier report"
 """A holder without a full report for the quarter before: it may have held the security then."""
 
-Key = tuple[str, str, str]
+_NAMED = 5
+"""How many securities a warning lists."""
+
+Key = tuple[str, ...]
+Recoded = Mapping[Key, tuple[Key, float | None]]
+"""Positions whose security got a new CUSIP: see `carried_over`."""
 
 
 class Portfolio(Output):
@@ -136,7 +143,14 @@ async def get_13f_portfolio(
         and may_be_split(line.value / (line.amount or 1), was.value / (was.amount or 1))
     ]
     drops = await tools.bulk.price_drops(moved, before, period)
-    rows = _portfolio_rows(held, held_before, total, drops)
+    recoded = {}
+    if held_before and held.keys() - held_before.keys() and held_before.keys() - held.keys():
+        recoded = carried_over(
+            {key: line.amount for key, line in held_before.items()},
+            {key: line.amount for key, line in held.items()},
+            await tools.bulk.switches(before, period),
+        )
+    rows = _portfolio_rows(held, held_before, total, drops, recoded)
     counts = _count(rows) if held_before is not None else None
     if view == "changes":
         if held_before is None:
@@ -171,13 +185,14 @@ async def get_13f_portfolio(
         holdings=table(
             (
                 "issuer", "class", "cusip", "option", "unit", "shares", "value", "weight",
-                "change", "change_pct", "status", "split",
+                "change", "change_pct", "status", "split", "former_cusip",
             ),
             shown,
         ),
         page=page,
         warnings=[
             *_portfolio_warnings(reports, held.values(), total),
+            *unknown_ratios(recoded, {key: line.issuer for key, line in held.items()}),
             *(_is_old(period, as_of or date.today()) if quarter is None else ()),
         ],
     )  # fmt: skip
@@ -200,15 +215,22 @@ def _portfolio_rows(
     before: Mapping[Key, Holding] | None,
     total: float,
     drops: Mapping[str, float],
+    recoded: Recoded,
 ) -> list[dict[str, Any]]:
+    """Set the positions of two quarters side by side, also those that changed their CUSIP."""
+    same = {key: old for key, (old, ratio) in recoded.items() if ratio}
     rows: list[dict[str, Any]] = []
     for key in {**held, **(before or {})}:
-        now, then = held.get(key), (before or {}).get(key)
+        if key in same.values():
+            continue
+        now, then = held.get(key), (before or {}).get(same.get(key, key))
         line = now or then
         if line is None:
             continue
         shares, was = now.amount if now else 0, then.amount if then else 0
-        split = split_of_position(drops.get(line.cusip, 1), shares, was)
+        split: float = split_of_position(drops.get(line.cusip, 1), shares, was)
+        if key in same:
+            split = recoded[key][1] or 1
         was *= split
         change, status = shares - was, _status(shares, was)
         price = line.value / line.amount if line.amount else 0
@@ -226,11 +248,28 @@ def _portfolio_rows(
                 "change_pct": round(change / was, 4) if was else None,
                 "status": status if before is not None else None,
                 "split": split_name(split),
+                "former_cusip": same[key][0] if key in same else None,
                 "moved": 0 if status == "unchanged" else change * price,
             }
         )
     rows.sort(key=lambda row: row["value"], reverse=True)
     return rows
+
+
+def unknown_ratios(recoded: Recoded, names: Mapping[Key, str]) -> list[str]:
+    """Warn of positions that got a new CUSIP and other counts, by a ratio that cannot be told."""
+    unknown = dict.fromkeys(
+        f"{names[key]} ({old[0]}, now {key[0]})"
+        for key, (old, ratio) in recoded.items()
+        if ratio is None
+    )
+    if not unknown:
+        return []
+    rest = f" and {len(unknown) - _NAMED} more" if len(unknown) > _NAMED else ""
+    return [
+        "Got a new CUSIP in a split, mostly a reverse one, whose ratio the figures do not tell, so "
+        f"they show as closed and as new: {'; '.join([*unknown][:_NAMED])}{rest}."
+    ]
 
 
 def _status(now: float, then: float) -> str:
@@ -324,17 +363,25 @@ async def get_13f_holders(
     cusip = await tools.bulk.cusip(security, period)
     before = quarter_end(period - timedelta(days=1))
     position = "" if option == "none" else option
+    switches = await tools.bulk.switches(before, period)
+    codes = same_security(cusip, switches)
     now, then = await asyncio.gather(
-        tools.institutions.holders(cusip, period, position),
-        _holders_or_none(tools.institutions.holders(cusip, before, position)),
+        tools.institutions.holders(codes, period, position),
+        _holders_or_none(tools.institutions.holders(codes, before, position)),
     )
     if not now.held:
         raise NotFoundError(
             f"No 13F for {period} lists CUSIP {cusip}{f' {position}s' if position else ''}. "
             "The CUSIP may have changed, or the security may not be on the SEC's 13F list."
         )
-    split = split_between(then, now) if then else 1
-    rows = _holder_rows(now, then, split)
+    replaced = [switches[code] for code in codes[:-1]]
+    split: float | None = 1
+    if then:
+        changes_of_price = [switch.change for switch in replaced if switch.day <= period]
+        change = math.prod(changes_of_price) if changes_of_price else None
+        split = split_between(then, now, change)
+        then = then if split else None
+    rows = _holder_rows(now, then, split or 1)
     changes = _count(rows) if then else None
     if sort_by == "position":
         rows = [row for row in rows if row["status"] != "closed"]
@@ -361,7 +408,10 @@ async def get_13f_holders(
             shown,
         ),
         page=page,
-        warnings=_holder_warnings(now, then, split),
+        warnings=[
+            *_holder_warnings(now, then, split or 1),
+            *_code_warnings(codes, replaced, is_split_known=split is not None),
+        ],
     )  # fmt: skip
 
 
@@ -373,7 +423,25 @@ async def _holders_or_none(reading: Any) -> Holders | None:
     return found if found.held else None
 
 
-def _holder_rows(now: Holders, then: Holders | None, split: int) -> list[dict[str, Any]]:
+def _code_warnings(
+    codes: Sequence[str], replaced: Sequence[Switch], *, is_split_known: bool
+) -> list[str]:
+    if not replaced:
+        return []
+    steps = "; ".join(
+        f"{old} became {switch.cusip} around {switch.day}"
+        for old, switch in zip(codes, replaced, strict=False)
+    )
+    joined = "Positions under all of these codes are put together"
+    if is_split_known:
+        return [f"The security got a new CUSIP: {steps}. {joined}."]
+    return [
+        f"The security got a new CUSIP in a split whose ratio the figures do not tell: {steps}. "
+        f"{joined}, and the quarter before is left out."
+    ]
+
+
+def _holder_rows(now: Holders, then: Holders | None, split: float) -> list[dict[str, Any]]:
     rows = []
     for cik in {**now.held, **(then.held if then else {})}:
         held, was = now.held.get(cik), then.held.get(cik) if then else None
@@ -418,7 +486,7 @@ def _totals(quarter: Holders) -> dict[str, Any]:
     }
 
 
-def _holder_warnings(now: Holders, then: Holders | None, split: int) -> list[str]:
+def _holder_warnings(now: Holders, then: Holders | None, split: float) -> list[str]:
     warnings = [
         "Managers of one group may each report the same shares, so totals can exceed the shares "
         "outstanding. `price` is computed: the median of value / shares."
@@ -432,7 +500,7 @@ def _holder_warnings(now: Holders, then: Holders | None, split: int) -> list[str
             f"made by another manager), so they may still hold them; the largest is "
             f"{largest.manager} (CIK {int(largest.cik)}). See get_13f_portfolio for one manager."
         )
-    if split > 1:
+    if split != 1:
         warnings.append(
             f"Shares were split {split_name(split)} in between: changes are adjusted for it."
         )

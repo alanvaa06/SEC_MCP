@@ -42,10 +42,23 @@ from tests.scenarios import PAY_TABLES, SCENARIOS
 LARGEST_COMPANIES = 400
 """The SEC lists companies by market value: the first ones stay."""
 FUNDS = {"ARKK", "SPY", "VOO", "VFIAX", "TQQQ"}
-TICKERS = {"AAPL", "GME", "NVDA", "BRK-B", "BRKB", "TSM", "JEF", "SPG", "KOD", "AMRZ", "OVLY"}
+TICKERS = {
+    "AAPL",
+    "GME",
+    "NVDA",
+    "BRK-B",
+    "BRKB",
+    "TSM",
+    "JEF",
+    "SPG",
+    "KOD",
+    "AMRZ",
+    "OVLY",
+    "XOM",
+}
 NAMES = (b"APPLE", b"BRIDGEWATER", b"COSTCO", b"EXXON", b"NVIDIA", b"ZZXQJ")
 FUND_COMPANIES = (b"ARK ETF Trust", b"SPDR S&P 500", b"ProShares UltraPro QQQ")
-CUSIPS = {"037833100", "36467W109"}
+CUSIPS = {"037833100", "36467W109", "30231G102", "30233Q108"}
 BERKSHIRE = "0001067983"
 HOLDERS = 40
 # Large companies, several with fiscal years that do not end in December; then some that a proxy

@@ -20,6 +20,7 @@ from sec_filings_mcp.parse.fails import (
     read_symbols,
 )
 from sec_filings_mcp.parse.splits import largest_drop
+from sec_filings_mcp.parse.switches import Switch, find_switches, read_spells
 from sec_filings_mcp.sec.client import DAYS_1, FOREVER, SecClient
 
 T = TypeVar("T")
@@ -31,6 +32,8 @@ FAILS = f"{_PAGES}/fails-deliver-data"
 
 _CUSIP = re.compile(r"(?=.*\d)[0-9A-Z]{9}")
 _FILES_TO_TRY = 6
+DUE = timedelta(days=45)
+"""Managers report within 45 days after a quarter ends."""
 
 
 class BulkData:
@@ -97,6 +100,16 @@ class BulkData:
             if fail.price:
                 prices[fail.cusip].append((fail.day, fail.price))
         return {cusip: largest_drop(days) for cusip, days in prices.items()}
+
+    async def switches(self, first: date, last: date) -> dict[str, Switch]:
+        """Return the CUSIPs that were replaced between two quarter ends, or shortly after: the
+        managers file in the weeks that follow, some with the codes of the day they do it."""
+        last += DUE
+        files = [d for d in await self.datasets(FAILS) if d.first <= last and d.last >= first]
+        parts = await asyncio.gather(
+            *(self.extract("cusips", dataset, read_spells) for dataset in files)
+        )
+        return await asyncio.to_thread(find_switches, parts)
 
     async def cusip(self, security: str, around: date) -> str:
         """Return a CUSIP as it is, or a ticker's, which EDGAR does not list, as of a day.

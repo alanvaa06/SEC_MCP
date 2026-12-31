@@ -1,5 +1,6 @@
 """What mutual funds and ETFs hold."""
 
+import asyncio
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
@@ -13,7 +14,9 @@ from sec_filings_mcp.errors import NotFoundError
 from sec_filings_mcp.parse.datasets import month_end
 from sec_filings_mcp.parse.funds import FundHolding, FundReport
 from sec_filings_mcp.parse.splits import may_be_split, split_name, split_of_position
+from sec_filings_mcp.parse.switches import Switch, carried_over
 from sec_filings_mcp.tools.arguments import AsOfArg, OffsetArg
+from sec_filings_mcp.tools.institutions import Recoded, unknown_ratios
 from sec_filings_mcp.tools.output import Output, Page, Table, paginate, source_url, table
 from sec_filings_mcp.tools.registry import Toolset, services
 
@@ -109,6 +112,7 @@ async def get_fund_holdings(
         raise NotFoundError(_no_reports(named, as_of))
     filing, report = newest
     before = None
+    recoded: Recoded = {}
     if view == "changes":
         earlier = await found.newest(named, filings, before=report.day)
         if earlier is None:
@@ -119,8 +123,12 @@ async def get_fund_holdings(
     rows = _rows(report.holdings)
     if before:
         moved = _moved(report, before)
-        drops = await services(context).bulk.price_drops(moved, before.day, report.day)
-        rows = _changes(report, before, drops)
+        bulk = services(context).bulk
+        drops, switches = await asyncio.gather(
+            bulk.price_drops(moved, before.day, report.day), bulk.switches(before.day, report.day)
+        )
+        recoded = _recoded(report, before, switches)
+        rows = _changes(report, before, drops, recoded)
     if contains:
         rows = [row for row in rows if _mentions(row, contains)]
     shown, page = paginate(rows, offset, limit)
@@ -145,12 +153,15 @@ async def get_fund_holdings(
             (
                 "name", "ticker", "cusip", "isin", "type", "country", "side", "amount", "unit",
                 "currency", "value", "weight", "coupon", "maturity", "contract", "level",
-                "change", "change_pct", "status", "split",
+                "change", "change_pct", "status", "split", "former_cusip",
             ),
             shown,
         ),
         page=page,
-        warnings=_warnings(report, rows if contains else None),
+        warnings=[
+            *_warnings(report, rows if contains else None),
+            *unknown_ratios(recoded, {held.key: held.name for held in report.holdings}),
+        ],
     )  # fmt: skip
 
 
@@ -274,19 +285,37 @@ def _moved(report: FundReport, before: FundReport) -> list[str]:
     ]
 
 
+def _recoded(report: FundReport, before: FundReport, switches: Mapping[str, Switch]) -> Recoded:
+    """Find the shares that the fund held under another CUSIP."""
+
+    def amounts(holdings: Iterable[FundHolding]) -> dict[tuple[str, ...], float]:
+        return {
+            key: held.amount
+            for key, held in _by_key(holdings).items()
+            if held.unit == "shares" and held.cusip and not held.derivative
+        }
+
+    return carried_over(amounts(before.holdings), amounts(report.holdings), switches)
+
+
 def _changes(
-    report: FundReport, before: FundReport, drops: Mapping[str, float]
+    report: FundReport, before: FundReport, drops: Mapping[str, float], recoded: Recoded
 ) -> list[dict[str, Any]]:
     """List what was traded, by size of the trade at the latest price."""
     now, then = _by_key(report.holdings), _by_key(before.holdings)
+    same = {key: old for key, (old, ratio) in recoded.items() if ratio}
     rows = []
     for key in {**now, **then}:
-        held, was = now.get(key), then.get(key)
+        if key in same.values():
+            continue
+        held, was = now.get(key), then.get(same.get(key, key))
         line = held or was
         if line is None or line.derivative:
             continue  # Contracts roll over: comparing their amounts says nothing.
         amount, amount_before = held.amount if held else 0.0, was.amount if was else 0.0
-        split = split_of_position(drops.get(line.cusip, 1), amount, amount_before)
+        split: float = split_of_position(drops.get(line.cusip, 1), amount, amount_before)
+        if key in same:
+            split = recoded[key][1] or 1
         amount_before *= split
         change = amount - amount_before
         if not change:
@@ -303,6 +332,7 @@ def _changes(
             "change_pct": round(change / amount_before, 4) if amount_before else None,
             "status": status,
             "split": split_name(split),
+            "former_cusip": same[key][0] if key in same else None,
         }
         rows.append((abs(change * price), row))
     return [row for _, row in sorted(rows, key=lambda pair: -pair[0])]

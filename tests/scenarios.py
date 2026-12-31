@@ -212,6 +212,7 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         {"manager": "1067983", "quarter": "2022Q3", "limit": 2},
     ),
     "apple_holders": ("get_13f_holders", {"security": "AAPL", "quarter": "2026Q3", "limit": 5}),
+    "exxon_holders": ("get_13f_holders", {"security": "XOM", "quarter": "2026Q3", "limit": 5}),
     "fund": ("get_fund_holdings", {"fund": "ARKK", "limit": 10}),
     "fund_changes": ("get_fund_holdings", {"fund": "ARKK", "view": "changes", "limit": 10}),
     "leveraged_fund": ("get_fund_holdings", {"fund": "TQQQ", "limit": 5}),

@@ -92,6 +92,17 @@ async def test_holders_of_a_security(call: Call) -> None:
     assert first["accession"] == "0002012383-26-003985"
 
 
+async def test_a_new_cusip_does_not_make_holders_new(call: Call) -> None:
+    """Exxon moved from New Jersey to Texas in July 2026, and got another CUSIP."""
+    result = await call("exxon_holders")
+    assert result["cusip"] == "30233Q108"
+    assert len(result["totals"]["rows"]) == 2
+    assert result["changes"]["new"] < result["changes"]["added"]
+    state_street = record(result["holders"], cik="0000093751")
+    assert (state_street["shares"], state_street["change"]) == (212_719_297, 5_907_771)
+    assert "30231G102 became 30233Q108 around 2026-07-06" in " ".join(result["warnings"])
+
+
 async def test_fund(call: Call) -> None:
     result = await call("fund")
     assert result["fund"]["series_id"] == "S000042977"

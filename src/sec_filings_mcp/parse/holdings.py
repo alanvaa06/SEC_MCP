@@ -33,7 +33,7 @@ class Holding:
     put_call: str
 
     @property
-    def key(self) -> tuple[str, str, str]:
+    def key(self) -> tuple[str, ...]:
         """What makes two lines the same position."""
         return self.cusip, self.unit, self.put_call
 
@@ -127,9 +127,9 @@ def combine(reports: Iterable[Report]) -> list[Report]:
     return current
 
 
-def positions(reports: Iterable[Report]) -> dict[tuple[str, str, str], Holding]:
+def positions(reports: Iterable[Report]) -> dict[tuple[str, ...], Holding]:
     """Add up lines of the same security, which managers split by who has discretion."""
-    totals: dict[tuple[str, str, str], Holding] = {}
+    totals: dict[tuple[str, ...], Holding] = {}
     for report in reports:
         for line in report.holdings:
             held = totals.get(line.key)

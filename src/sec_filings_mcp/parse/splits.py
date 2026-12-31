@@ -7,11 +7,15 @@ from datetime import date
 from itertools import pairwise
 
 _RATIOS = (2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 40, 50, 100)
-"""Holdings only show splits that multiply the shares: a reverse split gives the security a new
-CUSIP, so the old position closes and another one opens."""
+"""Only splits that multiply the shares: a reverse split gives the security a new CUSIP."""
 _COMPANY_RATIOS = (1.5, *_RATIOS, 35, 60, 70, 75, 80, 125, 150, 200, 250, 300)
 _ROUNDING = 0.006
 _FEW_DAYS = 7
+_CALM, _EXACT, _CLOSE = 1.6, 0.003, 0.05
+"""By how much a price may move around a new CUSIP without a split, how near a holder's shares must
+be to a whole ratio, and how near the price."""
+_TYPICAL = 0.03
+"""How near to the ratio the typical holder stays, with what it bought or sold."""
 _PRICE_COUNTS = 1.5
 """Next to a holder's shares, which trades change too, the price is the better evidence."""
 
@@ -23,6 +27,19 @@ def split_among_holders(shares: float, price: float) -> int:
         if abs(shares / ratio - 1) < 0.1 and 0.4 < price * ratio < 1.6:
             return ratio
     return 1
+
+
+def split_at_switch_among_holders(change: float, shares: float) -> float | None:
+    """Like `split_at_switch`, from what the typical holder's shares were multiplied by."""
+    if 1 / _CALM < change < _CALM:
+        return 1.0
+    is_reverse = change > 1
+    times = 1 / shares if is_reverse else shares
+    usual = min(_RATIOS, key=lambda one: abs(times / one - 1))
+    ratio = usual if abs(times / usual - 1) < _TYPICAL else round(times)
+    if ratio < 2 or not 1 / _CALM < change * shares < _CALM:
+        return None
+    return 1 / ratio if is_reverse else float(ratio)
 
 
 def largest_drop(prices: Iterable[tuple[date, float]]) -> float:
@@ -54,14 +71,36 @@ def split_of_position(drop: float, amount: float, amount_before: float) -> int:
     return best if abs(shares - math.log(best)) < abs(shares) else 1
 
 
+def split_at_switch(change: float, amount: float, amount_before: float) -> float | None:
+    """Return how many shares each old one became when a security got a new CUSIP.
+
+    A holder that did not trade gives the exact ratio, which the price only has to be near to.
+    Otherwise the price tells, but not after a reverse split: those are of stocks worth cents, whose
+    price jumps on such a day. None means that nothing tells the ratio.
+    """
+    if 1 / _CALM < change < _CALM:
+        return 1.0
+    is_reverse = change > 1
+    times = change if is_reverse else 1 / change
+    if amount and amount_before:
+        held = amount_before / amount if is_reverse else amount / amount_before
+        whole = round(held)
+        if whole > 1 and abs(held / whole - 1) < _EXACT and 1 / _CALM < whole / times < _CALM:
+            return 1 / whole if is_reverse else float(whole)
+    ratio = min(_RATIOS, key=lambda one: abs(times / one - 1))
+    return float(ratio) if not is_reverse and abs(times / ratio - 1) < _CLOSE else None
+
+
 def may_be_split(price: float, price_before: float) -> bool:
     """Tell which price changes over a quarter are worth looking into."""
     return bool(price and price_before) and price / price_before < 0.8
 
 
-def split_name(ratio: int) -> str | None:
+def split_name(ratio: float) -> str | None:
     """Write a split the way companies announce it."""
-    return f"{ratio}-for-1" if ratio > 1 else None
+    if ratio == 1:
+        return None
+    return f"{ratio:g}-for-1" if ratio > 1 else f"1-for-{1 / ratio:g}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +115,7 @@ class Split:
     @property
     def name(self) -> str:
         """Write it the way companies announce it."""
-        return f"{self.ratio:g}-for-1" if self.ratio > 1 else f"1-for-{1 / self.ratio:g}"
+        return split_name(self.ratio) or ""
 
 
 def splits_in(histories: Iterable[Sequence[tuple[date, float]]]) -> list[Split]:

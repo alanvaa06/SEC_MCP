@@ -2,14 +2,15 @@
 
 import asyncio
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
+from functools import partial
 from pathlib import Path
 from statistics import median
 from typing import Any
 
-from sec_filings_mcp.edgar.bulk import THIRTEEN_F, BulkData, quarter_end
+from sec_filings_mcp.edgar.bulk import DUE, THIRTEEN_F, BulkData, quarter_end
 from sec_filings_mcp.edgar.companies import Companies, Company
 from sec_filings_mcp.edgar.filings import Filings
 from sec_filings_mcp.errors import NotFoundError
@@ -25,12 +26,10 @@ from sec_filings_mcp.parse.holdings import (
 )
 from sec_filings_mcp.parse.identifiers import index_url
 from sec_filings_mcp.parse.names import is_named_like, plain_name
-from sec_filings_mcp.parse.splits import split_among_holders
+from sec_filings_mcp.parse.splits import split_among_holders, split_at_switch_among_holders
 from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.sec.client import SecClient
 
-_DUE = timedelta(days=45)
-"""Managers report within 45 days after a quarter ends."""
 _FEWEST_TO_JUDGE = 5
 
 
@@ -141,11 +140,14 @@ class Institutions:
     async def latest_quarter(self) -> date:
         """Return the last quarter whose bulk file is out."""
         newest = (await self._bulk.datasets(THIRTEEN_F))[0]
-        return quarter_end(newest.last - _DUE)
+        return quarter_end(newest.last - DUE)
 
-    async def holders(self, cusip: str, period: date, position: str = "") -> Holders:
-        """Find who held a security at a quarter's end: its shares, or `Call` or `Put` options."""
-        dataset = await self._bulk.covering(THIRTEEN_F, period + _DUE)
+    async def holders(self, cusips: Collection[str], period: date, position: str = "") -> Holders:
+        """Find who held a security at a quarter's end: its shares, or `Call` or `Put` options.
+
+        It takes all the CUSIPs the security had around then: some managers are late to change.
+        """
+        dataset = await self._bulk.covering(THIRTEEN_F, period + DUE)
         if dataset is None:
             raise NotFoundError(
                 f"The SEC has not published the 13F file for the quarter ending {period}. "
@@ -153,9 +155,13 @@ class Institutions:
                 "get_13f_portfolio reads single managers as soon as they file."
             )
         quarter = period.isoformat()
-        rows = await self._bulk.extract(
-            f"13f-lines:{cusip}", dataset, lambda path: _lines_about(path, cusip)
+        parts = await asyncio.gather(
+            *(
+                self._bulk.extract(f"13f-lines:{one}", dataset, partial(_lines_about, cusip=one))
+                for one in cusips
+            )
         )
+        rows = [row for part in parts for row in part]
         filers = await self._bulk.extract("13f-full-reports", dataset, _filers)
         lines = [row for row in rows if row["period"] == quarter and row["put_call"] == position]
         return _holders(period, lines, frozenset(filers.get(quarter, ())))
@@ -167,7 +173,7 @@ def _filers(path: Path) -> dict[str, list[str]]:
     A combination report leaves some positions to other managers, and a confidential one may have
     an empty table behind a cover page that states a trillion dollars.
     """
-    partial = {
+    incomplete = {
         row["ACCESSION_NUMBER"]
         for row in read_table(path, "SUMMARYPAGE")
         if row["ISCONFIDENTIALOMITTED"] == "Y"
@@ -175,7 +181,7 @@ def _filers(path: Path) -> dict[str, list[str]]:
     covers = {
         row["ACCESSION_NUMBER"]: _day(row["REPORTCALENDARORQUARTER"]).isoformat()
         for row in read_table(path, "COVERPAGE")
-        if row["REPORTTYPE"] == "13F HOLDINGS REPORT" and row["ACCESSION_NUMBER"] not in partial
+        if row["REPORTTYPE"] == "13F HOLDINGS REPORT" and row["ACCESSION_NUMBER"] not in incomplete
     }
     filers: dict[str, set[str]] = defaultdict(set)
     for row in read_table(path, "SUBMISSION"):
@@ -282,13 +288,19 @@ def _against(price: float, holder: HeldBy) -> HeldBy:
     return holder
 
 
-def split_between(before: Holders, after: Holders) -> int:
-    """Return how many shares each old one became, if most managers' counts say it was split."""
+def split_between(before: Holders, after: Holders, change: float | None = None) -> float | None:
+    """Return how many shares each old one became, if most managers' counts say it was split.
+
+    `change` is by how much the price was multiplied on the day the security got a new CUSIP, if it
+    did. None means that it was split then, but not how.
+    """
     ratios = [
         after.held[cik].shares / holder.shares
         for cik, holder in before.held.items()
         if cik in after.held and holder.shares
     ]
+    if change is not None:
+        return split_at_switch_among_holders(change, median(ratios) if ratios else 1)
     if len(ratios) < _FEWEST_TO_JUDGE or not before.price or not after.price:
         return 1
     return split_among_holders(median(ratios), after.price / before.price)
