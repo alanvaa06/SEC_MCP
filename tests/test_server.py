@@ -145,6 +145,11 @@ async def test_prompts_name_only_tools_that_are_loaded(settings: Settings) -> No
         ("get_financials", {"ticker": "AAPL"}, "there is no argument `ticker`"),
         ("screen_companies", {"metrics": ["total debt"]}, "parts: long_term_debt, current_debt"),
         (
+            "screen_companies",
+            {"metrics": ["revenue"], "filters": [{"metric": "net_margin", "min": 50, "max": 10}]},
+            "The filter on net_margin has its `min` above its `max`.",
+        ),
+        (
             "get_breakdown",
             {"filing": "0000320193-25-000079", "concept": "goodwill"},
             "splits no figure like 'goodwill'",

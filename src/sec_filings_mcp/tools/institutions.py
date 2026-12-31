@@ -139,7 +139,7 @@ async def get_13f_portfolio(
         others = "; ".join(dict.fromkeys(n for r in reports for n in r.cover.reported_by))
         raise NotFoundError(
             f"{filer.name} filed a notice (13F-NT) for {period}: its positions are in the 13F of "
-            f"{others or 'another manager'}. Ask for that manager."
+            f"{(others or 'another manager').rstrip('.')}. Ask for that manager."
         )
     held = positions(reports)
     is_comparable = earlier and any(report.form.startswith("13F-HR") for report in earlier)

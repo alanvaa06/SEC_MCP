@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -126,6 +126,9 @@ async def screen_companies(
     tools = services(context)
     names = list(dict.fromkeys(_known(name) for name in metrics))
     limits = [(_known(item.metric), item.min, item.max) for item in filters]
+    for name, low, high in limits:
+        if low is not None and high is not None and low > high:
+            raise InvalidInputError(f"The filter on {name} has its `min` above its `max`.")
     key = _known(sort_by) if sort_by else names[0]
     every = list(dict.fromkeys([*names, *(name for name, _, _ in limits), key]))
     period = period or _last_reported_year()
@@ -220,6 +223,7 @@ async def screen_companies(
             *([_only_first_quarters(partial, values)] if partial else []),
             *([_COMPUTED] if any(row.get("computed") for row in rows) else []),
             *([f"No data for {period}: {', '.join(absent)}."] if absent else []),
+            *([] if chosen else [_why_none(candidates, key, limits, values, sic)]),
             *filter(None, [_in_other_currencies(others, entity_names)]),
             *(
                 f"Not computed: {metric} of {entity_names[cik]}. Reason: {reason}."
@@ -282,6 +286,26 @@ def _passes(
         ):
             return False
     return True
+
+
+def _why_none(
+    candidates: Collection[str],
+    key: str,
+    limits: Sequence[tuple[str, float | None, float | None]],
+    values: Values,
+    sic: str | None,
+) -> str:
+    if not limits or not candidates:
+        asked = f"with SIC {sic} (find_company shows a company's code)" if sic else "asked for"
+        return f"None of the companies {asked} reports {key} for this period."
+    alone = (
+        f"{name} {sum(_passes(cik, [(name, low, high)], values) for cik in candidates)}"
+        for name, low, high in limits
+    )
+    return (
+        f"No company passes every filter. Of {len(candidates)} candidates, each filter alone "
+        f"lets through: {', '.join(alone)}."
+    )
 
 
 def _rank(cik: str, values: Mapping[str, Observation], order: str) -> tuple[bool, float]:

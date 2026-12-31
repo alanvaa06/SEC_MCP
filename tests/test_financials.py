@@ -214,6 +214,17 @@ async def test_screen_companies(call: Call) -> None:
     assert apple["end"] == "2024-09-28"
 
 
+async def test_an_empty_screen_tells_which_filter_is_too_strict(client: Client[Any]) -> None:
+    asked = {
+        "metrics": ["revenue"], "period": "2024",
+        "filters": [{"metric": "revenue", "min": 6e11}, {"metric": "net_income", "min": 9e10}],
+    }  # fmt: skip
+    result = (await client.call_tool("screen_companies", asked)).structured_content
+    assert result
+    assert result["page"] == {"total": 0}
+    assert any("lets through: revenue 2, net_income" in w for w in result["warnings"])
+
+
 async def test_a_screen_shows_the_balance_of_the_year_end(call: Call) -> None:
     """Of September 27, 2025 for Apple and January 25, 2026 for Nvidia, not of December."""
     result = await call("screen_of_balances")
