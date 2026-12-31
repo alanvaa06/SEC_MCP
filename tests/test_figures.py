@@ -170,6 +170,25 @@ def test_totals_before_and_after_a_sale_are_not_subtracted() -> None:
     assert _figures(original, "operating_cash_flow", "quarterly")["Q2 FY2024"] == 110
 
 
+def test_the_last_quarter_of_a_restated_year_is_on_the_basis_of_the_others() -> None:
+    """A later report restates the whole year, but never the quarters it is made of."""
+    books = Books()
+    for quarter, (end, total) in enumerate(
+        [("03-31", 880), ("06-30", 1_750), ("09-30", 2_610)], start=1
+    ):
+        books.file(
+            "10-Q", f"2022-{quarter * 3 + 1:02}-25", 2022, f"Q{quarter}",
+            (REVENUE, "2022-01-01", f"2022-{end}", total),
+        )  # fmt: skip
+    for filed, total in (("2023-02-08", 3_420), ("2025-02-05", 2_620)):
+        books.file(
+            "10-K", filed, int(filed[:4]) - 1, "FY", (REVENUE, "2022-01-01", "2022-12-31", total)
+        )
+    financials = books.read()
+    assert _figures(financials, "revenue", "quarterly")["Q4 FY2022"] == 810
+    assert _figures(financials, "revenue", "annual")["FY2022"] == 2_620
+
+
 def test_a_split_is_seen_in_restated_share_counts() -> None:
     books = Books()
     _years(books, 2022, 2023)

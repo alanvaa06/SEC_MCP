@@ -318,12 +318,10 @@ class Financials:
         for whole in _near(ends, column.end):
             if whole.start is None or whole.span is Span.QUARTER:
                 continue
-            total = history[whole][-1]
             for part, versions in history.items():
                 rest = Period(whole.end, part.end)
                 if part.start == whole.start and rest.span is Span.QUARTER:
-                    # Compare like with like: the part as it stood when the total was filed.
-                    before = _as_known(versions, total.source.filed)
+                    total, before = _of_the_same_time(history[whole], versions)
                     if metric.unit == "currency" and _was_restated_since(
                         before, part, total, whole, every
                     ):
@@ -443,6 +441,18 @@ def _as_known(versions: Sequence[Fact], filed: date) -> Fact:
     """Return the value as it stood on a day, or the first one if it came later."""
     known = [fact for fact in versions if fact.source.filed <= filed]
     return known[-1] if known else versions[0]
+
+
+def _of_the_same_time(wholes: Sequence[Fact], parts: Sequence[Fact]) -> tuple[Fact, Fact]:
+    """Return the newest values of a total and of its first part that compare like with like.
+
+    A later report often restates a whole year, but not the quarters it is made of. Then the total
+    is the one that was reported next to the part.
+    """
+    total = wholes[-1]
+    part = _as_known(parts, total.source.filed)
+    then = next((one for one in wholes if one.source.filed >= part.source.filed), total)
+    return (then if abs(_change(then.value, total.value)) > _MATERIAL else total), part
 
 
 def _a_year_before(history: Iterable[Period], period: Period) -> Period | None:

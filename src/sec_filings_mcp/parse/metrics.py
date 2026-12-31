@@ -10,7 +10,9 @@ A source is a sum of XBRL concepts, or of other metrics, in this notation:
     Cost -Rebate?       a sum: `-` subtracts, `?` marks a part that may be missing
     A|B                 the first of these that is reported
     A,B                 the largest of these
+    A~Other             not where it repeats the amount of the other one, tagged by mistake
     Total >Part         only if the total is not clearly smaller than this part of it
+    Total >Other/5      only if the total is not clearly smaller than a fifth of the other one
     Fees !Other         only if the other one is not reported
     =Costs Income       only as a check: if one of the metric's own concepts reports the same
                         amount, it is that one
@@ -63,24 +65,36 @@ class Part:
     is_optional: bool = False
     is_largest: bool = False
     """True to take the largest of the names, not the first."""
+    divisor: int = 1
+    """How far below this amount a total may be, where it is only compared with it."""
+    mistaken_for: str | None = None
+    """A concept whose amount some companies also tag with these names."""
 
     @classmethod
     def parse(cls, text: str) -> Self:
         """Read one word of a source."""
-        names = text.lstrip("-").rstrip("?")
+        names, _, divisor = text.lstrip("-").rstrip("?").partition("/")
+        names, _, other = names.partition("~")
         return cls(
             tuple(re.split("[|,]", names)),
             -1 if text.startswith("-") else 1,
             text.endswith("?"),
             "," in names,
+            int(divisor or 1),
+            other or None,
         )
 
     def find(self, amount: Callable[[str], A | None]) -> A | None:
         """Return what is reported for this part."""
-        found = (amount(name) for name in self.names)
+        other = amount(self.mistaken_for) if self.mistaken_for else None
+        found = (
+            one
+            for name in self.names
+            if (one := amount(name)) and not (other and other.value == one.value)
+        )
         if self.is_largest:
-            return max(filter(None, found), key=lambda one: one.value, default=None)
-        return next(filter(None, found), None)
+            return max(found, key=lambda one: one.value, default=None)
+        return next(found, None)
 
     def look(self, amount: Callable[[str], A | None]) -> A | None:
         """Return what is reported, to compare with: an amount that cannot be told is no help."""
@@ -128,7 +142,7 @@ class Source:
         total = add_up(found)
         for part in self.at_least:
             other = part.look(amount)
-            if other and total < other.value - _TOLERANCE * abs(other.value):
+            if other and total < (other.value - _TOLERANCE * abs(other.value)) / part.divisor:
                 return []
         return found
 
@@ -153,7 +167,8 @@ class Metric:
     def mentions(self) -> tuple[str, ...]:
         """Every concept and metric that the sources name."""
         parts = (part for s in self.sources for part in (*s.parts, *s.at_least, *s.without))
-        return tuple(dict.fromkeys(name for part in parts for name in part.names))
+        names = (name for part in parts for name in (*part.names, part.mistaken_for) if name)
+        return tuple(dict.fromkeys(names))
 
     @cached_property
     def concepts(self) -> tuple[str, ...]:
@@ -248,13 +263,14 @@ _REDEEMABLE = (
     "|RedeemableNoncontrollingInterestEquityCommonCarryingAmount"
     "|RedeemableNoncontrollingInterestEquityOtherCarryingAmount?"
 )
+_AOCI = "AccumulatedOtherComprehensiveIncomeLossNetOfTax"
 _DEPRECIATION = (
     "DepreciationDepletionAndAmortization,DepreciationAmortizationAndAccretionNet,"
     "DepreciationAndAmortization,OtherDepreciationAndAmortization"
 )
 _AMORTIZATION = "AdjustmentForAmortization|AmortizationOfIntangibleAssets"
 _WELLS = (
-    "PaymentsToAcquireOilAndGasPropertyAndEquipment|PaymentsToExploreAndDevelopOilAndGasProperties"
+    "PaymentsToAcquireOilAndGasPropertyAndEquipment,PaymentsToExploreAndDevelopOilAndGasProperties"
 )
 _IFRS_WITH_IMPAIRMENT = (
     "ifrs-full:AdjustmentsForDepreciationAndAmortisationExpenseAndImpairmentLoss"
@@ -312,8 +328,10 @@ METRICS: tuple[Metric, ...] = (
         "cost_of_revenue",
         "income",
         """
+        =revenue -GrossProfit
         CostOfRevenue
-        CostOfGoodsAndServicesSold
+        CostOfGoodsAndServicesSold >CostOfGoodsSold/5 >CostOfServices/5
+        CostOfGoodsSold CostOfServices?
         CostOfGoodsSold
         CostOfServices
         CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization
@@ -501,10 +519,12 @@ METRICS: tuple[Metric, ...] = (
         "balance",
         """
         CashAndCashEquivalentsAtCarryingValue
-        CashAndDueFromBanks
-        Cash
+        CashAndDueFromBanks >CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents
+        Cash >CashCashEquivalentsAndShortTermInvestments/2
+            >CashAndCashEquivalentsFairValueDisclosure/2 >CashEquivalentsAtCarryingValue
         CashAndCashEquivalentsAtCarryingValueIncludingDiscontinuedOperations
         CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents
+        Cash
         ifrs-full:CashAndCashEquivalents
         ifrs-full:CashAndBankBalancesAtCentralBanks
         """,
@@ -646,7 +666,7 @@ METRICS: tuple[Metric, ...] = (
         "long_term_debt",
         "balance",
         """
-        LongTermDebtNoncurrent
+        LongTermDebtNoncurrent >LongTermDebtAndCapitalLeaseObligations/5
         LongTermDebtAndCapitalLeaseObligations
         LongTermNotesPayable|SeniorLongTermNotes|UnsecuredLongTermDebt?
             ConvertibleDebtNoncurrent|ConvertibleLongTermNotesPayable?
@@ -664,9 +684,9 @@ METRICS: tuple[Metric, ...] = (
             !LineOfCredit
         NotesAndLoansPayable
         ifrs-full:NoncurrentPortionOfNoncurrentBorrowings
-        ifrs-full:LongtermBorrowings
+        ifrs-full:LongtermBorrowings >ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued
         ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued?
-            ifrs-full:NoncurrentPortionOfNoncurrentLoansReceived?
+            ifrs-full:NoncurrentPortionOfNoncurrentLoansReceived|ifrs-full:LongtermBorrowings?
         ifrs-full:Borrowings -ifrs-full:ShorttermBorrowings?
         """,
         _STOCK,
@@ -676,13 +696,15 @@ METRICS: tuple[Metric, ...] = (
         "total_liabilities",
         "balance",
         f"""
-        Liabilities
-        ifrs-full:Liabilities
+        Liabilities~LiabilitiesAndStockholdersEquity >LiabilitiesCurrent >ifrs-full:Liabilities/2
+        ifrs-full:Liabilities~ifrs-full:EquityAndLiabilities >ifrs-full:CurrentLiabilities
         LiabilitiesAndStockholdersEquity
-            -StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest {_REDEEMABLE}
+            -StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest~{_AOCI}
+            {_REDEEMABLE}
         LiabilitiesAndStockholdersEquity
             -PartnersCapitalIncludingPortionAttributableToNoncontrollingInterest {_REDEEMABLE}
-        LiabilitiesAndStockholdersEquity -StockholdersEquity -MinorityInterest? {_REDEEMABLE}
+        LiabilitiesAndStockholdersEquity -StockholdersEquity~{_AOCI} -MinorityInterest?
+            {_REDEEMABLE}
         LiabilitiesAndStockholdersEquity -PartnersCapital -MinorityInterest? {_REDEEMABLE}
         LiabilitiesAndStockholdersEquity -MembersEquity -MinorityInterest? {_REDEEMABLE}
         ifrs-full:EquityAndLiabilities -ifrs-full:Equity
@@ -703,9 +725,9 @@ METRICS: tuple[Metric, ...] = (
     _metric(
         "shareholders_equity",
         "balance",
-        """
-        StockholdersEquity
-        StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest
+        f"""
+        StockholdersEquity~{_AOCI}
+        StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest~{_AOCI}
         PartnersCapital
         MembersEquity
         ifrs-full:EquityAttributableToOwnersOfParent
@@ -763,12 +785,13 @@ METRICS: tuple[Metric, ...] = (
         "cash_flow",
         f"""
         PaymentsToAcquirePropertyPlantAndEquipment >{_WELLS}
+            >PaymentsToAcquireProductiveAssets/10 >PaymentsForCapitalImprovements/10
         PaymentsToAcquireProductiveAssets >{_WELLS}
+            >PaymentsForCapitalImprovements >PaymentsToAcquireOtherPropertyPlantAndEquipment
         {_WELLS} PaymentsToAcquireOtherPropertyPlantAndEquipment?
-        PaymentsToAcquireOtherPropertyPlantAndEquipment
+        PaymentsToAcquireOtherPropertyPlantAndEquipment >PaymentsForCapitalImprovements
         PaymentsForCapitalImprovements
-        PaymentsToAcquireMachineryAndEquipment
-        PaymentsToAcquireOtherProductiveAssets
+        PaymentsToAcquireMachineryAndEquipment,PaymentsToAcquireOtherProductiveAssets
         PaymentsForProceedsFromProductiveAssets
         ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities
         {_IFRS_ALL_FIXED_ASSETS}

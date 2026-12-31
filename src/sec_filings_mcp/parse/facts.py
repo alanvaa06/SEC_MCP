@@ -30,6 +30,13 @@ _LEEWAY = 8
 _ENOUGH = 5
 """A period that this many figures share is not a stray one."""
 _THOUSAND = 1_000
+_PAID_OR_OWED = re.compile(
+    "^(Payments|Repayments|Purchase|Proceeds|InterestExpense|CostOf|Depreciation|Amortization)"
+    "|^(ShareBasedComp|ResearchAndDev|SellingGeneral|Selling|(GeneralAnd)?Administrative)"
+    "|^(Dividends(Paid|Declared)|LongTermDebt|DebtCurrent|ShortTermBorrowings|Deposits)"
+)
+_NEARLY_ALL = 3
+"""Filings with one sign for each with the opposite one."""
 _COVERED_BY_A_QUARTERLY_REPORT = timedelta(days=460)
 """From the end of last year's quarter to the day of the report."""
 _SYNONYMS = {
@@ -141,15 +148,19 @@ class Concept:
     def versions(self, unit: str, as_of: date | None = None) -> dict[Period, list[Fact]]:
         """Group values by period: the first report, then each filing that changed the value.
 
-        Quarterly reports have no column for a whole year. The ones they give are mentions in the
-        notes, or a slip of the dates, unless they are really restated.
+        Two kinds of change are slips, not restatements. The same amount with the opposite sign:
+        see `_has_wrong_sign`. And most values that quarterly reports, which have no column for
+        it, give for a whole year: they are mentions in the notes, or have the wrong dates.
         """
         facts = self.facts(unit, as_of)
         periods: dict[float, set[Period]] = {}
         for fact in facts:
             periods.setdefault(fact.value, set()).add(fact.period)
+        times = Counter((fact.period, fact.value) for fact in facts)
         versions: dict[Period, list[Fact]] = {}
         for fact in facts:
+            if self._has_wrong_sign(fact, times):
+                continue
             known = versions.setdefault(fact.period, [])
             if known and known[-1].value == fact.value:
                 continue
@@ -159,6 +170,17 @@ class Concept:
                     continue
             known.append(fact)
         return versions
+
+    def _has_wrong_sign(self, fact: Fact, times: Mapping[tuple[Period, float], int]) -> bool:
+        """Tell whether other filings give the amount with the opposite sign, and are right.
+
+        They are if the concept is an amount spent or owed and theirs is positive, or if they are
+        nearly all.
+        """
+        others = times.get((fact.period, -fact.value), 0)
+        if others and _PAID_OR_OWED.search(self.name):
+            return fact.value < 0
+        return others >= _NEARLY_ALL * times[fact.period, fact.value]
 
 
 class CompanyFacts:

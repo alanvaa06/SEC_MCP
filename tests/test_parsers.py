@@ -97,6 +97,24 @@ def test_a_restatement_is_a_new_version() -> None:
 
 
 @pytest.mark.parametrize(
+    ("name", "filed", "read"),
+    [
+        ("PaymentsToAcquireBusinessesNetOfCashAcquired", [-37, -37, 37], [37]),
+        ("PaymentsToAcquireBusinessesNetOfCashAcquired", [-37, -37], [-37]),
+        ("NetIncomeLoss", [-8, -8, -8, 8], [-8]),
+        ("NetIncomeLoss", [-8, 8], [-8, 8]),
+    ],
+)
+def test_the_same_amount_with_the_opposite_sign(
+    name: str, filed: list[float], read: list[float]
+) -> None:
+    year = {"start": "2013-01-01", "end": "2013-12-31"}
+    rows = [_row(v, f"{2014 + n}-02-10", str(n), **year) for n, v in enumerate(filed)]
+    (versions,) = Concept("us-gaap", name, name, "", {"USD": [*rows]}).versions("USD").values()
+    assert [fact.value for fact in versions] == read
+
+
+@pytest.mark.parametrize(
     ("value", "is_new"),
     [
         (9_050_000, True),  # Restated.

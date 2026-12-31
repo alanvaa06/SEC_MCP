@@ -18,6 +18,7 @@ from sec_filings_mcp.parse.metrics import (
 )
 
 CONTRACTS = "RevenueFromContractWithCustomerExcludingAssessedTax"
+ALL_CASH = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
 WITH_OTHERS = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
 
 
@@ -61,6 +62,11 @@ def _metric(*lines: str) -> Metric:
         # A total that is smaller than one of its parts is the total of something else.
         (["A >B", "B"], {"A": 1, "B": 10}, (10, "B")),
         (["A >B", "B"], {"A": 9.9, "B": 10}, (9.9, "A")),
+        (["A >B/5", "B"], {"A": 3, "B": 10}, (3, "A")),
+        (["A >B/5", "B"], {"A": 1, "B": 10}, (10, "B")),
+        # An equity that is tagged with the amount of one of its parts.
+        (["A~B", "C"], {"A": -2, "B": -2, "C": 50}, (50, "C")),
+        (["A~B", "C"], {"A": 40, "B": -2, "C": 50}, (40, "A")),
         (["A !B", "C"], {"A": 1, "B": 1, "C": 3}, (3, "C")),
         (["A !B"], {"A": 1, "B": 0}, (1, "A")),
         # The same amount under two concepts is one amount.
@@ -111,6 +117,43 @@ def test_an_amount_that_cannot_be_told_is_not_replaced_by_another() -> None:
         # A maker of goods that calls its royalties revenue.
         ("revenue", {"Revenues": 2, "SalesRevenueGoodsNet": 80}, (80, "SalesRevenueGoodsNet")),
         ("revenue", {"GrossProfit": 30, "CostOfRevenue": 60}, (90, "GrossProfit + CostOfRevenue")),
+        # The cost of products and that of services, with no total.
+        (
+            "cost_of_revenue",
+            {"CostOfGoodsSold": 40, "CostOfServices": 25},
+            (65, "CostOfGoodsSold + CostOfServices"),
+        ),
+        # A large bank: what is due from banks is the first line of its cash.
+        (
+            "cash",
+            {"CashAndDueFromBanks": 22, ALL_CASH: 343},
+            (343, ALL_CASH),
+        ),
+        ("cash", {"CashAndDueFromBanks": 22}, (22, "CashAndDueFromBanks")),
+        # An oil company that tags its offices apart from its wells.
+        (
+            "capital_expenditure",
+            {
+                "PaymentsToAcquirePropertyPlantAndEquipment": 31,
+                "PaymentsToAcquireProductiveAssets": 1_910,
+            },
+            (1_910, "PaymentsToAcquireProductiveAssets"),
+        ),
+        (
+            "long_term_debt",
+            {"LongTermDebtNoncurrent": 460, "LongTermDebtAndCapitalLeaseObligations": 74_700},
+            (74_700, "LongTermDebtAndCapitalLeaseObligations"),
+        ),
+        # Tagged with the other comprehensive income that is one of its columns.
+        (
+            "shareholders_equity",
+            {
+                "StockholdersEquity": -258,
+                "AccumulatedOtherComprehensiveIncomeLossNetOfTax": -258,
+                WITH_OTHERS: 20_572,
+            },
+            (20_572, WITH_OTHERS),
+        ),
         (
             "total_liabilities",
             {
