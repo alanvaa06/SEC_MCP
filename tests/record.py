@@ -214,10 +214,13 @@ async def record(names: Iterable[str]) -> None:
     for file in FIXTURES.rglob("*.gz"):
         if contact in gzip.decompress(file.read_bytes()):
             sys.exit(f"{file} holds the contact details of SEC_USER_AGENT: do not commit it.")
-    known = json.loads(INDEX.read_text())["responses"] if INDEX.exists() else {}
-    responses = dict(sorted({**known, **recorder.responses}.items()))
-    today = datetime.now(UTC).date().isoformat()
-    INDEX.write_text(json.dumps({"recorded_on": today, "responses": responses}, indent=1) + "\n")
+    # The tests run on the day of the whole recording, whatever was added later.
+    index = json.loads(INDEX.read_text()) if INDEX.exists() else {}
+    index = {
+        "recorded_on": index.get("recorded_on", datetime.now(UTC).date().isoformat()),
+        "responses": dict(sorted({**index.get("responses", {}), **recorder.responses}.items())),
+    }
+    INDEX.write_text(json.dumps(index, indent=1) + "\n")
 
 
 async def record_pay_tables() -> None:

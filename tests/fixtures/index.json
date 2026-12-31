@@ -1,5 +1,5 @@
 {
- "recorded_on": "2026-12-31",
+ "recorded_on": "2026-12-30",
  "responses": {
   "https://data.sec.gov/api/xbrl/companyfacts/CIK0000092116.json": {
    "status": 200,
@@ -809,6 +809,10 @@
    "status": 200,
    "type": "text/html"
   },
+  "https://www.sec.gov/Archives/edgar/data/1056903/000162828026070205/R6.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
   "https://www.sec.gov/Archives/edgar/data/1067983/000095012322009450/0000950123-22-009450-index.htm": {
    "status": 200,
    "type": "text/html"
@@ -1374,6 +1378,10 @@
    "type": "text/html"
   },
   "https://www.sec.gov/Archives/edgar/data/92116/000162828026070205/R5.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/92116/000162828026070205/R6.htm": {
    "status": 200,
    "type": "text/html"
   },
