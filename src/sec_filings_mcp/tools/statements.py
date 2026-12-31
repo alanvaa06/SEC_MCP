@@ -10,6 +10,12 @@ from pydantic import Field
 
 from sec_filings_mcp.edgar.filings import OpenFiling
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
+from sec_filings_mcp.parse.concept_names import (
+    concepts_called,
+    count_matches,
+    words_of,
+    words_of_name,
+)
 from sec_filings_mcp.parse.facts import Period
 from sec_filings_mcp.parse.instance import InstanceFact, readable_name
 from sec_filings_mcp.parse.metrics import (
@@ -235,7 +241,12 @@ async def get_breakdown(
             "get_statement with report='list' names them."
         )
     if axis is None:
-        shown, page = paginate(_axes(split, labels), offset, limit)
+        if concept and not (wanted := _concepts_like(concept, split, labels)):
+            raise NotFoundError(
+                f"This filing splits no figure like {concept!r}. Omit `concept` to see all."
+            )
+        about = [fact for fact in split if fact.concept in wanted] if concept else split
+        shown, page = paginate(_axes(about, labels), offset, limit)
         return Breakdown(
             filing=source,
             axes=table(("axis", "facts", "members", "main_concepts"), shown),
@@ -245,20 +256,18 @@ async def get_breakdown(
     name = choose_axis(split, axis)
     chosen = _on_axis(split, name)
     if concept:
-        wanted = _concept_names(concept)
-        chosen = [f for f in chosen if f.concept.lower() in wanted] or [
-            f for f in chosen if f.concept.rpartition(":")[2].lower() in wanted
-        ]
-        if not chosen:
-            available = sorted({_short(f.concept) for f in _on_axis(split, name)})
-            others = _axes_of(split, wanted)
+        wanted = _concepts_like(concept, chosen, labels)
+        if not wanted:
+            available = sorted({_short(f.concept) for f in chosen})
+            others = _axes_of(split, _concepts_like(concept, split, labels))
             elsewhere = f" It is by {' and '.join(others)}." if others else ""
             raise NotFoundError(
                 f"{concept!r} is not split by {name}.{elsewhere} On this axis there are: "
                 f"{', '.join(available[:40])}."
             )
+        chosen = [fact for fact in chosen if fact.concept in wanted]
     warnings = joint_notes(opened)
-    revenue = _axes_of(split, _concept_names("revenue"))
+    revenue = _axes_of(split, _concepts_named(BY_NAME["revenue"].concepts, split))
     if not concept and revenue and name not in revenue:
         warnings.append(f"Revenue is not split by {name}, but by {' and '.join(revenue)}.")
     rows, columns = breakdown_rows(chosen, name, labels, facts)
@@ -332,19 +341,42 @@ def _axes_of(facts: Sequence[InstanceFact], concepts: Collection[str]) -> list[s
     counts = Counter(
         axis
         for fact in facts
-        if fact.concept.lower() in concepts or fact.concept.rpartition(":")[2].lower() in concepts
+        if fact.concept in concepts
         for axis, _ in fact.dimensions
         if not axis.endswith(_LEVELS)
     )
     return [axis for axis, _ in counts.most_common(3)]
 
 
-def _concept_names(wanted: str) -> set[str]:
-    text = wanted.strip().lower()
-    metric = BY_NAME.get(text.replace(" ", "_"))
-    names = metric.concepts if metric else (text,)
-    return {(name if ":" in name else f"us-gaap:{name}").lower() for name in names} | {
-        name.rpartition(":")[2].lower() for name in names
+def _concepts_like(
+    wanted: str, facts: Sequence[InstanceFact], labels: Mapping[str, str]
+) -> set[str]:
+    """Return the concepts of these facts that a concept, metric, common name or words mean."""
+    text = wanted.strip()
+    is_metric = text.lower().replace(" ", "_") in BY_NAME
+    if found := (not is_metric and _concepts_named([text], facts)) or _concepts_named(
+        concepts_called(text), facts
+    ):
+        return found
+    words = words_of(text)
+    return {
+        concept
+        for concept in {fact.concept for fact in facts}
+        if words
+        and count_matches(
+            words, {*words_of_name(_short(concept)), *words_of(labels.get(concept, ""))}
+        )
+        == len(words)
+    }
+
+
+def _concepts_named(names: Collection[str], facts: Sequence[InstanceFact]) -> set[str]:
+    """Return the concepts of these facts with one of these names, of that taxonomy if possible."""
+    concepts = {fact.concept for fact in facts}
+    qualified = {(name if ":" in name else f"us-gaap:{name}").lower() for name in names}
+    short = {name.rpartition(":")[2].lower() for name in names}
+    return {one for one in concepts if one.lower() in qualified} or {
+        one for one in concepts if one.rpartition(":")[2].lower() in short
     }
 
 

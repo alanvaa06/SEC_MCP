@@ -2,7 +2,7 @@
 
 import math
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
 from datetime import date
 from typing import Annotated, Any, Literal
@@ -13,6 +13,7 @@ from pydantic import Field
 from sec_filings_mcp.edgar.companies import Company
 from sec_filings_mcp.edgar.financials import LoadedFacts, not_told_apart
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
+from sec_filings_mcp.parse.concept_names import metrics_called
 from sec_filings_mcp.parse.facts import CompanyFacts, Concept, Fact, Period, Span
 from sec_filings_mcp.parse.figures import (
     Column,
@@ -99,7 +100,8 @@ async def get_financials(
     """
     tools = services(context)
     filer = await tools.companies.resolve(company)
-    chosen, wanted_ratios = _choose_metrics(metrics)
+    names, together = _read_names(metrics)
+    chosen, wanted_ratios = _choose_metrics(names)
     loaded = await tools.financials.company_facts(filer.cik, as_of)
     financials = Financials(loaded.facts, original=basis == "original")
     columns = financials.columns(frequency, periods)
@@ -153,7 +155,8 @@ async def get_financials(
         warnings=[
             *caveats(financials, shown, columns),
             *await _not_on_statement(context, filer.cik, financials, shown, columns),
-            *missing(financials, chosen, metrics, columns),
+            *together,
+            *missing(financials, chosen, names, columns),
             *([f"Ratios without what they need: {', '.join(without)}."] if without else []),
             *([] if loaded.untagged else blank_lately(financials, shown, columns[0])),
             *(_other_currency(loaded.facts) if len(columns) < periods else ()),
@@ -163,19 +166,28 @@ async def get_financials(
     )
 
 
-def _choose_metrics(names: Sequence[str]) -> tuple[list[Metric], list[str]]:
-    wanted = [name.strip().lower().replace(" ", "_") for name in names] or ["key"]
-    unknown = [
-        name
-        for name in wanted
-        if name not in BY_NAME and name not in RATIOS and name not in _GROUPS
-    ]
+def _read_names(asked: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Return the groups and metrics that the names mean, and what to say of those it has not."""
+    names: list[str] = []
+    together, unknown = [], []
+    for name in asked or ["key"]:
+        group = name.strip().lower().replace(" ", "_")
+        meant = (group,) if group in _GROUPS else metrics_called(name)
+        names.extend(meant)
+        if not meant:
+            unknown.append(repr(name))
+        elif len(meant) > 1:
+            together.append(f"{name!r} is not a metric: see {', '.join(meant)}.")
     if unknown:
         raise InvalidInputError(
             f"No metric {', '.join(unknown)}. Groups: {', '.join(_GROUPS)}. "
             f"Metrics: {', '.join(BY_NAME)}. Ratios: {', '.join(RATIOS)}. For any other XBRL "
             "concept, use get_concept_history."
         )
+    return names, together
+
+
+def _choose_metrics(wanted: Collection[str]) -> tuple[list[Metric], list[str]]:
     chosen = [
         metric
         for metric in METRICS

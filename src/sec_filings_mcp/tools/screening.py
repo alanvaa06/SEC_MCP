@@ -14,6 +14,7 @@ from sec_filings_mcp.edgar.market import LAST_IFRS_YEAR, Observation
 from sec_filings_mcp.edgar.screening import Peers, ingredients
 from sec_filings_mcp.edgar.services import Services
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
+from sec_filings_mcp.parse.concept_names import metrics_called
 from sec_filings_mcp.parse.facts import PROXY_FORMS
 from sec_filings_mcp.parse.metrics import BY_NAME, METRICS, RATIOS
 from sec_filings_mcp.parse.submissions import Filing
@@ -251,10 +252,11 @@ async def _nothing() -> None:
 
 
 def _known(name: str) -> str:
-    text = name.strip()
-    plain = text.lower().replace(" ", "_")
-    if plain in BY_NAME or plain in RATIOS:
-        return plain
+    text, meant = name.strip(), metrics_called(name)
+    if len(meant) == 1:
+        return meant[0]
+    if meant:
+        raise InvalidInputError(f"{name!r} is not a metric. Take its parts: {', '.join(meant)}.")
     if _CONCEPT.fullmatch(text):
         return text if ":" in text else f"us-gaap:{text}"
     raise InvalidInputError(

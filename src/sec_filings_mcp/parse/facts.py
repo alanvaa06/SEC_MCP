@@ -16,7 +16,12 @@ from functools import cached_property
 from itertools import pairwise, starmap
 from typing import Any
 
-from sec_filings_mcp.parse.concept_names import called, count_matches, words_of, words_of_name
+from sec_filings_mcp.parse.concept_names import (
+    concepts_called,
+    count_matches,
+    words_of,
+    words_of_name,
+)
 from sec_filings_mcp.parse.fiscal import FiscalCalendar, calendar_year, year_end_after
 
 PROXY_FORMS = ("DEF", "PRE")
@@ -210,7 +215,7 @@ class CompanyFacts:
         """
         named = [
             self.concepts[name]
-            for one in called(words)
+            for one in concepts_called(words)
             if (name := one if ":" in one else f"us-gaap:{one}") in self.concepts
         ]
         found = [*named, *(one for one in self._with_words(words_of(words)) if one not in named)]

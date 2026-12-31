@@ -286,6 +286,31 @@ async def test_common_names_find_concepts_of_either_taxonomy(
         assert result.structured_content["matches"]["rows"][0][0] == concept
 
 
+async def test_common_names_of_metrics(client: Client[Any]) -> None:
+    asked = {"company": "AAPL", "metrics": ["net sales", "capex", "ROE", "EBITDA"], "periods": 1}
+    result = (await client.call_tool("get_financials", asked)).structured_content
+    assert result
+    assert [row[0] for row in result["values"]["rows"]] == [
+        "revenue", "operating_income", "depreciation_amortization", "capital_expenditure",
+        "return_on_equity",
+    ]  # fmt: skip
+    assert result["warnings"] == [
+        "'EBITDA' is not a metric: see operating_income, depreciation_amortization."
+    ]
+
+
+async def test_common_names_in_a_breakdown(client: Client[Any]) -> None:
+    """With or without an axis; by the words of the company's own label if need be."""
+    regions = {"filing": APPLE_2025, "axis": "region", "concept": "net sales"}
+    result = (await client.call_tool("get_breakdown", regions)).structured_content
+    assert result
+    assert {row["member"] for row in records(result["values"])} >= {"U.S.", "(total)"}
+    axes = {"filing": APPLE_2025, "concept": "long-lived assets"}
+    result = (await client.call_tool("get_breakdown", axes)).structured_content
+    assert result
+    assert [row["axis"] for row in records(result["axes"])] == ["srt:StatementGeographicalAxis"]
+
+
 async def test_a_concept_left_behind_says_so(client: Client[Any]) -> None:
     """Apple used SalesRevenueNet until 2018; the plain word finds what it uses now."""
     asked = {"company": "AAPL", "concept": "us-gaap:SalesRevenueNet"}

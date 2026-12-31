@@ -138,6 +138,12 @@ async def test_prompts_name_only_tools_that_are_loaded(settings: Settings) -> No
         ("get_fund_holdings", {"fund": "ark etf"}, "ARK Innovation ETF"),
         ("get_financials", {}, "`company` is required. Arguments: company (required)"),
         ("get_financials", {"ticker": "AAPL"}, "there is no argument `ticker`"),
+        ("screen_companies", {"metrics": ["total debt"]}, "parts: long_term_debt, current_debt"),
+        (
+            "get_breakdown",
+            {"filing": "0000320193-25-000079", "concept": "goodwill"},
+            "splits no figure like 'goodwill'",
+        ),
         ("get_financials", {"company": "AAPL", "frequency": "weekly"}, "'quarterly'"),
         ("rank_insider_trades", {"quarter": "2001Q1"}, "get_insider_activity"),
         (

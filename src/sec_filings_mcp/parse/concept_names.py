@@ -1,4 +1,4 @@
-"""Finds XBRL concepts by the words people use for them.
+"""Finds metrics and XBRL concepts by the words people use for them.
 
 Taxonomies have their own words, and US and international ones differ: capital expenditures are
 PaymentsToAcquirePropertyPlantAndEquipment in one and
@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterable
 from functools import cache
 
-from sec_filings_mcp.parse.metrics import BY_NAME
+from sec_filings_mcp.parse.metrics import BY_NAME, RATIOS
 
 _IN_A_NAME = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z]+|[a-z]+|\d+")
 _IN_A_TEXT = re.compile(r"[a-z]+(?:&[a-z]+)*|\d+")
@@ -30,16 +30,17 @@ _ENDINGS = (("sses", "ss"), ("ies", "y"), ("ss", "ss"), ("s", ""))
 _ALSO_CALLED = {
     "revenue": "sales, net sales, turnover, net revenue, total revenue",
     "cost_of_revenue": "cost of sales, cost of goods sold, cogs",
-    "gross_profit": "gross margin",
     "research_and_development": "r&d",
     "selling_general_admin": "sg&a, g&a, selling general and administrative",
-    "operating_income": "operating profit, operating earnings, operating margin, ebit",
+    "operating_income": "operating profit, operating earnings, ebit",
     "pretax_income": "income before taxes, profit before tax, pretax profit",
     "income_tax": "income taxes, income tax expense, tax expense, taxes",
     "net_income": "net earnings, net profit, net loss, profit, earnings",
-    "eps_basic": "basic eps, basic earnings per share",
-    "eps_diluted": "eps, diluted eps, earnings per share, diluted earnings per share",
-    "shares_diluted": "diluted share count",
+    "eps_basic": "basic earnings per share",
+    "eps_diluted": "diluted earnings per share",
+    "eps_diluted eps_basic": "eps, earnings per share",
+    "shares_diluted": "diluted shares outstanding, diluted share count",
+    "shares_basic": "basic shares outstanding",
     "dividends_per_share": "dps",
     "cash": "cash and cash equivalents",
     "receivables": "accounts receivable, trade receivables",
@@ -47,7 +48,10 @@ _ALSO_CALLED = {
     "intangible_assets": "intangibles",
     "accounts_payable": "trade payables, payables",
     "current_debt": "short-term debt, short-term borrowings",
-    "long_term_debt": "debt, total debt, long-term borrowings",
+    "long_term_debt": "long-term borrowings",
+    "long_term_debt current_debt": "debt, total debt, borrowings",
+    "long_term_debt current_debt cash": "net debt",
+    "operating_income depreciation_amortization": "ebitda",
     "retained_earnings": "accumulated deficit",
     "shareholders_equity": "equity, total equity, book value",
     "operating_cash_flow": "cash from operations, cash flow from operations, cfo",
@@ -55,6 +59,10 @@ _ALSO_CALLED = {
     "stock_compensation": "stock-based compensation, sbc",
     "capital_expenditure": "capex, capital spending",
     "free_cash_flow": "fcf",
+    "return_on_equity": "roe",
+    "return_on_assets": "roa",
+    "net_margin": "profit margin, net profit margin",
+    "debt_to_equity": "leverage, debt equity ratio",
     "investing_cash_flow": "cash from investing",
     "financing_cash_flow": "cash from financing",
     "share_buybacks": "buybacks, share repurchases, repurchases of common stock",
@@ -67,7 +75,7 @@ _ALSO_CALLED = {
     "OperatingLeaseRightOfUseAsset": "right of use assets",
     "OperatingLeaseLiability": "lease liabilities, lease obligations",
 }
-"""Other names of the metrics, and of concepts that are no metric."""
+"""What people call each metric or ratio, the parts of one there is not, or other concepts."""
 
 
 def words_of(text: str) -> list[str]:
@@ -89,28 +97,41 @@ def count_matches(wanted: list[str], words: set[str]) -> int:
     )
 
 
-def called(phrase: str) -> tuple[str, ...]:
+def metrics_called(name: str) -> tuple[str, ...]:
+    """Return the metric or ratio of this name, or those that together are what it says."""
+    plain = name.strip().lower().replace(" ", "_")
+    if plain in BY_NAME or plain in RATIOS:
+        return (plain,)
+    return tuple(one for one in _called(name) if one in BY_NAME or one in RATIOS)
+
+
+def concepts_called(name: str) -> tuple[str, ...]:
     """Return the concepts that a common name stands for, those to be trusted most first."""
-    return _by_common_name().get(frozenset(words_of(phrase)), ())
+    return tuple(dict.fromkeys(concept for one in _called(name) for concept in _concepts_of(one)))
+
+
+def _called(name: str) -> tuple[str, ...]:
+    return _by_common_name().get(frozenset(words_of(name)), ())
 
 
 @cache
 def _by_common_name() -> dict[frozenset[str], tuple[str, ...]]:
-    names = {name: [name.replace("_", " ")] for name in BY_NAME}
-    for name, others in _ALSO_CALLED.items():
-        names.setdefault(name, []).extend(others.split(","))
-    return {
-        frozenset(words_of(text)): tuple(dict.fromkeys(_concepts_of(name)))
-        for name, texts in names.items()
-        for text in texts
+    names: dict[frozenset[str], tuple[str, ...]] = {
+        frozenset(words_of(name)): (name,) for name in (*BY_NAME, *RATIOS)
     }
+    for meant, others in _ALSO_CALLED.items():
+        for other in others.split(", "):
+            names.setdefault(frozenset(words_of(other)), tuple(meant.split()))
+    return names
 
 
 def _concepts_of(name: str) -> list[str]:
-    metric = BY_NAME.get(name)
-    if metric is None:
+    if name in RATIOS:
+        parts = [word for word in re.findall(r"\w+", RATIOS[name][0]) if word in BY_NAME]
+    elif metric := BY_NAME.get(name):
+        parts = list(metric.concepts or metric.mentions)
+    else:
         return [name]
-    parts = metric.concepts or metric.mentions
     return [concept for part in parts for concept in _concepts_of(part)]
 
 
