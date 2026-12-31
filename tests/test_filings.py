@@ -210,6 +210,11 @@ async def test_a_successor_names_the_company_it_replaced(call: Call) -> None:
     assert "34088 (EXXON MOBIL CORP)" in (await call("find_successor"))["note"]
 
 
+async def test_a_report_from_before_is_the_replaced_companys(call: Call) -> None:
+    filing = (await call("annual_report_of_a_replaced_filer"))["filing"]
+    assert (filing["accession"], filing["period"]) == ("0000034088-25-000010", "2024-12-31")
+
+
 async def test_list_filings_by_form(call: Call) -> None:
     result = await call("annual_reports")
     rows = records(result["filings"])

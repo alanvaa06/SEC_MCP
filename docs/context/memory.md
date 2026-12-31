@@ -48,6 +48,11 @@ docs/context/archive/memory/<YYYY-MM-DD>.md, then compact in place. -->
 # trailing twelve months exist only for sums: an average, or a figure per share, of four quarters is not derived.
 # a value that looks a thousand times too small or large is returned as filed, with a warning.
 
+# a company that took another filer's place also gets that one's older figures, pay and reports, with a warning. It must share its total assets for the same day (`edgar/accounts.py`): a similar name is not enough for figures.
+# facts from an 8-K whose total assets later reports contradict are left out: they are of a company that was bought.
+# revenue, main costs, pretax income, capex and debt flows follow the last report on a period even if it uses another concept. For other metrics the later concept is too often a narrower one (measured over 900 companies).
+# an amount that a later report only rounds is not a restatement, and the exact one is kept.
+
 ## Ownership and pay (2026-12-30)
 # trades of one insider, day and security are merged into one row with the average price; filer mistakes are copied and flagged, never corrected.
 # amounts of 13F filers that still use thousands are converted when share prices prove it, with a warning.

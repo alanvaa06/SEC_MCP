@@ -44,6 +44,7 @@ from sec_filings_mcp.tools.pointers import (
     SHORT,
     annual_report,
     canadian_report,
+    older_filings,
     where_to_read_on,
 )
 from sec_filings_mcp.tools.registry import Toolset, services
@@ -231,7 +232,9 @@ async def list_filings(
         else None,
         item_names=_names(code for f in shown if f.form.startswith("8-K") for code in f.items),
         page=page,
-        note=None if found else await _what_there_is(companies, filer.cik),
+        note=" ".join(await older_filings(companies, filer.cik, page, filed_from)) or None
+        if found
+        else await _what_there_is(companies, filer.cik),
     )
 
 

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from sec_filings_mcp.errors import InvalidInputError
 
 ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
+XBRL = "https://data.sec.gov/api/xbrl"
 
 _ACCESSION = re.compile(r"(?<!\d)(\d{10})-?(\d{2})-?(\d{6})(?!\d)")
 _URL_CIK = re.compile(r"/data/(\d{1,10})(?:/|$)")
@@ -52,3 +53,16 @@ def index_url(cik: str, accession: str) -> str:
 def submission_url(cik: str, accession: str) -> str:
     """Return the single text file that holds a filing's every document."""
     return f"{ARCHIVES}/{int(cik)}/{accession}.txt"
+
+
+def company_facts_url(cik: str) -> str:
+    """Return the SEC's collection of a company's XBRL facts."""
+    return f"{XBRL}/companyfacts/CIK{cik}.json"
+
+
+def frame_url(concept: str, unit: str, period: str) -> str:
+    """Return the SEC's table of a concept across companies for a period, such as `CY2025Q3I`."""
+    taxonomy, _, name = concept.rpartition(":")
+    return (
+        f"{XBRL}/frames/{taxonomy or 'us-gaap'}/{name}/{unit.replace('/', '-per-')}/{period}.json"
+    )

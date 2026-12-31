@@ -17,6 +17,7 @@ from sec_filings_mcp.parse.metrics import (
     describe,
 )
 
+RENT = "DirectCostsOfLeasedAndRentedPropertyOrEquipment"
 CONTRACTS = "RevenueFromContractWithCustomerExcludingAssessedTax"
 ALL_CASH = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
 WITH_OTHERS = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
@@ -123,6 +124,17 @@ def test_an_amount_that_cannot_be_told_is_not_replaced_by_another() -> None:
         # A maker of goods that calls its royalties revenue.
         ("revenue", {"Revenues": 2, "SalesRevenueGoodsNet": 80}, (80, "SalesRevenueGoodsNet")),
         ("revenue", {"GrossProfit": 30, "CostOfRevenue": 60}, (90, "GrossProfit + CostOfRevenue")),
+        # Crown Castle: the cost of its towers is not in that of its services. At Camden it is.
+        (
+            "cost_of_revenue",
+            {"CostOfGoodsAndServicesSold": 113, RENT: 992},
+            (1_105, f"CostOfGoodsAndServicesSold + {RENT}"),
+        ),
+        (
+            "cost_of_revenue",
+            {"CostOfGoodsAndServicesSold": 567, RENT: 370},
+            (567, "CostOfGoodsAndServicesSold"),
+        ),
         # The cost of products and that of services, with no total.
         (
             "cost_of_revenue",

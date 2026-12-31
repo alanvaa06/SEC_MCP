@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
+from typing import Any
 
 from lxml import etree
 
@@ -202,13 +203,13 @@ def readable_name(name: str, labels: Mapping[str, str]) -> str:
 
 def as_company_facts(
     facts: Iterable[InstanceFact], accession: str, form: str, filed: date
-) -> dict[str, dict[str, dict[str, object]]]:
+) -> dict[str, dict[str, Any]]:
     """Arrange a filing's undimensioned numbers the way the company facts API does."""
     facts = list(facts)
     about = {fact.concept: fact.value for fact in facts if fact.concept.startswith("dei:")}
     year = str(about.get("dei:DocumentFiscalYearFocus") or "")
     quarter = about.get("dei:DocumentFiscalPeriodFocus")
-    arranged: dict[str, dict[str, dict[str, object]]] = {}
+    arranged: dict[str, dict[str, Any]] = {}
     for fact in facts:
         if fact.dimensions or fact.unit is None or isinstance(fact.value, str):
             continue
@@ -224,8 +225,6 @@ def as_company_facts(
         }
         if fact.period.start:
             row["start"] = fact.period.start.isoformat()
-        concept = arranged.setdefault(taxonomy, {}).setdefault(name, {})
-        rows = concept.setdefault(fact.unit, [])
-        assert isinstance(rows, list)  # noqa: S101
-        rows.append(row)
+        concept = arranged.setdefault(taxonomy, {}).setdefault(name, {"units": {}})
+        concept["units"].setdefault(fact.unit, []).append(row)
     return arranged

@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from difflib import get_close_matches
 from typing import Any
 
+from sec_filings_mcp.edgar.accounts import filers_with_same_assets
 from sec_filings_mcp.edgar.old_tickers import former_holder
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.identifiers import normalize_cik
@@ -46,6 +47,8 @@ _REPORTS = frozenset({"10-K", "10-K405", "10-KSB", "10-Q", "20-F", "40-F"})
 _MOST_NAMESAKES = 8
 _NEW_REGISTRANT = timedelta(days=550)
 _LAST_REPORT = timedelta(days=500)
+_TAGGED_SINCE = date(2009, 1, 1)
+"""Few reports from before have XBRL, and none has total assets to compare."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +59,15 @@ class Company:
     name: str
     tickers: tuple[str, ...] = ()
     exchange: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Predecessor:
+    """The filer that another took over from, as when a holding company is put on top."""
+
+    company: Company
+    until: date
+    """The day the change was reported: what was filed before is the predecessor's."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,11 +356,7 @@ class Companies:
         from before it stay under the old one.
         """
         history = await self.history(cik)
-        first = min(
-            [filing.filed for filing in history.filings]
-            + [page.first for page in history.older_pages],
-            default=date.max,
-        )
+        first = _first_filed(history)
         filings = list(history.filings)
         for page in history.older_pages:
             if page.first - first < _NEW_REGISTRANT:
@@ -360,35 +368,60 @@ class Companies:
         ]
         return min(notices, key=lambda filing: filing.filed, default=None)
 
-    async def succession_note(self, cik: str) -> str:
-        """Say where a successor's older filings are, or nothing if it is not one."""
+    async def succession_note(self, cik: str, since: date | None = None) -> str:
+        """Say where a successor's older filings are, or nothing if it is not one.
+
+        Nor if it was one already on the first day that one asks about.
+        """
         notice = await self.succession(cik)
-        if notice is None:
+        if notice is None or (since and since >= notice.filed):
             return ""
         note = (
             f"This filer replaced an earlier registrant on {notice.filed}. Filings from before "
             "are under that company's own CIK"
         )
-        if earlier := await self._predecessor(cik, notice.filed):
-            return f"{note}: {int(earlier.cik)} ({earlier.name})."
+        if earlier := await self.predecessor(cik):
+            return f"{note}: {int(earlier.company.cik)} ({earlier.company.name})."
         return f"{note}: {notice.form} {notice.accession} names it, and find_company finds it."
 
-    async def _predecessor(self, cik: str, replaced: date) -> Company | None:
-        """Return the filer of a like name that reported on the years before."""
+    async def predecessor(self, cik: str) -> Predecessor | None:
+        """Return the filer that this one replaced, whose filings are the older ones.
+
+        One of a like name, or else the one whose accounts it carries on.
+        """
+        notice = await self.succession(cik)
+        if notice is None:
+            return None
         profile = (await self.history(cik)).profile
         for company in await self.find(str(profile["name"]), limit=6):
             if company.cik == cik:
                 continue
             if (await self.history(company.cik)).profile.get("sic") != profile.get("sic"):
                 continue  # Alphabet Holding Company sold vitamins.
-            reported, _ = await self.matching(
-                company.cik,
-                lambda filing: filing.form == "10-K" and filing.filed < replaced,
-                enough=0,
-            )
-            if reported and replaced - reported[0].filed < _LAST_REPORT:
-                return company
+            if await self._reported_until(company.cik, notice.filed):
+                return Predecessor(company, notice.filed)
+        return await self.continued(cik)
+
+    async def continued(self, cik: str) -> Predecessor | None:
+        """Return the filer whose tagged accounts this one carries on.
+
+        In a merger that is the acquirer in accounting terms, whatever the new company is called.
+        """
+        if _first_filed(await self.history(cik)) < _TAGGED_SINCE - _NEW_REGISTRANT:
+            return None
+        notice = await self.succession(cik)
+        if notice is None:
+            return None
+        for other in await filers_with_same_assets(self._client, cik, notice.filed):
+            if await self._reported_until(other, notice.filed):
+                return Predecessor(await self.resolve(other), notice.filed)
         return None
+
+    async def _reported_until(self, cik: str, day: date) -> bool:
+        reported, _ = await self.matching(
+            cik, lambda filing: filing.form in _REPORTS and filing.filed < day, enough=0
+        )
+        return bool(reported) and day - reported[0].filed < _LAST_REPORT
 
     async def listed(self, ticker: str) -> Company | None:
         """Return the company a ticker stands for, without trying anything else."""
@@ -448,6 +481,11 @@ def _index(rows: Iterable[list[Any]]) -> _Listings:
         by_name.setdefault(plain_name(company.name), []).append(company)
     by_ticker = {ticker: company for company in by_cik.values() for ticker in company.tickers}
     return _Listings(by_ticker, by_name, by_cik)
+
+
+def _first_filed(history: FilerHistory) -> date:
+    days = [filing.filed for filing in history.filings]
+    return min(days + [page.first for page in history.older_pages], default=date.max)
 
 
 def _newest_first(filings: Iterable[Filing]) -> list[Filing]:

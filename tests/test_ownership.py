@@ -232,6 +232,15 @@ async def test_executive_pay(call: Call) -> None:
     assert result["source"]["form"] == "DEF 14A"
 
 
+async def test_pay_before_the_first_proxy_is_from_the_replaced_filer(call: Call) -> None:
+    result = await call("pay_from_a_replaced_filer")
+    assert record(result["summary"], name="D.W. Woods", year=2025)["total"] == 32_998_628
+    assert result["warnings"][0] == (
+        "From a report of EXXON MOBIL CORP (CIK 34088), the filer that ExxonMobil Holdings Corp "
+        "replaced."
+    )
+
+
 async def test_pay_of_an_older_proxy_says_so(call: Call) -> None:
     """Pfizer split the table of its 2008 proxy in two halves that this tool cannot read."""
     result = await call("pay-unread")

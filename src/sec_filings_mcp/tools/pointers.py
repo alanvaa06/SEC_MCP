@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from sec_filings_mcp.edgar.companies import Companies
 from sec_filings_mcp.edgar.filings import OpenFiling, ReadableDocument
 from sec_filings_mcp.parse.sections import Section
+from sec_filings_mcp.tools.output import Page
 
 NOTE_NUMBER = re.compile(r"notes?\s*(?:no\b\.?|#)?\s*(\d{1,2}|[a-z])\b", re.I)
 SHORT = 1_500
@@ -27,6 +28,14 @@ _BEFORE, _AFTER = timedelta(days=45), timedelta(days=240)
 _LEAST_BYTES = 20_000
 """EX-13 of a foreign company is a certificate of a page or two."""
 _PART_BYTES = 150_000
+
+
+async def older_filings(
+    companies: Companies, cik: str, page: Page, since: date | None
+) -> list[str]:
+    """Say at the end of a filer's list where the filings of the one it replaced are."""
+    note = "" if page.next_offset else await companies.succession_note(cik, since)
+    return [note] if note else []
 
 
 def annual_report(filing: OpenFiling) -> str | None:

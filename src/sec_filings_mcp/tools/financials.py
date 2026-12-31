@@ -154,14 +154,19 @@ async def get_financials(
         differences=_differences(financials, shown, columns, main),
         warnings=[
             *caveats(financials, shown, columns),
-            *await _not_on_statement(context, filer.cik, financials, shown, columns),
+            *await _not_on_statement(context, filer.cik, loaded, financials, shown, columns),
             *together,
             *missing(financials, chosen, names, columns),
             *([f"Ratios without what they need: {', '.join(without)}."] if without else []),
             *([] if loaded.untagged else blank_lately(financials, shown, columns[0])),
             *(_other_currency(loaded.facts) if len(columns) < periods else ()),
             *_loading_notes(loaded),
-            *filter(None, [await tools.companies.succession_note(filer.cik)]),
+            *_from_predecessor(loaded, [fact.source.filed for fact in main if fact]),
+            *(
+                filter(None, [await tools.companies.succession_note(filer.cik)])
+                if len(columns) < periods and not loaded.predecessor
+                else ()
+            ),
         ],
     )
 
@@ -209,6 +214,7 @@ def _inputs_of(names: Iterable[str]) -> list[str]:
 async def _not_on_statement(
     context: Context,
     cik: str,
+    loaded: LoadedFacts,
     financials: Financials,
     shown: Sequence[MetricSeries],
     columns: Sequence[Column],
@@ -224,7 +230,8 @@ async def _not_on_statement(
         tools, term = services(context), figure.terms[0]
         accession = term.fact.source.accession
         with suppress(NotFoundError):
-            filing = await tools.filings.open(index_url(cik, accession))
+            owner = loaded.filer_of(term.fact.source, cik)
+            filing = await tools.filings.open(index_url(owner, accession))
             statement = await tools.financials.statement_of(filing, "income")
             if statement and term.concept not in {row.concept for row in statement.rows}:
                 return [
@@ -355,6 +362,17 @@ def _other_currency(facts: CompanyFacts) -> list[str]:
     currency, last = facts.former_currency
     return [
         f"The company reported in {currency} before: pass as_of='{last}' for the years up to then."
+    ]
+
+
+def _from_predecessor(loaded: LoadedFacts, filed: Iterable[date]) -> list[str]:
+    """Say whose reports the figures from before a reorganization are from."""
+    earlier = loaded.predecessor
+    if earlier is None or all(day >= earlier.until for day in filed):
+        return []
+    return [
+        f"Figures filed before {earlier.until} are from the reports of {earlier.company.name} "
+        f"(CIK {int(earlier.company.cik)}), whose accounts this company carries on."
     ]
 
 
@@ -519,6 +537,7 @@ async def get_concept_history(
             *([] if rows else [_NO_VERSIONS]),
             *([] if facts.is_in_use(found) else [_NO_LONGER_USED]),
             *_split_notes(facts, chosen, shown),
+            *_from_predecessor(loaded, [row["filed"] for row in shown]),
             *_loading_notes(loaded),
         ],
     )

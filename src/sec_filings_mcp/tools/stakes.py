@@ -22,6 +22,7 @@ from sec_filings_mcp.tools.arguments import (
     check_window,
 )
 from sec_filings_mcp.tools.output import CompanyRef, Output, Page, Table, paginate, table
+from sec_filings_mcp.tools.pointers import older_filings
 from sec_filings_mcp.tools.registry import Toolset, services
 
 toolset = Toolset()
@@ -105,6 +106,7 @@ async def get_large_owners(
         warnings=[
             *_stake_warnings(read, view, page, retired),
             *_nothing_found(rows, view),
+            *await older_filings(tools.companies, subject.cik, page, filed_from),
         ],
     )
 

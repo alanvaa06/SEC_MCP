@@ -7,7 +7,7 @@ fiscal labels are worked out from the company's own year ends.
 
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from difflib import SequenceMatcher
@@ -35,6 +35,7 @@ _LEEWAY = 8
 _ENOUGH = 5
 """A period that this many figures share is not a stray one."""
 _THOUSAND = 1_000
+_ROUNDED_TO = (_THOUSAND, 100_000, 1_000_000)
 _PAID_OR_OWED = re.compile(
     "^(Payments|Repayments|Purchase|Proceeds|InterestExpense|CostOf|Depreciation|Amortization)"
     "|^(ShareBasedComp|ResearchAndDev|SellingGeneral|Selling|(GeneralAnd)?Administrative)"
@@ -142,6 +143,17 @@ class Concept:
     def versions(self, unit: str) -> dict[Period, list[Fact]]:
         """Group values by period: the first report, then each filing that changed the value.
 
+        One that only rounds the value does not change it.
+        """
+        return {
+            period: without_rounded(facts) for period, facts in self.every_version(unit).items()
+        }
+
+    def every_version(self, unit: str) -> dict[Period, list[Fact]]:
+        """Group values by period, and give those that later filings round too.
+
+        They compare better with the other values in those filings.
+
         Two kinds of change are slips, not restatements. The same amount with the opposite sign:
         see `_has_wrong_sign`. And most values that quarterly reports, which have no column for
         it, give for a whole year: they are mentions in the notes, or have the wrong dates.
@@ -180,8 +192,10 @@ class Concept:
 class CompanyFacts:
     """Everything data.sec.gov/api/xbrl/companyfacts has on a company."""
 
-    def __init__(self, data: Mapping[str, Any]) -> None:
+    def __init__(self, data: Mapping[str, Any], since: date = date.min) -> None:
         self.name: str = data.get("entityName") or ""
+        self.since = since
+        """The first day of its own reports. Those from before are of the filer it replaced."""
         self.concepts: dict[str, Concept] = {}
         for taxonomy, concepts in data.get("facts", {}).items():
             for name, body in concepts.items():
@@ -351,6 +365,23 @@ class CompanyFacts:
     def is_reported_end(self, end: date) -> bool:
         """Check that a filing of the company is about the period up to a date."""
         return any(end == own for _, _, own in self._sources.values())
+
+
+def without_rounded(versions: Iterable[Fact]) -> list[Fact]:
+    """Leave out the versions that only give the amount before them in thousands or millions."""
+    kept: list[Fact] = []
+    for fact in versions:
+        if not kept or not is_rounded(fact.value, kept[-1].value):
+            kept.append(fact)
+    return kept
+
+
+def is_rounded(value: float, exact: float) -> bool:
+    """Tell whether a value is an exact one, or that one in thousands or millions."""
+    return value == exact or any(
+        value % unit == 0 and abs(value - exact) <= unit / 2 and abs(value) >= 100 * unit
+        for unit in _ROUNDED_TO
+    )
 
 
 def _repeats(amount: float, known: float) -> bool:

@@ -81,13 +81,15 @@ MOOG_A, MOOG_B = "615394202", "615394301"
 BERKSHIRE = "0001067983"
 HOLDERS = 40
 # Large companies, several with fiscal years that do not end in December; then some that a proxy
-# statement gives a wrong profit for, a chain of restaurants, and two that report jointly.
+# statement gives a wrong profit for, a chain of restaurants, two that report jointly, and two of
+# amusement parks that merged into a new filer.
 IN_FRAMES = {
     320193, 789019, 1018724, 1652044, 1326801, 1045810, 1067983, 104169, 731766, 64803, 34088,
     93410, 909832, 927653, 1140859, 721371, 19617, 70858, 831001, 72971, 354950, 56873, 37996,
     1467858, 40545, 732717, 732712, 1166691, 200406, 78003, 80424, 21344, 77476, 1744489, 50863,
     51143, 18230,
     1048911, 1004980, 1613103, 316709, 1596532, 1067294, 1056903, 92116,
+    1999001, 811532, 701374,
 }  # fmt: skip
 
 

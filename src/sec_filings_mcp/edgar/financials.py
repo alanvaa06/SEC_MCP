@@ -3,16 +3,22 @@
 import asyncio
 import logging
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Any
 
-from sec_filings_mcp.edgar.companies import Companies
+from sec_filings_mcp.edgar.accounts import filings_of_others, first_with_assets, total_assets
+from sec_filings_mcp.edgar.companies import Companies, Predecessor
 from sec_filings_mcp.edgar.filings import Filings, OpenFiling
 from sec_filings_mcp.errors import NotFoundError
-from sec_filings_mcp.parse.facts import CompanyFacts
+from sec_filings_mcp.parse.facts import CompanyFacts, Source
 from sec_filings_mcp.parse.filing_index import Document
-from sec_filings_mcp.parse.identifiers import folder_url, index_url
+from sec_filings_mcp.parse.identifiers import (
+    company_facts_url,
+    folder_url,
+    frame_url,
+    index_url,
+)
 from sec_filings_mcp.parse.instance import (
     Dimension,
     InstanceFact,
@@ -38,8 +44,6 @@ from sec_filings_mcp.parse.reports import (
 from sec_filings_mcp.parse.submissions import Filing, own_reports
 from sec_filings_mcp.sec.client import DAYS_1, FOREVER, HOURS_6, SecClient
 
-_FACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
-_FRAMES = "https://data.sec.gov/api/xbrl/frames/{taxonomy}/{name}/{unit}/{period}.json"
 _REPORTS_WITH_FACTS = frozenset({"10-K", "10-Q", "10-KT", "10-QT", "20-F", "40-F"})
 _MAX_ADDED = 4
 _CLOSE = 0.1
@@ -58,6 +62,13 @@ class LoadedFacts:
     """The parent whose reports are also this company's."""
     untagged: tuple[Filing, ...] = ()
     """Recent reports that the company filed without XBRL."""
+    predecessor: Predecessor | None = None
+    """Whose reports the facts from before the company replaced it are from."""
+
+    def filer_of(self, source: Source, cik: str) -> str:
+        """Return the CIK under which a report that some fact is from was filed."""
+        earlier = self.predecessor
+        return earlier.company.cik if earlier and source.filed < earlier.until else cik
 
 
 class FinancialData:
@@ -71,32 +82,16 @@ class FinancialData:
     async def company_facts(self, cik: str, as_of: date | None = None) -> LoadedFacts:
         """Return every fact of a company, or those that were public on a date.
 
-        The SEC's own collection misses some reports, at times for months, and of a joint report
-        it files the main company's figures under any one of the companies. The newest ones that
-        it misses, up to a date, are read from the filings themselves.
+        After a holding-company reorganization, those of the filer that it replaced come first.
         """
         until = as_of or date.max
-        try:
-            data: Mapping[str, Any] = await self._client.get_json(
-                _FACTS.format(cik=cik), ttl=HOURS_6
-            )
-        except NotFoundError:
-            data = {"facts": {}}
-        missing = await self._missing_reports(cik, data, until)
-        parent = await self._reports_with(cik, missing[0]) if missing else None
-        if parent:
-            data = await self._without_joint_reports(cik, data)
-            missing = await self._missing_reports(cik, data, until)
+        data, added, parent = await self._gathered(cik, until)
         known = _filings_in(data)
-        added = []
-        for filing in missing[:_MAX_ADDED]:
-            opened = await self._filings.open(index_url(cik, filing.accession))
-            if filing.accession in known and not opened.is_joint:
-                continue
-            if found := await self._own_facts(opened):
-                extra = as_company_facts(found, filing.accession, filing.form, filing.filed)
-                data = _merge(data, extra)
-                added.append(filing)
+        reports = await self._reports(cik, until)
+        predecessor, data = await self._continued(cik, data, until)
+        if predecessor:
+            last_day = min(until, predecessor.until - timedelta(days=1))
+            reports += await self._reports(predecessor.company.cik, last_day)
         if as_of:
             day = as_of.isoformat()
             data = {**data, "facts": _only(data["facts"], lambda row: row["filed"] <= day)}
@@ -115,13 +110,75 @@ class FinancialData:
                 "2009-2011, and people and most funds never do. For older reports, read the text "
                 "with read_filing."
             )
-        reports = await self._reports(cik, until)
         untagged = tuple(
             filing for filing in reports
             if not filing.has_xbrl and filing.filed > reports[0].filed - _MONTHS_18
         )  # fmt: skip
-        facts = await asyncio.to_thread(CompanyFacts, data)
-        return LoadedFacts(facts, tuple(added), parent, untagged)
+        since = predecessor.until if predecessor else date.min
+        facts = await asyncio.to_thread(CompanyFacts, data, since)
+        return LoadedFacts(facts, added, parent, untagged, predecessor)
+
+    async def _continued(
+        self, cik: str, data: Mapping[str, Any], until: date
+    ) -> tuple[Predecessor | None, Mapping[str, Any]]:
+        """Return the filer whose accounts a company carries on, and the facts of both.
+
+        It must have published total assets that the company states for the same day. Baker Hughes
+        Co. replaced Baker Hughes Inc., but goes on with the accounts of a unit of General Electric.
+        The company's own facts count from its first report with those accounts, which may come
+        before the notice. Until then it was a shell with nothing.
+        """
+        if _filings_in(data):
+            predecessor = await self._companies.continued(cik)
+        else:
+            predecessor = await self._companies.predecessor(cik)
+        if predecessor is None:
+            return None, data
+        last_day = predecessor.until - timedelta(days=1)
+        older, _, _ = await self._gathered(predecessor.company.cik, min(until, last_day))
+        if _filings_in(data):
+            began = first_with_assets(data, total_assets(older, predecessor.until))
+            if began is None:
+                return None, data
+            predecessor = replace(predecessor, until=min(began, predecessor.until))
+        change = predecessor.until.isoformat()
+        facts = _only(older["facts"], lambda row: row["filed"] < change)
+        own = {**data, "facts": _only(data["facts"], lambda row: row["filed"] >= change)}
+        return (predecessor, _merge(own, facts)) if facts else (None, data)
+
+    async def _gathered(
+        self, cik: str, until: date
+    ) -> tuple[Mapping[str, Any], tuple[Filing, ...], str | None]:
+        """Return a filer's facts, the reports read one by one for them, and who else's these are.
+
+        The SEC's own collection misses some reports, at times for months, and of a joint report
+        it files the main company's figures under any one of the companies. The newest ones that
+        it misses, up to a date, are read from the filings themselves.
+        """
+        try:
+            data: Mapping[str, Any] = await self._client.get_json(
+                company_facts_url(cik), ttl=HOURS_6
+            )
+        except NotFoundError:
+            data = {"facts": {}}
+        if of_others := filings_of_others(data):
+            data = {**data, "facts": _only(data["facts"], lambda row: row["accn"] not in of_others)}
+        missing = await self._missing_reports(cik, data, until)
+        parent = await self._reports_with(cik, missing[0]) if missing else None
+        if parent:
+            data = await self._without_joint_reports(cik, data)
+            missing = await self._missing_reports(cik, data, until)
+        known = _filings_in(data)
+        added = []
+        for filing in missing[:_MAX_ADDED]:
+            opened = await self._filings.open(index_url(cik, filing.accession))
+            if filing.accession in known and not opened.is_joint:
+                continue
+            if found := await self._own_facts(opened):
+                extra = as_company_facts(found, filing.accession, filing.form, filing.filed)
+                data = _merge(data, extra)
+                added.append(filing)
+        return data, tuple(added), parent
 
     async def _reports(self, cik: str, until: date) -> list[Filing]:
         filings = own_reports((await self._companies.history(cik)).filings)
@@ -298,13 +355,7 @@ class FinancialData:
 
     async def frame(self, concept: str, unit: str, period: str) -> list[dict[str, Any]]:
         """Return one concept across all companies for a calendar period, such as `CY2025Q3I`."""
-        taxonomy, _, name = concept.rpartition(":")
-        url = _FRAMES.format(
-            taxonomy=taxonomy or "us-gaap",
-            name=name,
-            unit=unit.replace("/", "-per-"),
-            period=period,
-        )
+        url = frame_url(concept, unit, period)
         try:
             rows: list[dict[str, Any]] = (await self._client.get_json(url, ttl=DAYS_1))["data"]
         except NotFoundError:
@@ -392,12 +443,13 @@ def _only(facts: Mapping[str, Any], wanted: Callable[[Mapping[str, Any]], bool])
 
 
 def _merge(data: Mapping[str, Any], extra: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Add a filing's facts without touching the original, which the cache may share."""
+    """Add more facts without touching the original, which the cache may share."""
     facts = {taxonomy: dict(concepts) for taxonomy, concepts in data["facts"].items()}
     for taxonomy, concepts in extra.items():
         known = facts.setdefault(taxonomy, {})
-        for name, units in concepts.items():
-            concept = known.get(name, {"label": None, "description": None, "units": {}})
+        for name, more in concepts.items():
+            units = more["units"]
+            concept = known.get(name, {"label": None, "description": None, **more, "units": {}})
             merged = {
                 unit: [*concept["units"].get(unit, []), *units.get(unit, [])]
                 for unit in {*concept["units"], *units}

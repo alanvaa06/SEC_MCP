@@ -37,6 +37,7 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "current_report": ("get_filing", {"filing": "0000320193-26-000024"}),
     "report_from_1996": ("get_filing", {"filing": "0000320193-96-000023"}),
     "risk_factors": ("read_filing", {"filing": APPLE_2025, "section": "1A", "max_chars": 4000}),
+    "annual_report_of_a_replaced_filer": ("get_filing", {"filing": "XOM 10-K 2024"}),
     "latest_annual_report": ("get_filing", {"filing": "AAPL 10-K"}),
     "exhibit": (
         "read_filing",
@@ -98,6 +99,15 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "before_restated": (
         "get_financials",
         {"company": "NVDA", "periods": 2, "as_of": "2024-03-31"},
+    ),
+    "after_a_merger": (
+        "get_financials",
+        {
+            "company": "1999001",
+            "metrics": ["revenue", "net_income", "total_assets", "shareholders_equity"],
+            "periods": 4,
+            "as_of": "2026-06-30",
+        },
     ),
     "split_adjusted": ("get_financials", {"company": "NVDA", "periods": 3, "as_of": "2025-03-31"}),
     "foreign": ("get_financials", {"company": "TSM", "periods": 2}),
@@ -311,6 +321,7 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "short_seller": ("get_fund_holdings", {"fund": "BTAL", "limit": 3}),
     "leveraged_fund": ("get_fund_holdings", {"fund": "TQQQ", "limit": 5}),
     "pay": ("get_executive_pay", {"company": "AAPL"}),
+    "pay_from_a_replaced_filer": ("get_executive_pay", {"company": "XOM"}),
     "pay-unread": ("get_executive_pay", {"company": "PFE", "as_of": "2008-12-31"}),
     "insider_ranking": ("rank_insider_trades", {"quarter": "2026Q3", "limit": 5}),
     "fails": (

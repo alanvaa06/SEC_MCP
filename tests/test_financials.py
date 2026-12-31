@@ -310,6 +310,37 @@ async def test_common_names_of_metrics(client: Client[Any]) -> None:
     ]
 
 
+async def test_more_common_names_of_metrics(client: Client[Any]) -> None:
+    asked = {"company": "AAPL", "metrics": ["opex", "R&D", "SG&A", "tax", "ocf"], "periods": 1}
+    result = (await client.call_tool("get_financials", asked)).structured_content
+    assert result
+    assert {row[0] for row in result["values"]["rows"]} == {
+        "operating_expenses", "research_and_development", "selling_general_admin", "income_tax",
+        "operating_cash_flow",
+    }  # fmt: skip
+
+
+async def test_figures_from_before_a_merger_are_those_of_the_filer_it_replaced(call: Call) -> None:
+    """The new Six Flags goes on with the accounts of Cedar Fair, not of the old Six Flags.
+
+    It also filed the accounts of the old Six Flags, in an 8-K.
+    """
+    result = await call("after_a_merger")
+    assert record(result["periods"], period="FY2023")["accession"] == "0000811532-24-000035"
+    expected = {
+        "revenue": (2_708_926_000, 1_798_668_000),
+        "total_assets": (9_130_516_000, 2_240_533_000),
+        "shareholders_equity": (2_041_863_000, -582_962_000),
+    }
+    for metric, figures in expected.items():
+        row = record(result["values"], metric=metric)
+        assert (row["FY2024"], row["FY2023"]) == figures, metric
+    assert result["warnings"] == [
+        "Figures filed before 2024-07-01 are from the reports of CEDAR FAIR L P (CIK 811532), "
+        "whose accounts this company carries on."
+    ]
+
+
 async def test_common_names_in_a_breakdown(client: Client[Any]) -> None:
     """With or without an axis; by the words of the company's own label if need be."""
     regions = {"filing": APPLE_2025, "axis": "region", "concept": "net sales"}

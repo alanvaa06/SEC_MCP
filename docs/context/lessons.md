@@ -22,4 +22,7 @@ it before.
 - Feed every text parser half a megabyte of one repeated heading, paragraph and table row: three of them took quadratic time and no real filing had shown it.
 - Independent reviewers with their own questions found what thousands of automatic checks had not: ask for them before calling a tool finished.
 - A warning that fires on a true fact is worse than none: test it on cases that look alike and are not (a crash against a split).
+- Read the whole log of a soak test before saying that nothing failed: the last lines do not show a crash in the middle.
+- Sorting a dataclass with an optional field fails as soon as one has it and another has not: give `sorted` a key.
+- Facts under a company's CIK are not always about that company (joint reports, 8-Ks with a target's accounts, shells): check with total assets.
 - Commit only after the full suite is green: a fixture recorded on another day changed the dates that other tests replay.

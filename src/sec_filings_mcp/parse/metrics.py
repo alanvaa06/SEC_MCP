@@ -172,6 +172,12 @@ class Metric:
         return tuple(dict.fromkeys(names))
 
     @cached_property
+    def parts(self) -> tuple[str, ...]:
+        """Every concept and metric that can be a term of the amount."""
+        names = (name for s in self.sources for part in s.parts for name in part.names)
+        return tuple(dict.fromkeys(names))
+
+    @cached_property
     def concepts(self) -> tuple[str, ...]:
         """The concepts that report the metric by themselves, best first."""
         single = [source.parts[0].names for source in self.sources if len(source.parts) == 1]
@@ -335,6 +341,8 @@ METRICS: tuple[Metric, ...] = (
         =revenue -GrossProfit
         CostOfRevenue
         CostOfGoodsAndServicesSold >CostOfGoodsSold/5 >CostOfServices/5
+            >DirectCostsOfLeasedAndRentedPropertyOrEquipment
+        CostOfGoodsAndServicesSold DirectCostsOfLeasedAndRentedPropertyOrEquipment
         CostOfGoodsSold CostOfServices?
         CostOfGoodsSold
         CostOfServices

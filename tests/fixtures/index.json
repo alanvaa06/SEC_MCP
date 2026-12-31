@@ -13,6 +13,10 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/companyfacts/CIK0000811532.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/companyfacts/CIK0001018724.json": {
    "status": 200,
    "type": "application/json"
@@ -33,6 +37,14 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/companyfacts/CIK0001618921.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/companyfacts/CIK0001999001.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/companyfacts/CIK0002007855.json": {
    "status": 200,
    "type": "application/json"
@@ -50,6 +62,26 @@
    "type": "application/json"
   },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/AmortizationOfIntangibleAssets/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/Assets/USD/CY2014Q3I.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/Assets/USD/CY2014Q4I.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/Assets/USD/CY2023Q4I.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/Assets/USD/CY2024Q1I.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/Assets/USD/CY2024Q2I.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -158,6 +190,14 @@
    "type": "application/json"
   },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/DepreciationDepletionAndAmortization/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/DirectCostsOfLeasedAndRentedPropertyOrEquipment/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/DirectCostsOfLeasedAndRentedPropertyOrEquipment/USD/CY2025.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -673,6 +713,10 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0000811532.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0000906107-submissions-001.json": {
    "status": 200,
    "type": "application/json"
@@ -858,6 +902,10 @@
    "type": "application/json"
   },
   "https://data.sec.gov/submissions/CIK0001824723.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001999001.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -1614,6 +1662,26 @@
    "type": "text/xml"
   },
   "https://www.sec.gov/Archives/edgar/data/320193/000196922326001055/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/34088/000003408825000010/0000034088-25-000010-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/34088/000003408825000010/xom-20241231.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/34088/000119312526147614/0001193125-26-147614-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/34088/000119312526147614/d16317ddef14a.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/34088/000119312526147614/d16317ddef14a_htm.xml": {
    "status": 200,
    "type": "text/xml"
   },

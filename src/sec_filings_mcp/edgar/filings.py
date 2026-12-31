@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from sec_filings_mcp.edgar.companies import Companies
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.filing_index import Document, FilingIndex, parse_filing_index
-from sec_filings_mcp.parse.forms import parse_request
+from sec_filings_mcp.parse.forms import FilingRequest, parse_request
 from sec_filings_mcp.parse.identifiers import (
     FilingRef,
     index_url,
@@ -109,23 +109,27 @@ class Filings:
                 "sec.gov URL, or a company and form such as 'AAPL 10-K' or 'AAPL 10-K 2023'."
             )
         company = await self._companies.resolve(request.company)
+        if found := await self._newest(company.cik, request):
+            return found
+        earlier = await self._companies.predecessor(company.cik)
+        if earlier and (found := await self._newest(earlier.company.cik, request)):
+            return found
+        period = f" for a period that ended in {request.ended}" if request.ended else ""
+        advice = await self._companies.succession_note(company.cik)
+        if not advice:
+            forms = {f.form for f in (await self._companies.history(company.cik)).filings}
+            annual = next((f for f in _ANNUAL_REPORTS if f in forms - {request.form}), None)
+            advice = f"Its annual reports are on form {annual}. " if annual and not period else ""
+            advice += "See what it files with list_filings."
+        raise NotFoundError(f"{company.name} has no {request.form}{period}. {advice}")
+
+    async def _newest(self, cik: str, request: FilingRequest) -> FilingRef | None:
         found, _ = await self._companies.matching(
-            company.cik,
+            cik,
             lambda filing: request.fits(filing.form, filing.period or filing.filed),
             enough=0,
         )
-        if not found:
-            period = f" for a period that ended in {request.ended}" if request.ended else ""
-            advice = await self._companies.succession_note(company.cik)
-            if not advice:
-                forms = {f.form for f in (await self._companies.history(company.cik)).filings}
-                annual = next((f for f in _ANNUAL_REPORTS if f in forms - {request.form}), None)
-                advice = (
-                    f"Its annual reports are on form {annual}. " if annual and not period else ""
-                )
-                advice += "See what it files with list_filings."
-            raise NotFoundError(f"{company.name} has no {request.form}{period}. {advice}")
-        return FilingRef(own_reports(found)[0].accession, company.cik)
+        return FilingRef(own_reports(found)[0].accession, cik) if found else None
 
     async def _folders(self, ref: FilingRef) -> list[str]:
         """List the filers whose folder may hold the filing, likeliest first."""

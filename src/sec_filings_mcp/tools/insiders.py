@@ -21,6 +21,7 @@ from sec_filings_mcp.tools.arguments import (
     check_window,
 )
 from sec_filings_mcp.tools.output import CompanyRef, Output, Page, Table, paginate, table
+from sec_filings_mcp.tools.pointers import older_filings
 from sec_filings_mcp.tools.registry import Toolset, services
 
 toolset = Toolset()
@@ -139,6 +140,7 @@ async def get_insider_activity(
                     for filing, notice in notices
                     if notice.value and notice.shares
                 ),
+                *await older_filings(tools.companies, subject.cik, page, filed_from),
             ],
         )  # fmt: skip
     reports: Reports = await tools.ownership.insider_reports(subject.cik, shown)
@@ -172,6 +174,7 @@ async def get_insider_activity(
                 if rows.rows
                 else [f"None of the {len(shown)} filings read has {_WHAT[show]}. {_NEXT[show]}"]
             ),
+            *await older_filings(tools.companies, subject.cik, page, filed_from),
         ],
     )
 

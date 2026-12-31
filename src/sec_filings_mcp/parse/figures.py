@@ -7,7 +7,16 @@ from datetime import date, timedelta
 from functools import cached_property
 from typing import Literal
 
-from sec_filings_mcp.parse.facts import CompanyFacts, Concept, Fact, Period, Source, Span
+from sec_filings_mcp.parse.facts import (
+    CompanyFacts,
+    Concept,
+    Fact,
+    Period,
+    Source,
+    Span,
+    is_rounded,
+    without_rounded,
+)
 from sec_filings_mcp.parse.fiscal import FiscalLabel
 from sec_filings_mcp.parse.metrics import (
     BY_NAME,
@@ -97,6 +106,8 @@ class Financials:
         self._original = original
         self._versions: dict[tuple[str, str], dict[Period, list[Fact]]] = {}
         self._by_end: dict[tuple[str, str], dict[date, list[Period]]] = {}
+        self._reports: dict[tuple[str, str], dict[Period, dict[str, Source]]] = {}
+        self._with_columns: dict[tuple[date | None, date, bool], set[Source]] = {}
         self.currency = facts.currency
         self.gaps: dict[tuple[str, str], str] = {}
         """Why figures that could be computed were not, by metric and column."""
@@ -211,11 +222,98 @@ class Financials:
             return None
 
     def _figure(self, metric: Metric, column: Column) -> Figure | None:
+        figure = self._looked_up(metric, column)
+        if figure is None or self._original:
+            return figure
+        if figure.newest.filed < self._facts.since:
+            return self._as_last_reported(metric, column, figure, since=self._facts.since) or figure
+        if metric.name in _SAME_UNDER_ANY_CONCEPT | _ITEMIZED:
+            now = self._as_last_reported(metric, column, figure)
+            if now and _is_restated(metric, column, figure, now):
+                return now
+        return figure
+
+    def _as_last_reported(
+        self, metric: Metric, column: Column, figure: Figure, since: date = date.min
+    ) -> Figure | None:
+        """Return what the last report on the period says, if it no longer has these concepts.
+
+        A company that restates a year may tag it with other concepts at the same time.
+        """
+        stated: dict[Source, set[str]] = {}
+        for concept in self._concepts(metric.parts):
+            for source in self._sources(metric, concept, column):
+                stated.setdefault(source, set()).add(concept.qualified)
+        with_a_column = self._with_a_column(column, metric.kind)
+        last = max(
+            (source for source in stated if source in with_a_column and source.filed >= since),
+            key=lambda source: source.filed,
+            default=None,
+        )
+        if last is None or stated[last] & {term.concept for term in figure.terms}:
+            return None
+        with suppress(UnknownAmountError):
+            if now := self._looked_up(metric, column, last):
+                first = figure.first or (figure.terms[0].fact if figure.is_reported else None)
+                is_newer = first and all(
+                    t.fact.source.filed > first.source.filed for t in now.terms
+                )
+                return Figure(now.value, now.terms, first if is_newer else None)
+        return None
+
+    def _with_a_column(self, column: Column, kind: Kind) -> set[Source]:
+        """Return the reports with statements for a period, which others only mention in a note."""
+        is_stock = kind is Kind.STOCK
+        key = (None if is_stock else column.start, column.end, is_stock)
+        if key not in self._with_columns:
+            names = ("total_assets",) if is_stock else ("net_income", "operating_cash_flow")
+            self._with_columns[key] = {
+                source
+                for metric in (BY_NAME[name] for name in names)
+                for concept in self._concepts(metric.concepts)
+                for source in self._sources(metric, concept, column)
+            }
+        return self._with_columns[key]
+
+    def _sources(self, metric: Metric, concept: Concept, column: Column) -> Iterable[Source]:
+        """Return the reports with an amount for a period. Of a year, no quarterly one counts."""
+        unit = self._unit(metric, concept)
+        if unit is None:
+            return
+        for period in self._periods(metric, concept, unit, column):
+            for source in self._reports_on(concept, unit)[period].values():
+                if period.span is not Span.YEAR or not source.form.startswith("10-Q"):
+                    yield source
+
+    def _periods(self, metric: Metric, concept: Concept, unit: str, column: Column) -> list[Period]:
+        """Return the periods of a concept that are the one of a column, or its last day."""
+        ends = self._ends(concept, unit)
+        if metric.kind is Kind.STOCK:
+            return [p for p in ends.get(column.end, ()) if p.span is Span.INSTANT]
+        return [period for period in _near(ends, column.end) if column.matches(period)]
+
+    def _reports_on(self, concept: Concept, unit: str) -> dict[Period, dict[str, Source]]:
+        key = (concept.qualified, unit)
+        if key not in self._reports:
+            reports: dict[Period, dict[str, Source]] = {}
+            for fact in concept.facts(unit):
+                reports.setdefault(fact.period, {})[fact.source.accession] = fact.source
+            self._reports[key] = reports
+        return self._reports[key]
+
+    def _looked_up(
+        self, metric: Metric, column: Column, report: Source | None = None
+    ) -> Figure | None:
+        """Look a metric up under each of its concepts, in one report only if one is given."""
+
         def amount(name: str) -> Figure | None:
             if name in BY_NAME:
-                return self._figure(BY_NAME[name], column)
+                part = BY_NAME[name]
+                return (
+                    self._looked_up(part, column, report) if report else self._figure(part, column)
+                )
             concepts = self._concepts((name,))
-            return self._from_concept(metric, concepts[0], column) if concepts else None
+            return self._from_concept(metric, concepts[0], column, report) if concepts else None
 
         terms = metric.find(amount)
         if terms:
@@ -273,18 +371,25 @@ class Financials:
     def _quarters(self) -> list[Column]:
         return self.columns("quarterly", 40)
 
-    def _from_concept(self, metric: Metric, concept: Concept, column: Column) -> Figure | None:
+    def _from_concept(
+        self, metric: Metric, concept: Concept, column: Column, report: Source | None = None
+    ) -> Figure | None:
         unit = self._unit(metric, concept)
         if unit is None:
             return None
         history = self._history(concept, unit)
         ends = self._ends(concept, unit)
-        if metric.kind is Kind.STOCK:
-            instants = [p for p in ends.get(column.end, ()) if p.span is Span.INSTANT]
-            return self._single(concept, history, instants)
-        lengths = [period for period in _near(ends, column.end) if column.matches(period)]
-        direct = self._single(concept, history, lengths)
-        if direct or metric.kind is Kind.AVERAGE:
+        periods = self._periods(metric, concept, unit, column)
+        if report:
+            of_report = self._reports_on(concept, unit)
+            history = {
+                period: [_as_known(history[period], report.filed)]
+                for period in periods
+                if report.accession in of_report[period]
+            }
+            return self._single(concept, history, history)
+        direct = self._single(concept, history, periods)
+        if direct or metric.kind is not Kind.FLOW:
             return direct
         if column.span is Span.QUARTER:
             terms = self._quarter_from_totals(metric, concept, unit, history, ends, column)
@@ -295,6 +400,8 @@ class Financials:
         if not terms:
             return None
         value = sum(term.sign * term.fact.value for term in terms)
+        if len(terms) == _TOTAL_AND_PART and is_rounded(terms[0].fact.value, terms[1].fact.value):
+            value = 0
         if value < 0 and metric.name in _NEVER_NEGATIVE and all(t.fact.value >= 0 for t in terms):
             raise _DifferentBasesError(None)
         self._check_splits(metric, terms)
@@ -309,7 +416,7 @@ class Financials:
         found = [history[period] for period in periods]
         if not found:
             return None
-        versions = max(found, key=lambda facts: facts[-1].source.filed)
+        versions = without_rounded(max(found, key=lambda facts: facts[-1].source.filed))
         now, first = versions[-1], versions[0]
         return Figure(
             now.value, (Term(concept.qualified, now),), first if first is not now else None
@@ -341,7 +448,7 @@ class Financials:
                 if part.start == whole.start and rest.span is Span.QUARTER:
                     total, before = _of_the_same_time(history[whole], versions)
                     if metric.unit == "currency" and _was_restated_since(
-                        before, part, total, whole, every
+                        before, part, total, whole, every, self._facts.since
                     ):
                         raise _DifferentBasesError(total.source)
                     return Term(concept.qualified, total), Term(concept.qualified, before, -1)
@@ -394,7 +501,7 @@ class Financials:
     def _every_version(self, concept: Concept, unit: str) -> dict[Period, list[Fact]]:
         key = (concept.qualified, unit)
         if key not in self._versions:
-            self._versions[key] = concept.versions(unit)
+            self._versions[key] = concept.every_version(unit)
         return self._versions[key]
 
     def _history(self, concept: Concept, unit: str) -> dict[Period, list[Fact]]:
@@ -414,6 +521,7 @@ class Financials:
 
 
 _QUARTERS_IN_YEAR = 4
+_TOTAL_AND_PART = 2
 _SHORTEST_THREE_QUARTERS, _LONGEST = 250, 300
 _SHORTEST_YEAR, _LONGEST_YEAR = 350, 380
 _SHORTEST_GAP = 60
@@ -428,6 +536,19 @@ _NEVER_NEGATIVE = frozenset(
         "capital_expenditure", "share_buybacks", "dividends_paid", "debt_issued", "debt_repaid",
     }
 )  # fmt: skip
+_SAME_UNDER_ANY_CONCEPT = frozenset(
+    {
+        "revenue", "cost_of_revenue", "research_and_development", "selling_general_admin",
+        "pretax_income",
+    }
+)  # fmt: skip
+"""Of other metrics, some concepts leave a part out: the cash flows of discontinued operations."""
+_LEAST_LEFT = 0.1
+"""Below this share of what it was, an amount is not restated: it is a part, or in thousands."""
+_ITEMIZED = frozenset({"capital_expenditure", "debt_issued", "debt_repaid"})
+"""Not all their lines may have a concept that counts, so of two reports the larger sum is right."""
+_ROUNDING, _LOOSELY = 0.0005, 0.02
+"""How much a year may change by rounding, and a quarter by what an annual report says of it."""
 _SHARE_COUNTS = ("shares_diluted", "shares_basic")
 _SPLIT_RATIOS = (
     "StockholdersEquityNoteStockSplitConversionRatio1",
@@ -491,18 +612,24 @@ def _a_year_before(history: Iterable[Period], period: Period) -> Period | None:
 
 def _was_restated_since(
     part: Fact, part_period: Period, total: Fact, period: Period,
-    history: Mapping[Period, list[Fact]],
+    history: Mapping[Period, list[Fact]], new_filer: date,
 ) -> bool:  # fmt: skip
     """Tell whether the report with a total is on another basis than the one with its first part.
 
     A company that sells a business also restates the year before, so that both compare: it is
-    there that the change shows. If the first part's report made the same change, all is well.
+    there that the change shows. If the first part's report made the same change, all is well. A
+    new filer may arrange accounts in its own way from its first report on: a change since those of
+    the filer that it replaced says nothing about two reports of its own.
     """
+    oldest = new_filer if part.source.filed >= new_filer else date.min
     before = _a_year_before(history, period)
     before_part = _a_year_before(history, part_period)
     if before is None or part.source == total.source:
         return False
-    known = [f.value for f in history[before] if f.source.filed < total.source.filed]
+    if part.source.filed > total.source.filed:
+        then, now = (_as_known(history[before], one.source.filed).value for one in (total, part))
+        return abs(_change(then, now)) > _MATERIAL
+    known = [f.value for f in history[before] if oldest <= f.source.filed < total.source.filed]
     now = _as_known(history[before], total.source.filed).value
     change = _change(known[-1], now) if known else 0
     if abs(change) <= _MATERIAL or before_part is None:
@@ -510,6 +637,16 @@ def _was_restated_since(
     versions = history[before_part]
     earlier = _change(versions[0].value, _as_known(versions, part.source.filed).value)
     return abs(change - earlier) > 2 * _MATERIAL
+
+
+def _is_restated(metric: Metric, column: Column, before: Figure, now: Figure) -> bool:
+    """Tell whether an amount under another concept is the same line, and not just a part of it."""
+    if metric.name in _ITEMIZED and now.value < before.value:
+        return False
+    if metric.name in _NEVER_NEGATIVE and now.value < _LEAST_LEFT * before.value:
+        return False
+    least = _ROUNDING if column.span is Span.YEAR else _LOOSELY
+    return abs(_change(before.value, now.value)) > least
 
 
 def _change(before: float, now: float) -> float:

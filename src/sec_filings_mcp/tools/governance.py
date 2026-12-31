@@ -8,6 +8,7 @@ from typing import Any
 from fastmcp import Context
 from pydantic import Field
 
+from sec_filings_mcp.edgar.companies import Company
 from sec_filings_mcp.edgar.pay import PayReport
 from sec_filings_mcp.parse.pay import PARTS, CeoPay, PayRow, PayVersusPerformance
 from sec_filings_mcp.tools.arguments import AsOfArg, CompanyArg
@@ -74,7 +75,7 @@ async def get_executive_pay(
         else None,
         pay_versus_performance=_performance(report.performance) if report.performance else None,
         warnings=[
-            *_source_warnings(report),
+            *_source_warnings(report, subject),
             *_warnings(report.rows),
             *_performance_warnings(report),
         ],
@@ -120,8 +121,13 @@ def _performance(performance: PayVersusPerformance) -> PayPerformance:
     return PayPerformance(chosen_measure=performance.measure, years=table(columns, rows))
 
 
-def _source_warnings(report: PayReport) -> list[str]:
+def _source_warnings(report: PayReport, subject: Company) -> list[str]:
     warnings = []
+    if report.filing.cik != subject.cik:
+        warnings.append(
+            f"From a report of {report.filing.filer} (CIK {int(report.filing.cik)}), the filer "
+            f"that {subject.name} replaced."
+        )
     if newer := report.passed_over:
         warnings.append(
             f"Not the latest: the proxy statement filed on {newer.index.filed} has a table this "

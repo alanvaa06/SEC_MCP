@@ -26,7 +26,11 @@ Behavior seen in live responses in December 2026, most of it documented nowhere.
   files that exist only there as well.
 - Most HTML documents start with an SGML header (`<DOCUMENT><TYPE>…<TEXT>`) that is not theirs.
 - A company that reorganizes gets a new CIK, and an 8-K12B marks the change. The history stays under
-  the old one.
+  the old one, which the notice does not name in a field. The new filer's first report compares with
+  a balance sheet that the old one published: the same total assets, in `frames`, tell which it was.
+  The name may mislead: the new Six Flags goes on with the accounts of Cedar Fair.
+- The new filer may have reported before, as a shell with zeros or already with the real accounts.
+- In a folder's address any CIK works, only the accession number counts.
 - The "period" of a proxy statement is the date of the meeting.
 - `browse-edgar?action=getcompany&SIC=…&type=10-K&output=atom` lists an industry, 100 at a time. It
   also takes a fund's series ID as `CIK`.
@@ -128,6 +132,12 @@ total. Seen in many large companies, and handled in `parse/metrics.py`:
 
 - After a sale or spin-off a later 10-K restates whole years, never the quarters. A fourth quarter
   must be computed from the total that was reported when its quarters were.
+- A restated year may come under another concept (NN Inc., Xerox, the New York Times). The value
+  under the old one then stays as it was, and looks like the latest.
+- An 8-K can hold the tagged accounts of a company that was bought: Valaris filed Rowan's, Pinnacle
+  those of Synovus. Total assets that a later report contradicts give it away. An 8-K may also
+  restate the company's own accounts, and there later reports agree.
+- Later reports often give an amount in thousands or millions that was exact before.
 - A 10-Q has no column for a whole year: what it tags for one is a mention in a note, often rounded,
   or a quarter with wrong dates.
 - The same amount comes back with the opposite sign in about 4,300 cases over 2,000 companies. For
@@ -222,3 +232,6 @@ total. Seen in many large companies, and handled in `parse/metrics.py`:
   every security: enough to see a stock split, which no SEC file lists. In a forward split the price
   falls and the CUSIP stays. A fall that is not near a whole ratio is a real move (GameStop in 2021).
 - Files that are uploaded again get a `_0` at the end of their name.
+- Symbols have no dots or dashes. Preferred shares put `PR` before their letter, warrants end in
+  `WS`, units in `U` and rights in `RT`, but not all follow that. Classes that trade little seldom
+  appear. The CUSIPs of one issuer share their first six characters.

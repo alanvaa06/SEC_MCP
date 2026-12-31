@@ -41,10 +41,13 @@ class Books:
                    "filed": filed, "fy": year, "fp": name}  # fmt: skip
             body["units"].setdefault(unit, []).append(row | ({"start": start} if start else {}))
 
+    since = date.min
+    """When the filer took over from another, whose reports the ones from before are."""
+
     @property
     def facts(self) -> CompanyFacts:
         """All that was filed."""
-        return CompanyFacts({"facts": {"us-gaap": self._concepts}})
+        return CompanyFacts({"facts": {"us-gaap": self._concepts}}, self.since)
 
     def read(self, *, original: bool = False) -> Financials:
         """Read them back."""
@@ -208,6 +211,91 @@ def test_the_last_quarter_of_a_restated_year_is_on_the_basis_of_the_others() -> 
     financials = books.read()
     assert _figures(financials, "revenue", "quarterly")["Q4 FY2022"] == 810
     assert _figures(financials, "revenue", "annual")["FY2022"] == 2_620
+
+
+def _two_years(books: Books, *of_2023: tuple[str, float, str, float]) -> None:
+    """File reports on 2023 and 2024, with what each says of 2023 and under which concept."""
+    year = ("2023-01-01", "2023-12-31")
+    profit = ("NetIncomeLoss", *year, 10)
+    firsts = [(concept, *year, value) for concept, value, _, _ in of_2023]
+    later = [(concept, *year, value) for _, _, concept, value in of_2023]
+    books.file("10-K", "2024-02-10", 2023, "FY", profit, *firsts)
+    books.file("10-K", "2025-02-10", 2024, "FY", profit, *later)
+
+
+def test_a_year_restated_under_another_concept_is_as_last_reported() -> None:
+    """NN Inc. sold a business, and tagged the sales that were left with a new concept."""
+    books = Books()
+    _two_years(
+        books,
+        (REVENUE, 770, "RevenueFromContractWithCustomerExcludingAssessedTax", 524),
+        ("PaymentsToAcquirePropertyPlantAndEquipment", 60, "PaymentsToAcquireProductiveAssets", 80),
+        ("RepaymentsOfLongTermDebt", 50, "RepaymentsOfDebt", 45),
+        ("ResearchAndDevelopmentExpense", 90, "ResearchAndDevelopmentExpenseSoftware", 4),
+    )
+    now, first = books.read(), books.read(original=True)
+    assert _figures(now, "revenue", "annual")["FY2023"] == 524
+    assert _figures(first, "revenue", "annual")["FY2023"] == 770
+    assert _figures(now, "capital_expenditure", "annual")["FY2023"] == 80
+    # Less debt was repaid under the other concept: a line of it, and not all.
+    assert _figures(now, "debt_repaid", "annual")["FY2023"] == 50
+    assert _figures(now, "research_and_development", "annual")["FY2023"] == 90
+    [column] = [column for column in now.columns("annual", 4) if column.label == "FY2023"]
+    figure = now.series(BY_NAME["revenue"], [column]).figures[0]
+    assert figure
+    assert figure.first
+    assert figure.first.value == 770
+
+
+def test_a_new_filer_reports_in_its_own_way() -> None:
+    """Its reports are not compared with those of the filer it replaced, and they come first."""
+    books = Books()
+    half, year_before = ("2025-01-01", "2025-06-30"), ("2024-01-01", "2024-06-30")
+    books.file(
+        "10-Q", "2024-08-08", 2024, "Q2",
+        (CASH_FLOW, *year_before, 200), (REVENUE, "2024-04-01", "2024-06-30", 220),
+    )  # fmt: skip
+    equity = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+    books.file(
+        "10-K", "2025-02-10", 2024, "FY",
+        (REVENUE, "2024-01-01", "2024-12-31", 900), ("Assets", None, "2024-12-31", 5_000),
+        ("StockholdersEquity", None, "2024-12-31", 700),
+    )  # fmt: skip
+    books.since = date(2025, 5, 1)
+    books.file(
+        "10-Q", "2025-05-08", 2025, "Q1",
+        (CASH_FLOW, "2025-01-01", "2025-03-31", 100), ("Assets", None, "2024-12-31", 5_000),
+        (equity, None, "2024-12-31", 720),
+    )  # fmt: skip
+    books.file(
+        "10-Q", "2025-08-08", 2025, "Q2",
+        (CASH_FLOW, *half, 230), (CASH_FLOW, *year_before, 130),
+        (REVENUE, "2025-04-01", "2025-06-30", 230),
+    )  # fmt: skip
+    financials = books.read()
+    assert _figures(financials, "operating_cash_flow", "quarterly")["Q2 FY2025"] == 130
+    assert _figures(financials, "shareholders_equity", "annual")["FY2024"] == 720
+
+
+def test_an_amount_rounded_later_is_not_restated() -> None:
+    books = Books()
+    values = (57_706_053_000, 57_706_000_000, 57_706_053_000, 57_707_000_000)
+    for month, value in enumerate(values, start=2):
+        books.file("10-K", f"2025-{month:02}-10", 2024, "FY", ("Assets", None, "2024-12-31", value))
+    concept = books.facts.concept("Assets")
+    assert concept
+    [versions] = concept.versions("USD").values()
+    assert [version.value for version in versions] == [57_706_053_000, 57_707_000_000]
+
+
+def test_nothing_is_left_of_a_total_that_only_rounds_the_one_before() -> None:
+    """Entegris repaid all in the first half of the year. Then it went over to millions."""
+    books = Books()
+    for quarter, end, total in (("Q2", "2024-06-30", 698_311_000), ("Q3", "2024-09-30", 698.3e6)):
+        repaid = ("RepaymentsOfDebt", "2024-01-01", end, total)
+        profit = ("NetIncomeLoss", f"2024-0{int(end[6]) - 2}-01", end, 9)
+        books.file("10-Q", f"{end[:5]}{int(end[5:7]) + 1:02}-08", 2024, quarter, repaid, profit)
+    assert _figures(books.read(), "debt_repaid", "quarterly")["Q3 FY2024"] == 0
 
 
 def test_a_split_is_seen_in_restated_share_counts() -> None:
