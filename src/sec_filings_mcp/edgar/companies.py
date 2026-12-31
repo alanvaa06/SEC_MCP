@@ -38,6 +38,9 @@ _CIK = re.compile(r"(?:CIK\s*)?(\d{1,10})", re.I)
 _TICKER = re.compile(r"[A-Z]{1,5}(?:[./-][A-Z]{1,2})?")
 _TICKER_NOTE = re.compile(r"\s*\((?P<tickers>[A-Z0-9][A-Z0-9., -]*)\)$")
 
+_VEHICLE = re.compile(r"\b(?:DEPOSITOR|ABS|SERIES|CERTIFICATES?|STRATS|SATURNS)\b")
+"""Merrill Lynch Depositor Inc Indexplus Trust Series 2003-1 is listed, Merrill Lynch is not."""
+_NOT_WORDS = re.compile(r"[^A-Z0-9]+")
 _UNLISTED = "{} is not a ticker of a company listed today"
 _REPORTS = frozenset({"10-K", "10-K405", "10-KSB", "10-Q", "20-F", "40-F"})
 _MOST_NAMESAKES = 8
@@ -86,6 +89,14 @@ class _Namesakes:
     """Listed companies with a present or former name that starts in a similar way."""
 
 
+class ReplacedError(NotFoundError):
+    """A name is that of a company that another has replaced."""
+
+    def __init__(self, message: str, company: Company) -> None:
+        super().__init__(message)
+        self.company = company
+
+
 class Companies:
     """Looks filers up by ticker, CIK or name."""
 
@@ -118,6 +129,12 @@ class Companies:
         fitting = {company.cik: company for company in [*namesakes.listed, *namesakes.once]}
         if not (namesakes.listed or namesakes.related or is_like_a_ticker(query)):
             fitting |= {company.cik: company for company in namesakes.unlisted}
+        if len(fitting) != 1 and not is_like_a_ticker(query):
+            fitting = {
+                company.cik: company
+                for company in namesakes.unlisted
+                if _words(company.name) == _words(query)
+            } or fitting
         if listed is None and len(fitting) > 1 and not (namesakes.listed or namesakes.once):
             fitting = await self._with_reports(fitting)
         if listed is None and len(fitting) == 1:
@@ -127,8 +144,25 @@ class Companies:
                 raise NotFoundError(
                     f"{holder[1]} Pass that CIK, or {int(company.cik)} for {company.name}."
                 )
-            return company
+            return await self._unless_replaced(company)
         raise NotFoundError(await self._ambiguous(query))
+
+    async def _unless_replaced(self, company: Company) -> Company:
+        """Tell who asks for Google Inc. that Alphabet sent in its last reports, years ago."""
+        if company.tickers:
+            return company
+        filings = (await self.history(company.cik)).filings
+        reports = (filing for filing in filings if filing.form in _REPORTS)
+        last = max(reports, key=lambda filing: filing.filed, default=None)
+        sender = (await self.listed_ciks()).get(last.accession[:10]) if last else None
+        if last and sender and date.today() - last.filed > _LAST_REPORT:
+            raise ReplacedError(
+                f"{company.name} last reported on {last.filed}, in a {last.form} sent by "
+                f"{sender.name} ({sender.tickers[0]}), which seems to have replaced it. Pass "
+                f"{sender.tickers[0]}, or {int(company.cik)} for the earlier company.",
+                company,
+            )
+        return company
 
     async def find(self, query: str, limit: int) -> list[Company]:
         """Return filers whose ticker or name looks like the query, best first."""
@@ -199,7 +233,7 @@ class Companies:
         plain = plain_name(query)
         found = _Namesakes()
         for name, companies in listings.by_name.items():
-            if is_named_like(name, plain):
+            if is_named_like(name, plain) and not _VEHICLE.search(name):
                 found.listed.extend(companies)
             elif _letters(name).startswith(_letters(plain)):
                 found.related.extend(companies)
@@ -431,6 +465,10 @@ def _other_starts_with(listings: _Listings, query: str, listed: Company) -> bool
     if plain_name(listed.name).split()[0] == word:
         return False
     return any(name.split()[:1] == [word] for name in listings.by_name)
+
+
+def _words(name: str) -> str:
+    return _NOT_WORDS.sub(" ", name.upper()).strip()
 
 
 def _letters(plain: str) -> str:

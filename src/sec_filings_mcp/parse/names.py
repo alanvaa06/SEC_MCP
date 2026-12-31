@@ -6,6 +6,7 @@ import re
 _NOT_ALPHANUMERIC = re.compile(r"[^A-Z0-9]+")
 _STATE = re.compile(r"\s*[/\\](?:[A-Z]{2,4}|NEW)[/\\]*$")
 """EDGAR marks where a namesake is from, or that it is the newer one: ENRON CORP/OR/."""
+_US = re.compile(r"\b(?:UNITED STATES|U S(?= ))\b")
 _LEGAL_FORM = re.compile(
     r"(?:\s(?:INC|CORP|CORPORATION|CO|COS|COMPANY|COMPANIES|LTD|LIMITED|PLC|LLC|L L C|LP|L P|SA|"
     r"S A|NV|N V|AG|SE|THE|DE|NEW|TRUST|GROUP|HOLDINGS|HOLDING))+$"
@@ -16,7 +17,7 @@ def plain_name(value: str) -> str:
     """Reduce a name to what tells it apart: `Wells Fargo & Company/MN` is WELLS FARGO."""
     name = _STATE.sub("", value.upper().strip())
     name = _NOT_ALPHANUMERIC.sub(" ", name.replace("'", "").replace("’", ""))
-    name = name.replace(" AND ", " ").strip()
+    name = _US.sub("US", name.replace(" AND ", " ").strip())
     return _LEGAL_FORM.sub("", name.removeprefix("THE ")) or name
 
 
@@ -56,5 +57,9 @@ def filers_of(form_index: bytes, form: str) -> dict[str, str]:
 def _beginning(start: str) -> re.Pattern[bytes]:
     words = [re.escape(word).encode() for word in plain_name(start).split()]
     spaced = [rb"[^A-Z0-9:\n]*".join(re.findall(rb".", word)) for word in words]
+    spaced = [
+        rb"(?:%b|UNITED STATES)" % word if name == b"US" else word
+        for name, word in zip(words, spaced, strict=True)
+    ]
     gap = rb"[^A-Z0-9:\n]*(?:AND[^A-Z0-9:\n]+)?"
     return re.compile(rb"\n(?:THE )?" + gap.join(spaced) + rb"(?![A-Z0-9])")

@@ -15,6 +15,8 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "find_namesakes": ("find_company", {"query": "costco"}),
     "find_an_old_ticker": ("find_company", {"query": "TWTR"}),
     "find_a_renamed_company": ("find_company", {"query": "EQR"}),
+    "find_a_replaced_company": ("find_company", {"query": "Google"}),
+    "find_a_legal_name": ("find_company", {"query": "MERRILL LYNCH & CO INC"}),
     "find_who_reports": ("find_company", {"query": "Walgreens Boots Alliance"}),
     "find_misspelled": ("find_company", {"query": "Berkshire Hathway"}),
     "find_successor": ("find_company", {"query": "XOM"}),

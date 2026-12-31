@@ -601,6 +601,14 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0000065100-submissions-004.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000065100.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0000078003-submissions-001.json": {
    "status": 200,
    "type": "application/json"
@@ -645,7 +653,15 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0000733258.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0000734198.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000735164.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -670,6 +686,14 @@
    "type": "application/json"
   },
   "https://data.sec.gov/submissions/CIK0000909832.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000912612.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001005007.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -713,7 +737,15 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0001136101.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0001166766.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001176178.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -726,6 +758,18 @@
    "type": "application/json"
   },
   "https://data.sec.gov/submissions/CIK0001215379.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001288776-submissions-003.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001288776.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001302837.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -813,6 +857,10 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0001824723.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0002007855.json": {
    "status": 200,
    "type": "application/json"
@@ -886,6 +934,10 @@
    "type": "application/json"
   },
   "https://efts.sec.gov/LATEST/search-index?keysTyped=ExxonMobil+Holdings+Corp": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?keysTyped=MERRILL+LYNCH+%26+CO+INC": {
    "status": 200,
    "type": "application/json"
   },

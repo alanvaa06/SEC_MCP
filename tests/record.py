@@ -58,8 +58,19 @@ TICKERS = {
     "AMRZ",
     "OVLY",
     "XOM",
+    "IPB",
 }
-NAMES = (b"APPLE", b"BRIDGEWATER", b"COSTCO", b"EXXON", b"NVIDIA", b"WALGREENS BOOTS", b"ZZXQJ")
+NAMES = (
+    b"APPLE",
+    b"BRIDGEWATER",
+    b"COSTCO",
+    b"EXXON",
+    b"GOOGLE",
+    b"MERRILL LYNCH & CO",
+    b"NVIDIA",
+    b"WALGREENS BOOTS",
+    b"ZZXQJ",
+)
 FUND_COMPANIES = (b"ARK ETF Trust", b"SPDR S&P 500", b"ProShares UltraPro QQQ")
 CUSIPS = {"037833100", "36467W109", "30231G102", "30233Q108"}
 BERKSHIRE = "0001067983"

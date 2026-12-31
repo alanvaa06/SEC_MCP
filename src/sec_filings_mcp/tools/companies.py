@@ -7,7 +7,13 @@ from typing import Annotated
 from fastmcp import Context
 from pydantic import Field
 
-from sec_filings_mcp.edgar.companies import Companies, Company, is_like_a_ticker, no_such_ticker
+from sec_filings_mcp.edgar.companies import (
+    Companies,
+    Company,
+    ReplacedError,
+    is_like_a_ticker,
+    no_such_ticker,
+)
 from sec_filings_mcp.errors import NotFoundError
 from sec_filings_mcp.parse.names import plain_name
 from sec_filings_mcp.parse.submissions import FilerHistory, Filing, own_reports
@@ -120,6 +126,8 @@ async def _resolve(companies: Companies, query: str) -> tuple[Company | None, st
     """Return the filer that clearly fits, and what to know if its ticker is an old one."""
     try:
         return await companies.resolve(query), ""
+    except ReplacedError as error:
+        return error.company, str(error)
     except NotFoundError:
         return await companies.former_holder(query) or (None, "")
 

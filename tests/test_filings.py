@@ -181,6 +181,17 @@ def test_a_name_alone_asks_for_no_filing(text: str) -> None:
     assert parse_request(text) is None
 
 
+async def test_a_company_that_was_replaced_names_the_one_that_did(call: Call) -> None:
+    found = await call("find_a_replaced_company")
+    assert found["profile"]["cik"] == "0001288776"
+    assert "in a 10-K sent by Alphabet Inc. (GOOGL)" in found["note"]
+
+
+async def test_a_full_legal_name_is_enough(call: Call) -> None:
+    """One of its trusts is listed, and the bank is not."""
+    assert (await call("find_a_legal_name"))["profile"]["cik"] == "0000065100"
+
+
 async def test_the_namesake_that_reports_is_the_company(call: Call) -> None:
     found = await call("find_who_reports")
     assert found["profile"]["cik"] == "0001618921"
