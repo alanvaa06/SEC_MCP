@@ -103,6 +103,11 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     ),
     "statement": ("get_statement", {"filing": APPLE_2025, "report": "income statement"}),
     "statement_from_2010": ("get_statement", {"filing": "0001193125-10-238044"}),
+    # Its heading says "$ in Thousands" of whole Canadian dollars.
+    "statement_in_a_wrong_scale": (
+        "get_statement",
+        {"filing": "0001104659-26-140239", "report": "balance", "limit": 13},
+    ),
     "statement_list": ("get_statement", {"filing": APPLE_2025, "report": "list", "limit": 10}),
     "joint_statement": ("get_statement", {"filing": JOINT_REPORT}),
     "subsidiary_statement": ("get_statement", {"filing": AS_THE_SUBSIDIARY}),

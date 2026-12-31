@@ -277,6 +277,10 @@ def test_names_over_columns_also_cover_the_footnote_marks() -> None:
             ("$ 234,601", "¥ 22,064,192", "¥ 18,583,653"),
             (234_601_000_000, 22_064_192_000_000, 18_583_653_000_000),
         ),
+        (
+            "€ in Thousands", ("USD ($)", "USD ($)", "USD ($)"),
+            ("$ 417,657,000", "$ 84,624,000", "$ 99"), (417_657_000, 84_624_000, 99),
+        ),
     ],
 )  # fmt: skip
 def test_each_currency_has_its_own_scale(

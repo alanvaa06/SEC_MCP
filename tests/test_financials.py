@@ -131,6 +131,12 @@ async def test_statement_as_presented(
     assert first == ["Net sales", concept, *net_sales]
 
 
+async def test_a_heading_with_a_wrong_scale_is_seen_from_the_other_statements(call: Call) -> None:
+    """The company has 116 million dollars, not the 116 billion that the page speaks of."""
+    values = (await call("statement_in_a_wrong_scale"))["values"]
+    assert record(values, line="Total assets")["Sep. 30, 2026 CAD ($)"] == 116_070_875
+
+
 async def test_a_joint_report_gives_each_company_its_own_statement(call: Call) -> None:
     """Revenue of $192.5 million for American States Water, $139.9 of it from Golden State."""
     main, part = await call("joint_statement"), await call("subsidiary_statement")

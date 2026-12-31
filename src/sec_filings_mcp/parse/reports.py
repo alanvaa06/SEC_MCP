@@ -65,7 +65,11 @@ _NUMBER = re.compile(r"^\(?-?[^\d\w(]*[A-Za-z]{0,4}\$?\s*\(?-?[\d,]*\.?\d+\)?\s*
 _ENDS_IN_000 = re.compile(r",000\D*$|^\D*0\D*$")
 _DATA_TYPE = re.compile(r"Data Type:?\s*</strong>\s*</td>\s*<td>([^<]+)<", re.S)
 _BLANK = {"", "\xa0", "-", "—"}
+_NOT_MONEY = {"shares", "data"}
+_CURRENCY_SIGN = re.compile(r"[a-z]{1,3}|\w*[^\w\s]\w*")
 _HEADING_ROWS = 2
+_DIGITS_OF_A_MILLION = 7
+_EXACT_DIGITS = 5
 _FOOTNOTE_MARKS = re.compile(r"\[\d+\]|,|\s")
 _COLUMN_CURRENCY = re.compile(r"\b([A-Z]{3}) \(([^)\s]+)\)")
 
@@ -103,6 +107,8 @@ class Report:
     rows: tuple[ReportRow, ...]
     currency: str = ""
     """Set when the whole report is in one; else the column names say."""
+    may_be_whole: bool = False
+    """The heading speaks of thousands or more, yet the amounts are as long as whole ones."""
 
 
 def parse_filing_summary(body: bytes) -> list[ReportEntry]:
@@ -243,12 +249,25 @@ def _columns(report: Report, names: Mapping[int, str]) -> Report | None:
     return replace(report, columns=tuple(names.values()), rows=tuple(rows))
 
 
-def parse_report(body: bytes, file: str) -> Report:
-    """Read a rendered report, whichever format it is in."""
-    return _parse_xml_report(body) if file.endswith(".xml") else _parse_html_report(body)
+def parse_report(body: bytes, file: str, *, is_whole: bool = False) -> Report:
+    """Read a rendered report, whichever format it is in.
+
+    `is_whole` reads its amounts as they are printed, whatever scale its heading gives.
+    """
+    return _parse_xml_report(body) if file.endswith(".xml") else _parse_html_report(body, is_whole)
 
 
-def _parse_html_report(body: bytes) -> Report:
+def agree(one: Report, other: Report) -> bool:
+    """Tell whether two statements of a filing share an amount, such as cash or net income."""
+    return not _exact_amounts(one).isdisjoint(_exact_amounts(other))
+
+
+def _exact_amounts(report: Report) -> set[float]:
+    amounts = {abs(v) for row in report.rows for v in row.values if isinstance(v, int | float)}
+    return {amount for amount in amounts if len(f"{amount:.0f}".rstrip("0")) >= _EXACT_DIGITS}
+
+
+def _parse_html_report(body: bytes, is_whole: bool) -> Report:
     page = html.fromstring(body)
     table = next(
         (t for t in page.iter("table") if "report" in (t.get("class") or "").split()), None
@@ -274,7 +293,8 @@ def _parse_html_report(body: bytes) -> Report:
             for place, text in enumerate(cells):
                 if _NUMBER.match(text):
                     amounts[place].append(text)
-    scales = _Scales(title, columns, amounts)
+    scales = _Scales("" if is_whole else title, columns, amounts)
+    longest = max((len(re.sub(r"\D", "", text)) for texts in amounts for text in texts), default=0)
     rows = [
         ReportRow(label, concept, tuple(scales.read(text, kind, i) for i, text in enumerate(cells)))
         for label, concept, kind, cells in lines
@@ -284,6 +304,7 @@ def _parse_html_report(body: bytes) -> Report:
         tuple(columns),
         tuple(rows),
         _currency(title),
+        may_be_whole=longest >= _DIGITS_OF_A_MILLION and bool(_SCALES.search(title)),
     )
 
 
@@ -393,7 +414,7 @@ class _Scales:
         if data_type.startswith("monetary"):
             if column in self._by_column:
                 return self._by_column[column]
-            money = {n: s for n, s in self._by_name.items() if n not in {"shares", "data"}}
+            money = {n: s for n, s in self._by_name.items() if n not in _NOT_MONEY}
             return money.get(symbol) or next(iter(money.values()), self._plain or 1)
         return 1
 
@@ -409,7 +430,7 @@ def _scale_of_each_column(
     """
     found = [_COLUMN_CURRENCY.search(column) for column in columns]
     currencies = [(one[1], one[2].lower()) if one else None for one in found]
-    if not {sign for _, sign in filter(None, currencies)} & {name for name, _ in scales}:
+    if not any(currencies) or not any(_CURRENCY_SIGN.fullmatch(name) for name, _ in scales):
         return {}
     by_currency: dict[tuple[str, str] | None, int] = {}
     for sign in {sign for _, sign in filter(None, currencies)}:

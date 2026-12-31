@@ -27,6 +27,7 @@ from sec_filings_mcp.parse.reports import (
     Report,
     ReportEntry,
     StatementName,
+    agree,
     find_statements,
     name_in,
     parse_filing_summary,
@@ -250,10 +251,31 @@ class FinancialData:
             raise NotFoundError(_no_xbrl(filing)) from None
 
     async def report(self, filing: OpenFiling, entry: ReportEntry) -> Report:
-        """Return one rendered statement or note."""
+        """Return one rendered statement or note.
+
+        In a few filings the heading of a statement says "in Thousands" of whole amounts: another
+        statement that shares one with it tells.
+        """
+        report = await self._rendered(filing, entry)
+        if not report.may_be_whole or entry.category != "statement":
+            return report
+        whole = await self._rendered(filing, entry, is_whole=True)
+        entries = await self.reports(filing)
+        kinds: list[StatementName] = ["cash_flow", "balance", "income"]
+        for one in (one for kind in kinds for one in find_statements(entries, kind)[:1]):
+            if one != entry:
+                other = await self._rendered(filing, one)
+                for version in (report, whole):
+                    if agree(version, other):
+                        return version
+        return report
+
+    async def _rendered(
+        self, filing: OpenFiling, entry: ReportEntry, *, is_whole: bool = False
+    ) -> Report:
         url = f"{folder_url(filing.cik, filing.accession)}/{entry.file}"
         body = await self._client.get(url, ttl=FOREVER)
-        return await asyncio.to_thread(parse_report, body, entry.file)
+        return await asyncio.to_thread(parse_report, body, entry.file, is_whole=is_whole)
 
     async def frame(self, concept: str, unit: str, period: str) -> list[dict[str, Any]]:
         """Return one concept across all companies for a calendar period, such as `CY2025Q3I`."""

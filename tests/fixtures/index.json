@@ -1,5 +1,5 @@
 {
- "recorded_on": "2026-12-30",
+ "recorded_on": "2026-12-31",
  "responses": {
   "https://data.sec.gov/api/xbrl/companyfacts/CIK0000092116.json": {
    "status": 200,
@@ -757,6 +757,10 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://efts.sec.gov/LATEST/search-index?q=0001104659-26-140239": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://efts.sec.gov/LATEST/search-index?q=0001193125-10-238044": {
    "status": 200,
    "type": "application/json"
@@ -1032,6 +1036,22 @@
   "https://www.sec.gov/Archives/edgar/data/1579982/000094040026050953/primary_doc.xml": {
    "status": 200,
    "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1846839/000110465926140239/0001104659-26-140239-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1846839/000110465926140239/FilingSummary.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1846839/000110465926140239/R2.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1846839/000110465926140239/R5.htm": {
+   "status": 200,
+   "type": "text/html"
   },
   "https://www.sec.gov/Archives/edgar/data/320193/0000320193-96-000023.txt": {
    "status": 200,
