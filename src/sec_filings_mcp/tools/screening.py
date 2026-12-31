@@ -43,7 +43,7 @@ _NO_IFRS = (
 _FROM_THE_START_OF_THE_YEAR = {
     name
     for metric in METRICS
-    if metric.group == "cash_flow"
+    if "cash_flow" in metric.groups
     for name in (metric.name, *(f"us-gaap:{concept}" for concept in metric.mentions))
 }
 

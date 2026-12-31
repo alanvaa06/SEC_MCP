@@ -47,7 +47,7 @@ def _find(metric: Metric, **amounts: float | None) -> tuple[float, str] | None:
 
 
 def _metric(*lines: str) -> Metric:
-    return Metric("test", "income", tuple(map(Source.parse, lines)))
+    return Metric("test", ("income",), tuple(map(Source.parse, lines)))
 
 
 @pytest.mark.parametrize(
@@ -84,6 +84,12 @@ def test_sources_are_tried_in_order(
     lines: list[str], amounts: dict[str, float | None], expected: tuple[float, str] | None
 ) -> None:
     assert _find(_metric(*lines), **amounts) == expected
+
+
+def test_interest_expense_with_its_sign_changed_is_not_net_interest() -> None:
+    amounts = {"InterestIncomeExpenseNet": -764, "InterestExpense": 764}
+    assert _find(BY_NAME["net_interest_income"], **amounts) is None
+    assert _find(BY_NAME["long_term_debt"], NotesPayable=10_811, SecuredDebt=360) is None
 
 
 def test_an_amount_that_cannot_be_told_is_not_replaced_by_another() -> None:
@@ -185,6 +191,39 @@ def test_an_amount_that_cannot_be_told_is_not_replaced_by_another() -> None:
                 "PaymentsToAcquirePropertyPlantAndEquipment": 4,
             },
             (5, "operating_cash_flow - capital_expenditure"),
+        ),
+        # J&J tags the research in its software apart, next to the total.
+        (
+            "research_and_development",
+            {
+                "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost": 14_665,
+                "ResearchAndDevelopmentExpenseSoftwareExcludingAcquiredInProcessCost": 109,
+            },
+            (14_665, "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"),
+        ),
+        # The property of a utility that is not used for its service is the smaller one.
+        (
+            "property_plant_equipment",
+            {
+                "PropertyPlantAndEquipmentNet": 736,
+                "PublicUtilitiesPropertyPlantAndEquipmentNet": 91_638,
+            },
+            (91_638, "PublicUtilitiesPropertyPlantAndEquipmentNet"),
+        ),
+        (
+            "capital_expenditure",
+            {
+                "PaymentsToAcquireProductiveAssets": 3_453,
+                "PaymentsForConstructionInProcess": 8_453,
+            },
+            (8_453, "PaymentsForConstructionInProcess"),
+        ),
+        # Notes are all of the debt only where there is no other kind of it.
+        ("long_term_debt", {"NotesPayable": 6_054}, (6_054, "NotesPayable")),
+        (
+            "net_interest_income",
+            {"InterestIncomeExpenseNonoperatingNet": -3_774},
+            (-3_774, "InterestIncomeExpenseNonoperatingNet"),
         ),
     ],
 )

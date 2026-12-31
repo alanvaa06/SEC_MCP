@@ -1,7 +1,9 @@
 """A company's figures over time, from XBRL: metrics and concept histories."""
 
 import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import suppress
 from datetime import date
 from typing import Annotated, Any, Literal
 
@@ -20,10 +22,17 @@ from sec_filings_mcp.parse.figures import (
     MetricSeries,
     ratios,
 )
+from sec_filings_mcp.parse.identifiers import index_url
 from sec_filings_mcp.parse.metrics import BY_NAME, METRICS, RATIOS, Kind, Metric
-from sec_filings_mcp.parse.splits import Split
 from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.tools.arguments import AsOfArg, CompanyArg, ManyArg, OffsetArg
+from sec_filings_mcp.tools.caveats import (
+    blank_lately,
+    caveats,
+    is_doubtful_profit,
+    missing,
+    scale_slip,
+)
 from sec_filings_mcp.tools.output import (
     CompanyRef,
     Output,
@@ -90,7 +99,7 @@ async def get_financials(
     """
     tools = services(context)
     filer = await tools.companies.resolve(company)
-    chosen, with_ratios = _choose_metrics(metrics)
+    chosen, wanted_ratios = _choose_metrics(metrics)
     loaded = await tools.financials.company_facts(filer.cik, as_of)
     financials = Financials(loaded.facts, original=basis == "original")
     columns = financials.columns(frequency, periods)
@@ -99,28 +108,26 @@ async def get_financials(
         raise NotFoundError(" ".join([why, *_untagged(loaded)]))
     series = [financials.series(metric, columns) for metric in chosen]
     shown = [s for s in series if any(s.figures)]
-    absent = [
-        s.metric.name for s in series
-        if (s.metric.key or s.metric.name in metrics)
-        and not any(s.figures)
-        and not any((s.metric.name, column.label) in financials.gaps for column in columns)
-    ]  # fmt: skip
-    main = [_main_source(shown, number) for number in range(len(columns))]
+    behind = [financials.series(BY_NAME[name], columns) for name in _inputs_of(wanted_ratios)]
+    main = [_main_source(shown or behind, number) for number in range(len(columns))]
     values = [
         [s.metric.name, s.unit, *(round(f.value, 6) if f else None for f in s.figures)]
         for s in shown
     ]
     concepts = {s.metric.name: _concepts_used(s, columns) for s in shown if any(s.figures)}
-    if with_ratios:
-        inputs = {m.name: financials.series(m, columns).figures for m in METRICS}
-        for name, (formula, _) in RATIOS.items():
-            row = [
-                ratios({metric: figures[number] for metric, figures in inputs.items()}).get(name)
-                for number in range(len(columns))
-            ]
-            if any(value is not None for value in row):
-                values.append([name, "ratio", *row])
-                concepts[name] = formula
+    figures = {one.metric.name: one.figures for one in behind}
+    without: list[str] = []
+    for name in wanted_ratios:
+        row = [
+            ratios({metric: of[number] for metric, of in figures.items()}).get(name)
+            for number in range(len(columns))
+        ]
+        if any(value is not None for value in row):
+            values.append([name, "ratio", *row])
+            concepts[name] = RATIOS[name][0]
+        else:
+            lacking = [metric for metric in _inputs_of([name]) if not any(figures[metric])]
+            without.append(f"{name} ({', '.join(lacking) or 'inputs of the same period'})")
     return FinancialsResult(
         company=CompanyRef.of(filer),
         currency=financials.currency,
@@ -144,12 +151,11 @@ async def get_financials(
         concepts=concepts,
         differences=_differences(financials, shown, columns, main),
         warnings=[
-            *scale_warnings(financials, shown, columns),
-            *_missing(shown, absent, columns),
-            *_not_computed(financials, chosen),
-            *([] if loaded.untagged else _blank_lately(financials, shown, columns[0])),
-            *_before_splits(financials, shown, columns),
-            *_changed_years(columns),
+            *caveats(financials, shown, columns),
+            *await _not_on_statement(context, filer.cik, financials, shown, columns),
+            *missing(financials, chosen, metrics, columns),
+            *([f"Ratios without what they need: {', '.join(without)}."] if without else []),
+            *([] if loaded.untagged else blank_lately(financials, shown, columns[0])),
             *(_other_currency(loaded.facts) if len(columns) < periods else ()),
             *_loading_notes(loaded),
             *filter(None, [await tools.companies.succession_note(filer.cik)]),
@@ -157,7 +163,7 @@ async def get_financials(
     )
 
 
-def _choose_metrics(names: Sequence[str]) -> tuple[list[Metric], bool]:
+def _choose_metrics(names: Sequence[str]) -> tuple[list[Metric], list[str]]:
     wanted = [name.strip().lower().replace(" ", "_") for name in names] or ["key"]
     unknown = [
         name
@@ -174,11 +180,49 @@ def _choose_metrics(names: Sequence[str]) -> tuple[list[Metric], bool]:
         metric
         for metric in METRICS
         if metric.name in wanted
-        or metric.group in wanted
+        or {*metric.groups} & {*wanted}
         or "all" in wanted
         or (metric.key and "key" in wanted)
     ]
-    return chosen, bool({"ratios", "all", *RATIOS} & set(wanted))
+    every = {"ratios", "all"} & {*wanted}
+    return chosen, [name for name in RATIOS if every or name in wanted]
+
+
+def _inputs_of(names: Iterable[str]) -> list[str]:
+    """Return the metrics that ratios are computed from."""
+    words = [word for name in names for word in re.findall(r"\w+", RATIOS[name][0])]
+    return [word for word in dict.fromkeys(words) if word in BY_NAME]
+
+
+async def _not_on_statement(
+    context: Context,
+    cik: str,
+    financials: Financials,
+    shown: Sequence[MetricSeries],
+    columns: Sequence[Column],
+) -> list[str]:
+    """Say if operating income is no line of the income statement, but a total of the notes.
+
+    Reading the statement takes time, so only where the amount makes one doubt.
+    """
+    series = next((one for one in shown if one.metric.name == "operating_income"), None)
+    for column, figure in zip(columns, series.figures if series else (), strict=bool(series)):
+        if figure is None or not is_doubtful_profit(financials, figure, column):
+            continue
+        tools, term = services(context), figure.terms[0]
+        accession = term.fact.source.accession
+        with suppress(NotFoundError):
+            filing = await tools.filings.open(index_url(cik, accession))
+            statement = await tools.financials.statement_of(filing, "income")
+            if statement and term.concept not in {row.concept for row in statement.rows}:
+                return [
+                    "operating_income is not a line of the company's income statement, as "
+                    f"{term.fact.source.form} {accession} shows for {column.label}. It is tagged "
+                    "in the notes: often the total of the segments, before costs that are not "
+                    "allocated to them. Do not compare it with that of other companies."
+                ]
+        return []
+    return []
 
 
 def _main_source(series: Sequence[MetricSeries], number: int) -> Fact | None:
@@ -227,7 +271,7 @@ def _differences(
                     {
                         "metric": one.metric.name,
                         "period": column.label,
-                        "why": "restated",
+                        "why": "wrong scale" if scale_slip(figure) else "restated",
                         "accession": accession,
                         "filed": filed,
                         "first_reported": round(figure.first.value, 6),
@@ -281,91 +325,6 @@ def _how_computed(metric: Metric, column: Column, figure: Figure) -> str:
     return "computed: see concepts"
 
 
-_LARGE_REVERSE_SPLIT = 0.1
-
-
-def scale_warnings(
-    financials: Financials, shown: Sequence[MetricSeries], columns: Sequence[Column]
-) -> list[str]:
-    """Catch filings that tag share counts, or figures per share, in the wrong scale."""
-    slips: dict[tuple[float, str], list[str]] = {}
-    for series in shown:
-        if series.unit != "shares":
-            continue
-        for column, shares in zip(columns, series.figures, strict=True):
-            income = financials.figure(BY_NAME["net_income"], column)
-            earnings = financials.figure(BY_NAME["eps_diluted"], column)
-            if not (income and shares and earnings and shares.value and earnings.value):
-                continue
-            ratio = abs(income.value / earnings.value / shares.value)
-            power = next((p for p in (1e3, 1e6, 1e-3, 1e-6) if 0.5 < ratio / p < 2), None)
-            later = financials.splits_since(shares.terms[0].fact)
-            # A company may restate the EPS of a year after a reverse split, and not the count.
-            if power and all(split.ratio > _LARGE_REVERSE_SPLIT for split in later):
-                slips.setdefault((power, series.metric.name), []).append(column.label)
-    alike: dict[tuple[float, tuple[str, ...]], list[str]] = {}
-    for (power, name), periods in slips.items():
-        alike.setdefault((power, tuple(periods)), []).append(name)
-    return [
-        f"{', '.join(names)} for {', '.join(periods)}: net income divided by EPS gives a count "
-        f"{max(power, 1 / power):,.0f} times {'larger' if power > 1 else 'smaller'}, so the filing "
-        "tagged one of them in the wrong scale, most likely the count. All are shown as filed."
-        for (power, periods), names in alike.items()
-    ]
-
-
-def _missing(
-    series: Sequence[MetricSeries], absent: Sequence[str], columns: Sequence[Column]
-) -> list[str]:
-    notes = []
-    if absent:
-        notes.append(
-            f"Not found under a standard concept for the whole company: {', '.join(absent)}. See "
-            "get_statement: it may use a concept of its own, report it by class of share, or not "
-            "have it."
-        )
-    per_share = [
-        s.metric.name for s in series if s.metric.kind is Kind.AVERAGE and any(s.figures)
-        and not all(s.figures)
-    ]  # fmt: skip
-    if per_share and columns[0].span is Span.QUARTER:
-        notes.append(
-            f"No fourth quarter for {', '.join(per_share)}: companies report the full year only, "
-            "and per-share figures and averages cannot be subtracted."
-        )
-    return notes
-
-
-def _not_computed(financials: Financials, metrics: Sequence[Metric]) -> list[str]:
-    names = {metric.name for metric in metrics}
-    by_reason: dict[str, dict[str, list[str]]] = {}
-    for (metric, period), reason in financials.gaps.items():
-        if metric in names:
-            by_reason.setdefault(reason, {}).setdefault(period, []).append(metric)
-    notes = []
-    for reason, by_period in by_reason.items():
-        what = "; ".join(f"{', '.join(of)} for {period}" for period, of in by_period.items())
-        notes.append(f"Not computed: {what}. Reason: {reason}.")
-    return notes
-
-
-def _blank_lately(
-    financials: Financials, series: Sequence[MetricSeries], newest: Column
-) -> list[str]:
-    """Warn of figures that the newest report does not have but earlier ones do."""
-    blank = [
-        s.metric.name for s in series
-        if s.figures[0] is None and (s.metric.name, newest.label) not in financials.gaps
-        and not (s.metric.kind is Kind.AVERAGE and newest.span is Span.QUARTER)
-    ]  # fmt: skip
-    if not blank:
-        return []
-    return [
-        f"Blank for {newest.label} but not before: {', '.join(blank)}. The company had none, or "
-        "used a concept of its own: get_statement shows which."
-    ]
-
-
 def _split_notes(facts: CompanyFacts, unit: str, rows: Sequence[Mapping[str, Any]]) -> list[str]:
     """Say which of the versions count shares as they were before a split."""
     if "shares" not in unit:
@@ -375,39 +334,6 @@ def _split_notes(facts: CompanyFacts, unit: str, rows: Sequence[Mapping[str, Any
         "not reflect it."
         for split in Financials(facts).splits
         if any(row["filed"] < split.first_after for row in rows)
-    ]
-
-
-def _before_splits(
-    financials: Financials, series: Sequence[MetricSeries], columns: Sequence[Column]
-) -> list[str]:
-    """Say which figures per share were never restated for a later split."""
-    periods: dict[Split, list[str]] = {}
-    for number, column in enumerate(columns):
-        figures = [one.figures[number] for one in series if one.metric.unit != "currency"]
-        missed = [
-            split
-            for figure in figures
-            if figure
-            for split in financials.splits_since(figure.terms[0].fact)
-        ]
-        for split in dict.fromkeys(missed):
-            periods.setdefault(split, []).append(column.label)
-    return [
-        f"{', '.join(labels)}: share counts and figures per share are from before the "
-        f"{split.name} split, first reflected in reports from {split.first_after}. To compare, "
-        f"multiply those counts by {split.ratio:g} and divide those figures per share by it."
-        for split, labels in periods.items()
-    ]
-
-
-def _changed_years(columns: Sequence[Column]) -> list[str]:
-    odd = [column.label for column in columns if column.fiscal is None]
-    if not odd:
-        return []
-    return [
-        f"The company changed the end of its fiscal year: {', '.join(odd)} belong to a transition "
-        "period, not to a fiscal year."
     ]
 
 

@@ -12,7 +12,7 @@ from sec_filings_mcp.parse.figures import Financials, Frequency
 from sec_filings_mcp.parse.instance import InstanceFact, parse_instance
 from sec_filings_mcp.parse.metrics import BY_NAME
 from sec_filings_mcp.parse.reports import parse_report
-from sec_filings_mcp.tools.financials import scale_warnings
+from sec_filings_mcp.tools.caveats import caveats, is_doubtful_profit, missing, scale_warnings
 from sec_filings_mcp.tools.statements import breakdown_rows
 
 REVENUE = "Revenues"
@@ -230,6 +230,95 @@ def test_counts_in_the_wrong_scale_are_pointed_out() -> None:
     assert warning.startswith(
         "shares_diluted for FY2024: net income divided by EPS gives a count 1,000 times larger"
     )
+
+
+def _caveats(books: Books, *names: str, periods: int = 2) -> list[str]:
+    financials = books.read()
+    columns = financials.columns("annual", periods)
+    shown = [financials.series(BY_NAME[name], columns) for name in names]
+    return caveats(financials, shown, columns)
+
+
+def test_a_figure_repeated_a_thousand_times_larger_is_no_restatement() -> None:
+    books = Books()
+    first, second = ("2023-01-01", "2023-12-31"), ("2024-01-01", "2024-12-31")
+    books.file("20-F", "2024-04-01", 2023, "FY", (REVENUE, *first, 23_024_458))
+    books.file(
+        "20-F", "2025-04-01", 2024, "FY",
+        (REVENUE, *second, 17_858_732_000), (REVENUE, *first, 23_024_458_000),
+    )  # fmt: skip
+    (warning,) = _caveats(books, "revenue")
+    assert warning.startswith("revenue FY2023: 20-F 0000000001-25-000002 gives exactly 1,000 times")
+
+
+def test_costs_with_the_wrong_sign_or_without_a_part_are_pointed_out() -> None:
+    books = Books()
+    for year, values in {
+        2023: {"Depreciation": 582, "InterestExpense": 90},
+        2024: {
+            "Depreciation": 591,
+            "AmortizationOfIntangibleAssets": 8_045,
+            "InterestExpense": -91,
+        },
+    }.items():
+        period = (f"{year}-01-01", f"{year}-12-31")
+        books.file(
+            "10-K", f"{year + 1}-02-10", year, "FY",
+            (REVENUE, *period, 50_000), *((name, *period, value) for name, value in values.items()),
+        )  # fmt: skip
+    negative, partial = _caveats(books, "interest_expense", "depreciation_amortization")
+    assert "interest_expense for FY2024" in negative
+    assert partial.startswith("depreciation_amortization for FY2023 may leave a part out")
+    assert "AmortizationOfIntangibleAssets" in partial
+
+
+def test_an_insurers_claims_are_not_in_its_cost_of_goods() -> None:
+    books = Books()
+    period = ("2024-01-01", "2024-12-31")
+    books.file(
+        "10-K", "2025-02-10", 2024, "FY", (REVENUE, *period, 163_000),
+        ("CostOfGoodsAndServicesSold", *period, 2_729),
+        ("PolicyholderBenefitsAndClaimsIncurredNet", *period, 128_000),
+    )  # fmt: skip
+    (warning,) = _caveats(books, "cost_of_revenue", periods=1)
+    assert "claims_incurred" in warning
+
+
+def test_a_total_of_the_segments_does_not_fit_the_income_before_taxes() -> None:
+    books = Books()
+    for year, profit in {2023: 14_600, 2024: 19_728}.items():
+        period = (f"{year}-01-01", f"{year}-12-31")
+        books.file(
+            "10-K", f"{year + 1}-02-10", year, "FY", (REVENUE, *period, 100_000),
+            ("OperatingIncomeLoss", *period, profit), ("InterestExpense", *period, 1_906),
+            ("IncomeLossFromContinuingOperationsBeforeIncomeTaxes"
+             "ExtraordinaryItemsNoncontrollingInterest", *period, 12_694),
+        )  # fmt: skip
+    financials = books.read()
+    columns = financials.columns("annual", 2)
+    series = financials.series(BY_NAME["operating_income"], columns)
+    doubtful = [
+        is_doubtful_profit(financials, figure, column)
+        for column, figure in zip(columns, series.figures, strict=True)
+        if figure
+    ]
+    assert doubtful == [True, False]
+
+
+def test_earnings_per_share_of_twelve_months_are_explained_not_called_absent() -> None:
+    books = Books()
+    for year, name, start, end, filed, values in [
+        (2024, "FY", "2024-01-01", "2024-12-31", "2025-02-10", (100, 2.0)),
+        (2024, "Q1", "2024-01-01", "2024-03-31", "2024-05-01", (24, 0.5)),
+        (2025, "Q1", "2025-01-01", "2025-03-31", "2025-05-01", (26, 0.6)),
+    ]:
+        report = ("10-K" if name == "FY" else "10-Q", filed, year, name)
+        books.file(*report, (REVENUE, start, end, values[0]))
+        books.file(*report, ("EarningsPerShareDiluted", start, end, values[1]), unit="USD/shares")
+    financials = books.read()
+    chosen = [BY_NAME["eps_diluted"], BY_NAME["revenue"]]
+    (note,) = missing(financials, chosen, ["eps_diluted"], financials.columns("ttm", 1))
+    assert note.startswith("eps_diluted only where the twelve months are a fiscal year")
 
 
 HEADINGS = """<table class="report">

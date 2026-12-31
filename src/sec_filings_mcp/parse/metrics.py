@@ -10,7 +10,8 @@ A source is a sum of XBRL concepts, or of other metrics, in this notation:
     Cost -Rebate?       a sum: `-` subtracts, `?` marks a part that may be missing
     A|B                 the first of these that is reported
     A,B                 the largest of these
-    A~Other             not where it repeats the amount of the other one, tagged by mistake
+    A~Other             not where it repeats the amount of the other one, tagged by mistake,
+                        whatever its sign
     Total >Part         only if the total is not clearly smaller than this part of it
     Total >Other/5      only if the total is not clearly smaller than a fifth of the other one
     Fees !Other         only if the other one is not reported
@@ -90,7 +91,7 @@ class Part:
         found = (
             one
             for name in self.names
-            if (one := amount(name)) and not (other and other.value == one.value)
+            if (one := amount(name)) and not (other and abs(other.value) == abs(one.value))
         )
         if self.is_largest:
             return max(found, key=lambda one: one.value, default=None)
@@ -152,7 +153,7 @@ class Metric:
     """A line of the financial statements and where to find it."""
 
     name: str
-    group: Group
+    groups: tuple[Group, ...]
     sources: tuple[Source, ...]
     kind: Kind = Kind.FLOW
     unit: Unit = "currency"
@@ -161,7 +162,7 @@ class Metric:
     @classmethod
     def of(cls, concept: str, kind: Kind, unit: Unit = "currency") -> Self:
         """Treat a bare XBRL concept as a metric."""
-        return cls(concept, "income", (Source((Part((concept,)),)),), kind, unit)
+        return cls(concept, (), (Source((Part((concept,)),)),), kind, unit)
 
     @cached_property
     def mentions(self) -> tuple[str, ...]:
@@ -242,11 +243,12 @@ _MOST_LEFT_OUT = 1 / 3
 
 
 def _metric(
-    name: str, group: Group, sources: str, kind: Kind = Kind.FLOW, unit: Unit = "currency",
-    *, key: bool = False,
+    name: str, group: Group | tuple[Group, ...], sources: str, kind: Kind = Kind.FLOW,
+    unit: Unit = "currency", *, key: bool = False,
 ) -> Metric:  # fmt: skip
     lines = dedent(sources).replace("\n ", " ").strip().splitlines()
-    return Metric(name, group, tuple(map(Source.parse, lines)), kind, unit, key)
+    groups = (group,) if isinstance(group, str) else group
+    return Metric(name, groups, tuple(map(Source.parse, lines)), kind, unit, key)
 
 
 _STOCK, _AVERAGE = Kind.STOCK, Kind.AVERAGE
@@ -305,8 +307,10 @@ METRICS: tuple[Metric, ...] = (
         RegulatedOperatingRevenue|RegulatedOperatingRevenueWater
             >RevenueFromContractWithCustomerExcludingAssessedTax
         RevenueFromContractWithCustomerExcludingAssessedTax >InterestIncomeExpenseNet
+            >OperatingLeaseLeaseIncome
         SalesRevenueNet
         RevenueFromContractWithCustomerIncludingAssessedTax >InterestIncomeExpenseNet
+            >OperatingLeaseLeaseIncome
         ElectricUtilityRevenue >SalesRevenueGoodsNet
         RegulatedOperatingRevenueElectricNonNuclear !RegulatedOperatingRevenueGas
         RealEstateRevenueNet
@@ -318,7 +322,7 @@ METRICS: tuple[Metric, ...] = (
         ifrs-full:RevenueFromContractsWithCustomers >ifrs-full:InterestRevenueExpense
             >ifrs-full:InsuranceRevenue >ifrs-full:RevenueFromSaleOfGoods
         ifrs-full:RevenueFromSaleOfGoods
-        ifrs-full:RevenueAndOperatingIncome
+        ifrs-full:RevenueAndOperatingIncome >ifrs-full:GrossProfit
         GrossInvestmentIncomeOperating
         OperatingLeaseLeaseIncome !ResearchAndDevelopmentExpense
         """,
@@ -352,8 +356,10 @@ METRICS: tuple[Metric, ...] = (
         "research_and_development",
         "income",
         """
-        ResearchAndDevelopmentExpense
+        ResearchAndDevelopmentExpense >ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost
+            >ResearchAndDevelopmentExpenseSoftwareExcludingAcquiredInProcessCost
         ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost
+            >ResearchAndDevelopmentExpenseSoftwareExcludingAcquiredInProcessCost
         ResearchAndDevelopmentExpenseSoftwareExcludingAcquiredInProcessCost
         ifrs-full:ResearchAndDevelopmentExpense
         """,
@@ -548,7 +554,8 @@ METRICS: tuple[Metric, ...] = (
         "receivables",
         "balance",
         """
-        AccountsReceivableNetCurrent
+        AccountsReceivableNetCurrent >ReceivablesNetCurrent/3
+            >AccountsAndOtherReceivablesNetCurrent/3 >AccountsNotesAndLoansReceivableNetCurrent/3
         ReceivablesNetCurrent
         AccountsNotesAndLoansReceivableNetCurrent
         AccountsAndOtherReceivablesNetCurrent
@@ -585,10 +592,12 @@ METRICS: tuple[Metric, ...] = (
         "property_plant_equipment",
         "balance",
         """
-        PropertyPlantAndEquipmentNet
+        PropertyPlantAndEquipmentNet >PublicUtilitiesPropertyPlantAndEquipmentNet
+            >RealEstateInvestmentPropertyNet
         PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization
         PublicUtilitiesPropertyPlantAndEquipmentNet
-        RealEstateInvestmentPropertyNet
+        RealEstateInvestmentPropertyNet !premiums_earned
+        PropertyPlantAndEquipmentNet
         ifrs-full:PropertyPlantAndEquipment
         ifrs-full:PropertyPlantAndEquipmentIncludingRightofuseAssets
         """,
@@ -683,6 +692,8 @@ METRICS: tuple[Metric, ...] = (
         SeniorNotes !SecuredDebt !UnsecuredDebt !LoansPayable !NotesPayable !ConvertibleNotesPayable
             !LineOfCredit
         NotesAndLoansPayable
+        NotesPayable !SecuredDebt !UnsecuredDebt !LoansPayable !SeniorNotes !LineOfCredit
+            !LiabilitiesCurrent !Deposits
         ifrs-full:NoncurrentPortionOfNoncurrentBorrowings
         ifrs-full:LongtermBorrowings >ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued
         ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued?
@@ -788,10 +799,14 @@ METRICS: tuple[Metric, ...] = (
             >PaymentsToAcquireProductiveAssets/10 >PaymentsForCapitalImprovements/10
         PaymentsToAcquireProductiveAssets >{_WELLS}
             >PaymentsForCapitalImprovements >PaymentsToAcquireOtherPropertyPlantAndEquipment
+            >PaymentsForConstructionInProcess
         {_WELLS} PaymentsToAcquireOtherPropertyPlantAndEquipment?
         PaymentsToAcquireOtherPropertyPlantAndEquipment >PaymentsForCapitalImprovements
+            >PaymentsForConstructionInProcess
         PaymentsForCapitalImprovements
         PaymentsToAcquireMachineryAndEquipment,PaymentsToAcquireOtherProductiveAssets
+            >PaymentsForConstructionInProcess
+        PaymentsForConstructionInProcess
         PaymentsForProceedsFromProductiveAssets
         ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities
         {_IFRS_ALL_FIXED_ASSETS}
@@ -884,7 +899,15 @@ METRICS: tuple[Metric, ...] = (
         ifrs-full:RepaymentsOfNoncurrentBorrowings
         """,
     ),
-    _metric("net_interest_income", "industry", "InterestIncomeExpenseNet"),
+    _metric(
+        "net_interest_income",
+        ("income", "industry"),
+        """
+        InterestIncomeExpenseNet~InterestExpense
+        InterestIncomeExpenseNonoperatingNet~InterestExpense
+        InterestRevenueExpenseNet~InterestExpense
+        """,
+    ),
     _metric("noninterest_income", "industry", "NoninterestIncome"),
     _metric("noninterest_expense", "industry", "NoninterestExpense"),
     _metric(
