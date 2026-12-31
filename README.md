@@ -1,10 +1,32 @@
-# SEC filings MCP
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <img src="docs/assets/banner-light.svg" alt="SEC filings MCP" width="100%">
+  </picture>
+</h1>
 
-[![CI](https://github.com/alanvaa06/SEC_MCP/actions/workflows/ci.yml/badge.svg)](https://github.com/alanvaa06/SEC_MCP/actions/workflows/ci.yml)
+<p align="center">
+  An <a href="https://modelcontextprotocol.io">MCP</a> server that lets a language model work with SEC EDGAR:<br>
+  the text of filings, the financial data inside them, and who owns what.
+</p>
 
-An [MCP](https://modelcontextprotocol.io) server that lets a language model work with SEC EDGAR:
-the text of filings, the financial data inside them, and who owns what. It reads the SEC's own
-services, live, and needs no API key.
+<p align="center">
+  <a href="https://github.com/alanvaa06/SEC_MCP/actions/workflows/ci.yml"><img src="https://github.com/alanvaa06/SEC_MCP/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-1F4FD8" alt="Python 3.11 or later"></a>
+  <a href="#run-it-as-a-web-server"><img src="https://img.shields.io/badge/MCP-stdio%20%7C%20Streamable%20HTTP-1F4FD8" alt="MCP over stdio and Streamable HTTP"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1F4FD8" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start"><b>Quick start</b></a> &nbsp;|&nbsp;
+  <a href="#what-you-can-ask">What you can ask</a> &nbsp;|&nbsp;
+  <a href="#tools">Tools</a> &nbsp;|&nbsp;
+  <a href="#what-an-answer-looks-like">Example answer</a> &nbsp;|&nbsp;
+  <a href="#data-coverage">Data coverage</a> &nbsp;|&nbsp;
+  <a href="#run-it-as-a-web-server">Web server</a>
+</p>
+
+## Why use it
 
 - **Every figure can be traced.** It comes with its accession number, period, unit, filing date and
   the XBRL concept behind it. What the SEC does not have is returned as missing, never estimated.
@@ -40,51 +62,83 @@ claude mcp add sec-filings -e SEC_USER_AGENT="Jane Doe jane@example.com" -- uvx 
 }
 ```
 
-Then ask, for example:
+Then try one of the questions below.
 
-- What did Apple's management say drove gross margin in the last 10-K, and do the figures agree?
-- Which risk factors did NVIDIA add this year?
-- Compare free cash flow margins of the five largest US software companies over 2024.
-- Which insiders bought shares of their own company last quarter, outside of a 10b5-1 plan?
-- What did Berkshire buy and sell last quarter, and who else holds its largest new position?
+## What you can ask
+
+| Question | Tools that answer it |
+| --- | --- |
+| What did Apple's management say drove gross margin in the last 10-K, and do the figures agree? | `read_filing`, `get_financials` |
+| Which risk factors did NVIDIA add this year? | `compare_filings` |
+| Compare free cash flow margins of the five largest US software companies over 2024. | `screen_companies` |
+| Which insiders bought shares of their own company last quarter, outside of a 10b5-1 plan? | `rank_insider_trades`, `get_insider_activity` |
+| What did Berkshire buy and sell last quarter, and who else holds its largest new position? | `get_13f_portfolio`, `get_13f_holders` |
+
+Four prompts come ready to pick in clients that show them:
+
+| Prompt | Gives you |
+| --- | --- |
+| `company_brief` | One page on a company: business, results, risks, owners |
+| `quarter_review` | What changed in the last reported quarter |
+| `insider_check` | Whether insider trading at a company says anything |
+| `manager_moves` | What a fund manager bought and sold last quarter, and whether others did the same |
 
 ## Tools
+
+20 tools, all read-only. Their definitions take about 7,000 tokens of context. To load fewer, name the
+groups you want, as in `--toolsets filings,financials`; `find_company` is always there.
+
+### Company lookup
 
 | Tool | Returns | Source |
 | --- | --- | --- |
 | `find_company` | CIK, tickers present and past, industry, fiscal year end, latest reports | submissions |
-| **filings** | | |
+
+### Filings
+
+| Tool | Returns | Source |
+| --- | --- | --- |
 | `list_filings` | One filer's filings since the 1990s, by form, date or 8-K Item | submissions |
 | `search_filings` | Filings of any company that contain some words, since 2001 | full-text search |
 | `get_filing` | A filing's parties, documents, sections and notes to the financial statements, with their size | filing index |
 | `read_filing` | The text of a document, a section or a numbered note, by pages | filing |
 | `search_in_filing` | Passages about something, with their section and offset | filing |
 | `compare_filings` | Paragraphs added, removed and reworded between two filings | filings |
-| **financials** | | |
+
+### Financials
+
+| Tool | Returns | Source |
+| --- | --- | --- |
 | `get_financials` | 64 comparable metrics and ratios by year, quarter or trailing year | XBRL company facts |
 | `get_concept_history` | Every value reported for one XBRL concept, restatements included | XBRL company facts |
 | `get_statement` | A statement or a table of the notes, as the company presents it | XBRL reports |
 | `get_breakdown` | Figures by segment, product, region or any other dimension | XBRL instance |
-| **ownership** | | |
+
+### Ownership
+
+| Tool | Returns | Source |
+| --- | --- | --- |
 | `get_insider_activity` | What officers, directors and 10% owners traded or plan to sell | Forms 3, 4, 5, 144 |
 | `get_large_owners` | Owners of over 5%, with percentages and whether they seek influence | Schedules 13D, 13G |
 | `get_13f_portfolio` | What a manager held at a quarter's end, and what it changed | Form 13F |
 | `get_13f_holders` | The institutions that hold a security, and who bought or sold | 13F data sets |
 | `get_fund_holdings` | A fund's or ETF's portfolio, exposures, returns and flows | Form N-PORT |
-| **governance** | | |
+
+### Governance
+
+| Tool | Returns | Source |
+| --- | --- | --- |
 | `get_executive_pay` | Pay of the top executives, CEO pay ratio, pay versus performance | proxy statement |
-| **market** | | |
+
+### Market
+
+| Tool | Returns | Source |
+| --- | --- | --- |
 | `screen_companies` | All companies ranked on some metrics, or a list of peers side by side | XBRL frames |
 | `rank_insider_trades` | Companies whose insiders bought or sold most in a quarter | insider data sets |
 | `get_fails_to_deliver` | Shares of a security sold and not delivered, by day | fails-to-deliver files |
 
-Four prompts put them to work: `company_brief`, `quarter_review`, `insider_check` and
-`manager_moves`.
-
-All the tool definitions take about 7,000 tokens of context. `--toolsets filings,financials` loads
-only those groups; `find_company` is always there.
-
-### What an answer looks like
+## What an answer looks like
 
 `get_financials(company="MSFT", metrics=["revenue"], frequency="quarterly", periods=2,
 as_of="2025-08-15")`
@@ -113,6 +167,64 @@ as_of="2025-08-15")`
 ```
 
 Companies do not report a fourth quarter by itself, so it is computed, and the answer says so.
+
+## How it works
+
+```mermaid
+flowchart LR
+    client["Your MCP client<br/>Claude, Cursor, ..."]
+    tools["Tools and parsers<br/>text, XBRL, forms"]
+    sec["One SEC client<br/>shared rate limit"]
+    subgraph edgar["SEC EDGAR"]
+        www["www.sec.gov<br/>filings, bulk files"]
+        data["data.sec.gov<br/>submissions, XBRL"]
+        efts["efts.sec.gov<br/>full-text search"]
+    end
+    cache[("Disk cache")]
+    client <-->|"stdio or HTTP"| tools
+    tools <--> sec
+    sec <--> www
+    sec <--> data
+    sec <--> efts
+    sec <--> cache
+```
+
+Answers come from the SEC's own services when you ask, with no other database in between. A filed
+document never changes, so it is cached without an expiry; indexes and company facts are refreshed.
+
+## Data coverage
+
+| Data | Goes back to | Available |
+| --- | --- | --- |
+| Lists and text of filings | 1990s | minutes from filing |
+| Full-text search | 2001 | once the SEC has indexed it |
+| XBRL financials | 2009 for large companies, 2011 for the rest | hours from filing |
+| 13F portfolios | mid-2013 | up to 45 days after the quarter ends |
+| Fund portfolios (N-PORT) | 2019 | about 60 days after the fiscal quarter ends |
+| Fails to deliver | 2004 | two to four weeks later |
+
+Good to know before you rely on an answer:
+
+- **XBRL** figures are as each company tagged them, mistakes included. Before XBRL there is text only.
+- **Metrics** map several XBRL concepts to one name. `concepts` says which was used, and
+  `get_statement` shows the company's own presentation.
+- **`screen_companies`** covers companies that report under US GAAP. For those under IFRS the SEC
+  has had no market-wide tables since 2021: name them in `companies` to include them.
+- **13F** covers US-listed long positions of managers with over $100 million. It has no short
+  positions and no cash.
+- **N-PORT** is public only for the last month of each fiscal quarter.
+- **Insider prices and Form 144 values** are typed by hand. The server flags those far from other
+  trades of the same weeks, and purchases that were not made on the market.
+- **Notes to the financial statements** can be read by number in most reports. A few foreign ones
+  number them in ways that are not recognized: search those by words.
+- **`rank_insider_trades` and `get_13f_holders`** use files the SEC publishes after the quarter. The
+  first question about a quarter downloads one (10 to 110 MB); later ones are answered from disk.
+- Prices, estimates and news are not in EDGAR, and not here.
+- The text of filings was written by their filers. The server returns it as data and tells the model
+  so; treat it as you would any web page.
+
+> [!NOTE]
+> This project is not affiliated with the SEC, and nothing it returns is investment advice.
 
 ## Run it as a web server
 
@@ -152,29 +264,6 @@ divide `SEC_MCP_REQUESTS_PER_SECOND` among machines.
 | `SEC_MCP_JWT_JWKS_URL`, `_ISSUER`, `_AUDIENCE` | HTTP: how to check signed tokens |
 
 `sec-filings-mcp --help` lists the options of the command: transport, address, toolsets, log level.
-
-## What to know about the data
-
-- **XBRL** starts in 2009 for large companies and 2011 for the rest. Before that there is text only.
-  Figures are as each company tagged them, mistakes included.
-- **Metrics** map several XBRL concepts to one name. `concepts` says which was used, and
-  `get_statement` shows the company's own presentation.
-- **`screen_companies`** covers companies that report under US GAAP. For those under IFRS the SEC
-  has had no market-wide tables since 2021: name them in `companies` to include them.
-- **13F** covers US-listed long positions of managers with over $100 million, up to 45 days late.
-  It has no short positions and no cash. Portfolios go back to 2013.
-- **N-PORT** is public for the last month of each fiscal quarter, about 60 days later.
-- **Insider prices and Form 144 values** are typed by hand. The server flags those far from other
-  trades of the same weeks, and purchases that were not made on the market.
-- **Notes to the financial statements** can be read by number in most reports. A few foreign ones
-  number them in ways that are not recognized: search those by words.
-- **`rank_insider_trades` and `get_13f_holders`** use files the SEC publishes after the quarter. The
-  first question about a quarter downloads one (10 to 110 MB); later ones are answered from disk.
-- Prices, estimates and news are not in EDGAR, and not here.
-- The text of filings was written by their filers. The server returns it as data and tells the model
-  so; treat it as you would any web page.
-
-This project is not affiliated with the SEC, and nothing it returns is investment advice.
 
 ## Development
 
