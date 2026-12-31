@@ -403,6 +403,10 @@ async def _why_no_periods(
 
 
 _NO_VERSIONS = "The company reports this concept, but nothing fits span, restated_only and as_of."
+_NO_LONGER_USED = (
+    "The company no longer reports this concept. Pass words, such as 'revenue', to find the one it "
+    "uses now."
+)
 
 
 class ConceptHistory(Output):
@@ -501,6 +505,7 @@ async def get_concept_history(
         page=page,
         warnings=[
             *([] if rows else [_NO_VERSIONS]),
+            *([] if facts.is_in_use(found) else [_NO_LONGER_USED]),
             *_split_notes(facts, chosen, shown),
             *_loading_notes(loaded),
         ],

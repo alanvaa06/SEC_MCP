@@ -12,6 +12,7 @@ from sec_filings_mcp.errors import InvalidInputError
 from sec_filings_mcp.parse.datasets import matching_rows, parse_dataset_list
 from sec_filings_mcp.parse.facts import Concept, Period, Span
 from sec_filings_mcp.parse.fails import read_fails, read_price_ranges
+from sec_filings_mcp.parse.filing_index import parse_filing_index
 from sec_filings_mcp.parse.holdings import parse_information_table
 from sec_filings_mcp.parse.identifiers import normalize_cik, parse_filing_ref
 from sec_filings_mcp.parse.insider_market import SALE, read_market_trades
@@ -489,6 +490,22 @@ def test_companies_of_a_joint_report_are_told_apart() -> None:
     # FirstEnergy leaves out a subsidiary's CIK; of two such, the name alone would be a guess.
     del cover[1]
     assert registrants(cover, [PARENT, UTILITY, GAS]) == {PARENT: None}
+
+
+@pytest.mark.parametrize(
+    ("heading", "date_name", "form"),
+    [
+        ("<strong>Form 10-K/A</strong> - Annual report", "Filing Date", "10-K/A"),
+        ("<strong>Form 1-A POS</strong> -", "Filing Date", "1-A POS"),
+        ("<strong>Form EFFECT</strong> - Notice of Effectiveness", "Effectiveness Date", "EFFECT"),
+    ],
+)
+def test_the_landing_page_of_any_form(heading: str, date_name: str, form: str) -> None:
+    page = f"""<div id="formName">{heading} </div>
+        <div class="infoHead">Accepted</div><div class="info">2024-10-15 00:15:03</div>
+        <div class="infoHead">{date_name}</div><div class="info">2024-10-11</div>"""
+    index = parse_filing_index(page.encode(), "9999999995-24-003160", "https://www.sec.gov/x")
+    assert (index.form, index.filed) == (form, date(2024, 10, 11))
 
 
 def test_a_subsidiary_has_only_its_own_facts() -> None:

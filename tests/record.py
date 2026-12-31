@@ -35,7 +35,7 @@ from sec_filings_mcp.config import Settings
 from sec_filings_mcp.edgar.services import Services
 from sec_filings_mcp.parse.pay import parse_summary_compensation
 from sec_filings_mcp.parse.tables import html_tables, text_before
-from sec_filings_mcp.sec.client import SecClient
+from sec_filings_mcp.sec.client import SecClient, name_on_disk
 from sec_filings_mcp.server import build_server
 from tests.replay import FIXTURES, INDEX, fixture_path
 from tests.scenarios import PAY_TABLES, SCENARIOS
@@ -85,9 +85,8 @@ class Recorder(httpx2.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         """Fetch, trim, save."""
         url = str(request.url)
-        name = urlsplit(url).path.rpartition("/")[2]
-        kept = self._bulk_dir / name
-        if name.endswith(".zip") and kept.exists():
+        kept = self._bulk_dir / name_on_disk(url)
+        if kept.suffix == ".zip" and kept.exists():
             status, kind, body = 200, "application/zip", await asyncio.to_thread(kept.read_bytes)
         else:
             answer = await self._http.get(url, headers=request.headers)

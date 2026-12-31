@@ -230,9 +230,9 @@ async def test_downloads_are_kept_and_the_oldest_deleted(settings: Settings) -> 
     answer = httpx2.Response(200, content=archive.getvalue())
     async with SecClient(small, transport=Script(answer)) as client:
         first, second = [
-            await client.download(f"https://www.sec.gov/files/{name}.zip") for name in "ab"
+            await client.download(f"https://www.sec.gov/files/{name}/same.zip") for name in "ab"
         ]
-        assert await client.download("https://www.sec.gov/files/a.zip") == first
+        assert await client.download("https://www.sec.gov/files/a/same.zip") == first
         assert len(script(client).requests) == 2
         an_hour_ago = time.time() - 3600
         os.utime(first, (an_hour_ago, an_hour_ago))

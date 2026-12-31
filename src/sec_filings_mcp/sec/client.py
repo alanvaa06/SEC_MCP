@@ -128,7 +128,7 @@ class SecClient:
 
     async def download(self, url: str) -> Path:
         """Fetch a bulk file to disk once and return where it is."""
-        target = self.bulk_dir / Path(urlsplit(url).path).name
+        target = self.bulk_dir / name_on_disk(url)
         async with self._only_once(url):
             try:
                 os.utime(target)
@@ -236,6 +236,11 @@ class SecClient:
             raise UpstreamError(f"Downloading {url} failed: {type(error).__name__}.") from error
         if url.endswith(".zip") and not await asyncio.to_thread(is_zipfile, path):
             raise UpstreamError(f"The SEC sent something else in place of {url}.")
+
+
+def name_on_disk(url: str) -> str:
+    """Name a bulk file by its whole address: files of two folders may share a name."""
+    return urlsplit(url).path.strip("/").replace("/", "_")
 
 
 def _require_sec_host(url: str) -> None:

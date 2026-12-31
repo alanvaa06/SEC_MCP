@@ -67,13 +67,16 @@ def parse_filing_index(body: bytes, accession: str, url: str) -> FilingIndex:
     """Read a `-index.htm` page."""
     page = html.fromstring(body)
     facts = _facts(page)
-    if "Filing Date" not in facts:
+    # The SEC's own notice that a registration statement is effective has a date of another name.
+    filed = facts.get("Filing Date") or facts.get("Effectiveness Date")
+    if not filed:
         raise NotFoundError(f"The SEC's page for {accession} has no filing on it: {url}")
-    form = _text(page.findall(".//*[@id='formName']")).partition(" - ")[0].removeprefix("Form ")
+    # `Form 8-K - Current report`; the description may be missing, but not its dash.
+    form = _text(page.findall(".//*[@id='formName']")).partition(" -")[0].removeprefix("Form ")
     return FilingIndex(
         accession=accession,
         form=form.strip(),
-        filed=date.fromisoformat(facts["Filing Date"]),
+        filed=date.fromisoformat(filed),
         accepted=_accepted(facts["Accepted"]),
         period=_period(facts.get("Period of Report")),
         items=tuple(_ITEM.findall(facts.get("Items", ""))),

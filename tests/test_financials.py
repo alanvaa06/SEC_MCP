@@ -262,6 +262,43 @@ async def test_words_find_concepts(call: Call) -> None:
     assert "values" not in result
 
 
+@pytest.mark.parametrize(
+    ("words", "in_the_us", "abroad"),
+    [
+        (
+            "capital expenditures",
+            "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",
+            "ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+        ),
+        ("net income", "us-gaap:NetIncomeLoss", "ifrs-full:ProfitLossAttributableToOwnersOfParent"),
+        ("EPS", "us-gaap:EarningsPerShareDiluted", "ifrs-full:DilutedEarningsLossPerShare"),
+        ("total assets", "us-gaap:Assets", "ifrs-full:Assets"),
+    ],
+)
+async def test_common_names_find_concepts_of_either_taxonomy(
+    client: Client[Any], words: str, in_the_us: str, abroad: str
+) -> None:
+    for company, concept in (("AAPL", in_the_us), ("TSM", abroad)):
+        result = await client.call_tool(
+            "get_concept_history", {"company": company, "concept": words}
+        )
+        assert result.structured_content
+        assert result.structured_content["matches"]["rows"][0][0] == concept
+
+
+async def test_a_concept_left_behind_says_so(client: Client[Any]) -> None:
+    """Apple used SalesRevenueNet until 2018; the plain word finds what it uses now."""
+    asked = {"company": "AAPL", "concept": "us-gaap:SalesRevenueNet"}
+    result = (await client.call_tool("get_concept_history", asked)).structured_content
+    assert result
+    assert any("no longer reports this concept" in warning for warning in result["warnings"])
+    words = {"company": "AAPL", "concept": "revenues"}
+    result = (await client.call_tool("get_concept_history", words)).structured_content
+    assert result
+    first = result["matches"]["rows"][0][0]
+    assert first == "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+
+
 async def test_a_screen_computes_fourth_quarters(call: Call) -> None:
     """Amazon's release of 2025-02-06: fourth-quarter net sales of $187.8 billion."""
     result = await call("screen_of_a_fourth_quarter")

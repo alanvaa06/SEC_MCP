@@ -16,9 +16,9 @@ from functools import cached_property
 from itertools import pairwise, starmap
 from typing import Any
 
+from sec_filings_mcp.parse.concept_names import called, count_matches, words_of, words_of_name
 from sec_filings_mcp.parse.fiscal import FiscalCalendar, calendar_year, year_end_after
 
-_WORDS_IN_NAME = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z]+|\d+")
 PROXY_FORMS = ("DEF", "PRE")
 """Proxy statements repeat net income in the pay-versus-performance table, often unscaled."""
 _ANNUAL_FORMS = frozenset({"10-K", "10-KT", "20-F", "40-F", "10-K405"})
@@ -39,19 +39,6 @@ _NEARLY_ALL = 3
 """Filings with one sign for each with the opposite one."""
 _COVERED_BY_A_QUARTERLY_REPORT = timedelta(days=460)
 """From the end of last year's quarter to the day of the report."""
-_SYNONYMS = {
-    "deferred revenue": "contract with customer liability",
-    "unearned revenue": "contract with customer liability",
-    "contract liabilit": "contract with customer liability",
-    "backlog": "revenue remaining performance obligation",
-    "capex": "payments to acquire property plant equipment",
-    "buyback": "payments for repurchase of common stock",
-    "stock based compensation": "share based compensation",
-    "stock-based compensation": "share based compensation",
-    "sbc": "share based compensation",
-    "effective tax rate": "effective income tax rate continuing operations",
-    "right of use": "operating lease right of use asset",
-}
 
 
 class Span(StrEnum):
@@ -197,40 +184,50 @@ class CompanyFacts:
                 self.concepts[concept.qualified] = concept
 
     def concept(self, name: str) -> Concept | None:
-        """Find a concept by name, with or without its taxonomy, in any case."""
+        """Find a concept by name, with or without its taxonomy, in any case.
+
+        A plain word that is also the name of a concept no longer in use is a word.
+        """
         wanted = name.strip().replace("_", ":", 1) if ":" not in name else name.strip()
         if wanted in self.concepts:
             return self.concepts[wanted]
-        short = wanted.rpartition(":")[2].lower()
+        taxonomy, _, short = wanted.rpartition(":")
         for concept in self.concepts.values():
-            if concept.name.lower() == short:
+            if concept.name.lower() == short.lower() and (
+                taxonomy or concept.name == short or self.is_in_use(concept)
+            ):
                 return concept
         return None
 
-    def search(self, words: str, limit: int) -> list[Concept]:
-        """Find concepts by the words of their name or label: those in use first."""
-        phrase = words.lower()
-        for everyday, taxonomy_term in _SYNONYMS.items():
-            if everyday in phrase and (found := self._search(taxonomy_term, limit)):
-                others = [c for c in self._search(phrase, limit) if c not in found]
-                return [*found, *others][:limit]
-        return self._search(phrase, limit)
+    def is_in_use(self, concept: Concept) -> bool:
+        """Tell whether the company's reports of the last year and a half have the concept."""
+        return any(rows[-1]["end"] >= self._recently for rows in concept.units.values())
 
-    def _search(self, phrase: str, limit: int) -> list[Concept]:
-        wanted = re.findall(r"\w+", phrase)
-        scored: list[tuple[int, bool, float, int, str]] = []
+    def search(self, words: str, limit: int) -> list[Concept]:
+        """Find concepts by a common name or by the words of their name or label.
+
+        Those in use come first, and then the ones that the common name stands for.
+        """
+        named = [
+            self.concepts[name]
+            for one in called(words)
+            if (name := one if ":" in one else f"us-gaap:{one}") in self.concepts
+        ]
+        found = [*named, *(one for one in self._with_words(words_of(words)) if one not in named)]
+        return sorted(found, key=lambda one: not self.is_in_use(one))[:limit]
+
+    def _with_words(self, wanted: list[str]) -> list[Concept]:
+        scored: list[tuple[int, float, int, str]] = []
         for concept in self.concepts.values():
-            name = " ".join(_WORDS_IN_NAME.findall(concept.name)).lower()
-            text = f"{name} {concept.label.lower()}"
-            matched = sum(word.rstrip("s") in text for word in wanted)
+            name = words_of_name(concept.name)
+            matched = count_matches(wanted, {*name, *words_of(concept.label)})
             if matched and matched >= max(len(wanted) - 1, len(wanted) * 0.7):
-                in_use = any(rows[-1]["end"] >= self._recently for rows in concept.units.values())
-                closeness = SequenceMatcher(None, " ".join(wanted), name).ratio()
+                closeness = SequenceMatcher(None, " ".join(wanted), " ".join(name)).ratio()
                 used = sum(len(rows) for rows in concept.units.values())
-                scored.append((matched, in_use, round(closeness, 1), used, concept.qualified))
+                scored.append((matched, round(closeness, 1), used, concept.qualified))
         scored.sort(reverse=True)
         best = scored[0][0] if scored else 0
-        return [self.concepts[name] for matched, *_, name in scored if matched == best][:limit]
+        return [self.concepts[name] for matched, *_, name in scored if matched == best]
 
     @cached_property
     def _recently(self) -> str:
