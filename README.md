@@ -9,6 +9,8 @@ services, live, and needs no API key.
 - **Every figure can be traced.** It comes with its accession number, period, unit, filing date and
   the XBRL concept behind it. What the SEC does not have is returned as missing, never estimated.
 - **Point in time.** `as_of` answers with what was public on a day, before later restatements.
+- **One history per company.** After a reorganization under a new CIK, the older figures, pay and
+  reports still come along, with a note on whose they are.
 - **Small answers.** Most take 200 to 2,000 tokens. Long documents are read by section and page.
 - **A good citizen.** One limiter keeps every server on the machine under the SEC's limit, and
   filed documents are fetched once.
