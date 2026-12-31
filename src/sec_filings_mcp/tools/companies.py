@@ -76,10 +76,11 @@ async def find_company(
     others: list[Company] = []
     if not note:
         matches = await companies.find(query, limit)
-        if chosen is None and len(matches) == 1 and not is_like_a_ticker(query):
-            chosen = matches[0]
+        if chosen is None:
+            note = _about_matches(query, matches)
+            if len(matches) == 1 and not is_like_a_ticker(query):
+                chosen = matches[0]
         others = [match for match in matches if chosen is None or match.cik != chosen.cik]
-        note = _about_matches(query, chosen, matches)
     profile = _profile(chosen, await companies.history(chosen.cik)) if chosen else None
     succession = await companies.succession_note(chosen.cik) if chosen else ""
     last_filed = await companies.last_filed(others)
@@ -104,14 +105,14 @@ async def find_company(
     )
 
 
-def _about_matches(query: str, chosen: Company | None, matches: Sequence[Company]) -> str:
+def _about_matches(query: str, matches: Sequence[Company]) -> str:
     if not matches:
         return "No filer matches. Try fewer words, or the legal name."
-    words = set(plain_name(query).split())
-    if chosen is None and is_like_a_ticker(query):
+    if is_like_a_ticker(query):
         return no_such_ticker(query.strip())
-    if words.isdisjoint(word for match in matches for word in plain_name(match.name).split()):
-        return "No filer has that name: these are spelled in a similar way."
+    words = plain_name(query).split()
+    if not any(set(words) <= set(plain_name(match.name).split()) for match in matches):
+        return f"No filer is called {query.strip()!r}: the nearest names are shown."
     return ""
 
 

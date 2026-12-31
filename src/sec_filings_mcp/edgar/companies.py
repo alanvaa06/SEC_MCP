@@ -121,7 +121,13 @@ class Companies:
         if listed is None and len(fitting) > 1 and not (namesakes.listed or namesakes.once):
             fitting = await self._with_reports(fitting)
         if listed is None and len(fitting) == 1:
-            return next(iter(fitting.values()))
+            (company,) = fitting.values()
+            # CIT was CIT Group, not CI&T; VAR was Varian, not Var Energi.
+            if holder := await self.former_holder(query):
+                raise NotFoundError(
+                    f"{holder[1]} Pass that CIK, or {int(company.cik)} for {company.name}."
+                )
+            return company
         raise NotFoundError(await self._ambiguous(query))
 
     async def find(self, query: str, limit: int) -> list[Company]:
@@ -162,10 +168,14 @@ class Companies:
             return None
         company = (await self.listed_ciks()).get(holder.cik)
         now = f", now {company.name} ({company.tickers[0]})" if company else ""
+        if company and company.name == holder.name:
+            now = f" (now {company.tickers[0]})"
+        role = "was the ticker" if holder.is_certain else "seems to have been the ticker"
+        if symbol in plain_name(holder.name).split():
+            role = "is in the name"  # KODAK is no ticker, but it is clear who is meant.
         return (
             company or Company(holder.cik, holder.name),
-            f"{_UNLISTED.format(symbol)}. It {'was' if holder.is_certain else 'seems to have been'}"
-            f" the ticker of {holder.name}{now}, CIK {int(holder.cik)}.",
+            f"{_UNLISTED.format(symbol)}. It {role} of {holder.name}{now}, CIK {int(holder.cik)}.",
         )
 
     async def _with_reports(self, companies: Mapping[str, Company]) -> dict[str, Company]:

@@ -6,6 +6,8 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
+from sec_filings_mcp.edgar.old_tickers import choose_holder
+from sec_filings_mcp.sec.search import SearchPage
 from tests.conftest import Call
 from tests.helpers import record, records
 from tests.scenarios import APPLE_2025
@@ -46,6 +48,59 @@ async def test_a_ticker_nobody_has_today_finds_who_had_it(call: Call) -> None:
     renamed = await call("find_a_renamed_company")
     assert renamed["profile"]["tickers"] == ["VMRK"]
     assert "was the ticker of EQUITY RESIDENTIAL, now VIVMARK RESIDENTIAL" in renamed["note"]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "pages", "expected"),
+    [
+        # Bristol-Myers bought Celgene, and now names the ticker in more filings.
+        (
+            "CELG",
+            [
+                (149, {"BRISTOL MYERS SQUIBB CO  (BMY, CELG-RI)  (CIK 0000014272)": 124}),
+                (84, {"CELGENE CORP /DE/  (CIK 0000816284)": 38, "BMS  (CIK 0000014272)": 12}),
+            ],
+            "CELGENE CORP /DE/",
+        ),
+        (
+            "SIVB",
+            [(106, {"SVB FINANCIAL GROUP  (SIVBQ)  (CIK 0000719739)": 90})],
+            "SVB FINANCIAL GROUP",
+        ),
+        (
+            "FRC",
+            [
+                (
+                    151,
+                    {
+                        "CHEESECAKE FACTORY INC  (CAKE)  (CIK 0000887596)": 35,
+                        "CatchMark Timber Trust, Inc.  (CIK 0001341141)": 14,
+                    },
+                )
+            ],
+            None,
+        ),
+        (
+            "UTX",
+            [
+                (
+                    48,
+                    {
+                        "UNITED TECHNOLOGIES CORP /DE/  (RTX)  (CIK 0000101829)": 20,
+                        "RAYTHEON TECHNOLOGIES CORP  (RTX)  (CIK 0000101829)": 11,
+                        "VISCOUNT SYSTEMS INC  (CIK 0001158387)": 4,
+                    },
+                )
+            ],
+            "UNITED TECHNOLOGIES CORP /DE/",
+        ),
+    ],
+)
+def test_who_had_a_ticker_is_read_from_the_counts(
+    symbol: str, pages: list[tuple[int, dict[str, int]]], expected: str | None
+) -> None:
+    holder = choose_holder(symbol, [SearchPage(total, True, [], by) for total, by in pages])
+    assert (holder.name if holder else None) == expected
 
 
 async def test_the_namesake_that_reports_is_the_company(call: Call) -> None:
