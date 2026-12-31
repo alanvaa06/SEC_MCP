@@ -1,13 +1,15 @@
 """Finding companies, funds, managers and people."""
 
+from collections.abc import Sequence
 from datetime import date
 from typing import Annotated
 
 from fastmcp import Context
 from pydantic import Field
 
-from sec_filings_mcp.edgar.companies import Company
+from sec_filings_mcp.edgar.companies import Companies, Company, is_like_a_ticker, no_such_ticker
 from sec_filings_mcp.errors import NotFoundError
+from sec_filings_mcp.parse.names import plain_name
 from sec_filings_mcp.parse.submissions import FilerHistory, Filing, own_reports
 from sec_filings_mcp.tools.output import Output, Table, table
 from sec_filings_mcp.tools.registry import Toolset, services
@@ -70,10 +72,16 @@ async def find_company(
     or the profile itself is wanted.
     """
     companies = services(context).companies
-    matches = await companies.find(query, limit)
-    chosen = await _clear_choice(context, query, matches)
+    chosen, note = await _resolve(companies, query)
+    others: list[Company] = []
+    if not note:
+        matches = await companies.find(query, limit)
+        if chosen is None and len(matches) == 1 and not is_like_a_ticker(query):
+            chosen = matches[0]
+        others = [match for match in matches if chosen is None or match.cik != chosen.cik]
+        note = _about_matches(query, chosen, matches)
     profile = _profile(chosen, await companies.history(chosen.cik)) if chosen else None
-    others = [match for match in matches if chosen is None or match.cik != chosen.cik]
+    succession = await companies.succession_note(chosen.cik) if chosen else ""
     last_filed = await companies.last_filed(others)
     return FoundCompanies(
         profile=profile,
@@ -92,17 +100,27 @@ async def find_company(
         )
         if others
         else None,
-        note=await companies.succession_note(chosen.cik)
-        if chosen
-        else (None if matches else "No filer matches. Try fewer words, or the legal name."),
+        note=" ".join(filter(None, (note, succession))) or None,
     )
 
 
-async def _clear_choice(context: Context, query: str, matches: list[Company]) -> Company | None:
+def _about_matches(query: str, chosen: Company | None, matches: Sequence[Company]) -> str:
+    if not matches:
+        return "No filer matches. Try fewer words, or the legal name."
+    words = set(plain_name(query).split())
+    if chosen is None and is_like_a_ticker(query):
+        return no_such_ticker(query.strip())
+    if words.isdisjoint(word for match in matches for word in plain_name(match.name).split()):
+        return "No filer has that name: these are spelled in a similar way."
+    return ""
+
+
+async def _resolve(companies: Companies, query: str) -> tuple[Company | None, str]:
+    """Return the filer that clearly fits, and what to know if its ticker is an old one."""
     try:
-        return await services(context).companies.resolve(query)
+        return await companies.resolve(query), ""
     except NotFoundError:
-        return matches[0] if len(matches) == 1 else None
+        return await companies.former_holder(query) or (None, "")
 
 
 def _profile(company: Company, history: FilerHistory) -> CompanyProfile:

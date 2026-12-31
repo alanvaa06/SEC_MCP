@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import httpx2
+import time_machine
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from lxml import etree
@@ -56,7 +57,7 @@ TICKERS = {
     "OVLY",
     "XOM",
 }
-NAMES = (b"APPLE", b"BRIDGEWATER", b"COSTCO", b"EXXON", b"NVIDIA", b"ZZXQJ")
+NAMES = (b"APPLE", b"BRIDGEWATER", b"COSTCO", b"EXXON", b"NVIDIA", b"WALGREENS BOOTS", b"ZZXQJ")
 FUND_COMPANIES = (b"ARK ETF Trust", b"SPDR S&P 500", b"ProShares UltraPro QQQ")
 CUSIPS = {"037833100", "36467W109", "30231G102", "30233Q108"}
 BERKSHIRE = "0001067983"
@@ -217,7 +218,10 @@ async def record(names: Iterable[str]) -> None:
     """Make every call once and write the fixtures."""
     settings = Settings.from_env()
     recorder = Recorder(settings.cache_dir / "bulk")
-    with tempfile.TemporaryDirectory() as folder:
+    index = json.loads(INDEX.read_text()) if INDEX.exists() else {}
+    # The tests run on the day of the whole recording, whatever is added later.
+    day = index.get("recorded_on", datetime.now(UTC).date().isoformat())
+    with time_machine.travel(f"{day}T12:00:00+00:00"), tempfile.TemporaryDirectory() as folder:
         # The limiter stays shared with any other server on this machine.
         scratch = Path(folder)
         server = build_server(replace(settings, cache_dir=scratch), transport=recorder)
@@ -227,10 +231,8 @@ async def record(names: Iterable[str]) -> None:
     for file in FIXTURES.rglob("*.gz"):
         if contact in gzip.decompress(file.read_bytes()):
             sys.exit(f"{file} holds the contact details of SEC_USER_AGENT: do not commit it.")
-    # The tests run on the day of the whole recording, whatever was added later.
-    index = json.loads(INDEX.read_text()) if INDEX.exists() else {}
     index = {
-        "recorded_on": index.get("recorded_on", datetime.now(UTC).date().isoformat()),
+        "recorded_on": day,
         "responses": dict(sorted({**index.get("responses", {}), **recorder.responses}.items())),
     }
     INDEX.write_text(json.dumps(index, indent=1) + "\n")

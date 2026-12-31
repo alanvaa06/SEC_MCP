@@ -35,6 +35,25 @@ async def test_a_listed_company_comes_before_its_namesakes(call: Call) -> None:
     assert record(found["matches"], cik="0000734198")["name"] == "COSTCO CO INC"
 
 
+async def test_a_ticker_nobody_has_today_finds_who_had_it(call: Call) -> None:
+    acquired = await call("find_an_old_ticker")
+    assert acquired["profile"]["cik"] == "0001418091"
+    assert "seems to have been the ticker of TWITTER, INC., CIK 1418091." in acquired["note"]
+    renamed = await call("find_a_renamed_company")
+    assert renamed["profile"]["tickers"] == ["VMRK"]
+    assert "was the ticker of EQUITY RESIDENTIAL, now VIVMARK RESIDENTIAL" in renamed["note"]
+
+
+async def test_the_namesake_that_reports_is_the_company(call: Call) -> None:
+    found = await call("find_who_reports")
+    assert found["profile"]["cik"] == "0001618921"
+    assert record(found["matches"], cik="0001669077")["last_filed"] == "2025-02-10"
+
+
+async def test_a_misspelled_name_finds_the_nearest(call: Call) -> None:
+    assert (await call("find_misspelled"))["profile"]["cik"] == "0001067983"
+
+
 async def test_a_successor_names_the_company_it_replaced(call: Call) -> None:
     assert "34088 (EXXON MOBIL CORP)" in (await call("find_successor"))["note"]
 

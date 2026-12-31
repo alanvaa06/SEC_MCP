@@ -10,7 +10,7 @@ import asyncio
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
 
@@ -65,6 +65,8 @@ class SearchPage:
     total: int
     total_is_exact: bool
     hits: list[SearchHit]
+    filers: dict[str, int] = field(default_factory=dict)
+    """How many of the matches each of the main filers has, as `NAME  (TICKERS)  (CIK n)`."""
 
 
 async def search(client: SecClient, query: SearchQuery) -> SearchPage:
@@ -201,6 +203,10 @@ def _parse(answer: Mapping[str, Any]) -> SearchPage:
         total=hits["total"]["value"],
         total_is_exact=hits["total"]["relation"] == "eq",
         hits=[_hit(hit) for hit in hits["hits"]],
+        filers={
+            bucket["key"]: bucket["doc_count"]
+            for bucket in answer.get("aggregations", {}).get("entity_filter", {}).get("buckets", [])
+        },
     )
 
 

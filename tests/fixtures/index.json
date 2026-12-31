@@ -557,6 +557,14 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0000906107-submissions-001.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000906107.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0000909832-submissions-001.json": {
    "status": 200,
    "type": "application/json"
@@ -641,6 +649,14 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0001418091-submissions-001.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001418091.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0001418121.json": {
    "status": 200,
    "type": "application/json"
@@ -669,11 +685,23 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0001618921-submissions-001.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001618921.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0001642400.json": {
    "status": 200,
    "type": "application/json"
   },
   "https://data.sec.gov/submissions/CIK0001657573.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0001669077.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -697,6 +725,22 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2001-01-01&enddt=2026-12-30&q=%22EQR%22&forms=10-K&locationType=any": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2001-01-01&enddt=2026-12-30&q=%22EQR%22+%22trading+symbol%22&forms=10-K%2C10-Q%2C8-K&locationType=any": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2001-01-01&enddt=2026-12-30&q=%22TWTR%22&forms=10-K&locationType=any": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2001-01-01&enddt=2026-12-30&q=%22TWTR%22+%22trading+symbol%22&forms=10-K%2C10-Q%2C8-K&locationType=any": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2001-01-01&enddt=2026-12-30&q=caf%C3%A9&forms=10-K%2FA%2C10-K405%2FA&locationType=any": {
    "status": 200,
    "type": "application/json"
@@ -713,7 +757,19 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://efts.sec.gov/LATEST/search-index?keysTyped=Berkshire+Hathway": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://efts.sec.gov/LATEST/search-index?keysTyped=ExxonMobil+Holdings+Corp": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?keysTyped=Walgreens+Boots+Alliance": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?keysTyped=Walgreens+Boots+Alliance%2C+Inc.": {
    "status": 200,
    "type": "application/json"
   },

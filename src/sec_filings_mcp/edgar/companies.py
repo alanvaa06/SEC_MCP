@@ -3,11 +3,13 @@
 import asyncio
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from difflib import get_close_matches
 from typing import Any
 
+from sec_filings_mcp.edgar.old_tickers import former_holder
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.identifiers import normalize_cik
 from sec_filings_mcp.parse.names import (
@@ -36,6 +38,9 @@ _CIK = re.compile(r"(?:CIK\s*)?(\d{1,10})", re.I)
 _TICKER = re.compile(r"[A-Z]{1,5}(?:[./-][A-Z]{1,2})?")
 _TICKER_NOTE = re.compile(r"\s*\((?P<tickers>[A-Z0-9][A-Z0-9., -]*)\)$")
 
+_UNLISTED = "{} is not a ticker of a company listed today"
+_REPORTS = frozenset({"10-K", "10-K405", "10-KSB", "10-Q", "20-F", "40-F"})
+_MOST_NAMESAKES = 8
 _NEW_REGISTRANT = timedelta(days=550)
 _LAST_REPORT = timedelta(days=500)
 
@@ -111,11 +116,13 @@ class Companies:
         # A listed company wins over an obscure filer with the exact name: Costco is not
         # Costco Co Inc. What looks like a ticker is one, so WBD is not WBD Holdings LLC.
         fitting = {company.cik: company for company in [*namesakes.listed, *namesakes.once]}
-        if not (namesakes.listed or namesakes.related or _TICKER.fullmatch(query)):
+        if not (namesakes.listed or namesakes.related or is_like_a_ticker(query)):
             fitting |= {company.cik: company for company in namesakes.unlisted}
+        if listed is None and len(fitting) > 1 and not (namesakes.listed or namesakes.once):
+            fitting = await self._with_reports(fitting)
         if listed is None and len(fitting) == 1:
             return next(iter(fitting.values()))
-        raise NotFoundError(await self._ambiguous(query, await self.find(query, limit=8)))
+        raise NotFoundError(await self._ambiguous(query))
 
     async def find(self, query: str, limit: int) -> list[Company]:
         """Return filers whose ticker or name looks like the query, best first."""
@@ -140,7 +147,36 @@ class Companies:
         found: dict[str, Company] = {}
         for company in ranked:
             found.setdefault(company.cik, company)
+        if not found:
+            close = await asyncio.to_thread(get_close_matches, " ".join(words), listings.by_name)
+            found = {company.cik: company for name in close for company in listings.by_name[name]}
         return list(found.values())[:limit]
+
+    async def former_holder(self, query: str) -> tuple[Company, str] | None:
+        """Return the company that had a ticker nobody has today, and a sentence about it."""
+        symbol = query.strip()
+        if not is_like_a_ticker(symbol) or await self.listed(symbol):
+            return None
+        holder = await former_holder(self._client, _ticker(symbol))
+        if holder is None:
+            return None
+        company = (await self.listed_ciks()).get(holder.cik)
+        now = f", now {company.name} ({company.tickers[0]})" if company else ""
+        return (
+            company or Company(holder.cik, holder.name),
+            f"{_UNLISTED.format(symbol)}. It {'was' if holder.is_certain else 'seems to have been'}"
+            f" the ticker of {holder.name}{now}, CIK {int(holder.cik)}.",
+        )
+
+    async def _with_reports(self, companies: Mapping[str, Company]) -> dict[str, Company]:
+        """Leave the filers that report as companies do, out of several with the same name."""
+        ciks = list(companies)[:_MOST_NAMESAKES]
+        histories = await asyncio.gather(*(self.history(cik) for cik in ciks))
+        return {
+            cik: companies[cik]
+            for cik, history in zip(ciks, histories, strict=True)
+            if any(filing.form in _REPORTS for filing in history.filings)
+        }
 
     async def _namesakes(self, query: str) -> _Namesakes:
         """Find who goes by a name, or went by it once."""
@@ -170,12 +206,12 @@ class Companies:
         index = await self._client.get(url, ttl=DAYS_1)
         return await asyncio.to_thread(filers_of, index, "13F-HR")
 
-    async def _ambiguous(self, query: str, candidates: Sequence[Company]) -> str:
-        if _TICKER.fullmatch(query):
-            start = (
-                f"{query} is not a ticker of a company listed today; one that was acquired, "
-                "delisted or renamed is found by its name."
-            )
+    async def _ambiguous(self, query: str) -> str:
+        if holder := await self.former_holder(query):
+            return f"{holder[1]} Pass that CIK."
+        candidates = await self.find(query, limit=8)
+        if is_like_a_ticker(query):
+            start = no_such_ticker(query)
         elif candidates:
             start = f"{query!r} does not identify one filer."
         else:
@@ -338,6 +374,19 @@ class Companies:
             data = await self._client.get_json(_LISTINGS_URL, ttl=DAYS_1)
             self._listings = (now, _index(data["data"]))
         return self._listings[1]
+
+
+def is_like_a_ticker(query: str) -> bool:
+    """Tell whether a query is written as a ticker is: in capitals, five letters at most."""
+    return _TICKER.fullmatch(query.strip()) is not None
+
+
+def no_such_ticker(symbol: str) -> str:
+    """Say what to do about a ticker that nobody has, nor is known to have had."""
+    return (
+        f"{_UNLISTED.format(symbol)}; one that was acquired, delisted or renamed is found by its "
+        "name."
+    )
 
 
 def _index(rows: Iterable[list[Any]]) -> _Listings:
