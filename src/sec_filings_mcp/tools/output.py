@@ -116,10 +116,10 @@ def paginate(
 
 
 def table(columns: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> Table:
-    """Build a table, dropping columns that are empty in every row."""
-    rows = list(rows)
-    used = [name for name in columns if any(row.get(name) not in (None, "") for row in rows)]
-    return Table(columns=used, rows=[[row.get(name) for name in used] for row in rows])
+    """Build a table where what is missing is null, without the columns that are all missing."""
+    cells = [{name: None if value == "" else value for name, value in row.items()} for row in rows]
+    used = [name for name in columns if any(row.get(name) is not None for row in cells)]
+    return Table(columns=used, rows=[[row.get(name) for name in used] for row in cells])
 
 
 def source_url(cik: str, accession: str) -> str:

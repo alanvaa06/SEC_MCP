@@ -65,7 +65,11 @@ class FundPortfolio(Output):
     total_liabilities: int
     returns: Table | None = Field(None, description="Total return by month and share class, in %.")
     flows: Table | None = Field(None, description="Investors' money in and out, by month.")
-    exposure: Table | None = Field(None, description="% of net assets by asset type and country.")
+    exposure: Table | None = Field(
+        None,
+        description="% of net assets by asset type and country, "
+        "and by long or short if it sells short.",
+    )
     compared_with: date | None = None
     holdings: Table = Field(
         description="`weight` is the % of net assets; `change` is adjusted for "
@@ -246,10 +250,12 @@ def _flows(report: FundReport) -> Table | None:
 def _exposure(holdings: Iterable[FundHolding]) -> Table:
     totals: dict[tuple[str, str], float] = defaultdict(float)
     for holding in holdings:
+        totals["side", holding.side or "derivatives"] += holding.weight
         totals["asset type", holding.kind] += holding.weight
         totals["country", holding.country or "not given"] += holding.weight
     rows = []
-    for by in ("asset type", "country"):
+    groupings = ("side", "asset type", "country")
+    for by in groupings if ("side", "short") in totals else groupings[1:]:
         groups = sorted(
             ((name, weight) for (kind, name), weight in totals.items() if kind == by),
             key=lambda group: -abs(group[1]),

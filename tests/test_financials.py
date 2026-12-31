@@ -331,7 +331,7 @@ async def test_a_screen_computes_fourth_quarters(call: Call) -> None:
     assert [row["ticker"] for row in rows] == ["AMZN", "WMT", "AAPL", "UNH", "CVS"]
     amazon, apple = rows[0], rows[2]
     assert (amazon["revenue"], amazon["computed"]) == (187_792_000_000, "revenue")
-    assert (apple["revenue"], apple["computed"]) == (124_300_000_000, "")
+    assert (apple["revenue"], apple["computed"]) == (124_300_000_000, None)
     assert amazon["eps_diluted"] is None
     assert any("`computed`" in warning for warning in result["warnings"])
 

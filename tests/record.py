@@ -44,7 +44,7 @@ from tests.scenarios import PAY_AS_TEXT, PAY_TABLES, SCENARIOS
 
 LARGEST_COMPANIES = 400
 """The SEC lists companies by market value: the first ones stay."""
-FUNDS = {"ARKK", "SPY", "VOO", "VFIAX", "TQQQ"}
+FUNDS = {"ARKK", "SPY", "VOO", "VFIAX", "TQQQ", "BTAL"}
 TICKERS = {
     "AAPL",
     "GME",

@@ -306,6 +306,7 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "holding_of_a_fund": ("get_fund_holdings", {"fund": "ARKK", "contains": "tesla"}),
     "fund_a_year_ago": ("get_fund_holdings", {"fund": "ARKK", "as_of": "2025-12-31", "limit": 2}),
     "fund_changes": ("get_fund_holdings", {"fund": "ARKK", "view": "changes", "limit": 10}),
+    "short_seller": ("get_fund_holdings", {"fund": "BTAL", "limit": 3}),
     "leveraged_fund": ("get_fund_holdings", {"fund": "TQQQ", "limit": 5}),
     "pay": ("get_executive_pay", {"company": "AAPL"}),
     "pay-unread": ("get_executive_pay", {"company": "PFE", "as_of": "2008-12-31"}),

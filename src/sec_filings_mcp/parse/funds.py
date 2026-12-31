@@ -3,9 +3,10 @@
 import csv
 import io
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
+from textwrap import shorten
 
 from lxml import etree
 
@@ -242,6 +243,8 @@ def _derivative(node: etree._Element, gives_shares: bool) -> str:
         if (name := next((_own(n) for n in contract.iter(f"{{*}}{tag}")), "")) not in _NOT_GIVEN:
             parts.append(f"on {name}")
             break
+    if legs := [f"{verb} {leg}" for verb, leg in _legs(contract) if leg]:
+        parts.append(f"({', '.join(legs)})")
     for tag, label in (
         ("exercisePrice", "strike"),
         ("notionalAmt", "shares" if gives_shares else "notional"),
@@ -252,6 +255,19 @@ def _derivative(node: etree._Element, gives_shares: bool) -> str:
         if (value := _text(contract, tag)) not in _NOT_GIVEN:
             parts.append(f"{label} {_rounded(value) if tag == 'notionalAmt' else value}")
     return " ".join(parts)
+
+
+def _legs(contract: etree._Element) -> Iterator[tuple[str, str]]:
+    """Say what each side of a swap pays: a rate, an index, or something in words.
+
+    The spread over the index is left out: some filers give the whole rate in its place.
+    """
+    for verb, end in (("receives", "RecDesc"), ("pays", "PmntDesc")):
+        for node in contract.iter("{*}fixed" + end, "{*}floating" + end, "{*}other" + end):
+            rate = number(node.get("fixedRt") or "")
+            words = (node.get("floatingRtIndex") or "").strip() or _own(node)
+            yield verb, f"{rate:g}%" if rate else shorten(_given(words), 60, placeholder=" [...]")
+            break
 
 
 def _rounded(text: str) -> str:

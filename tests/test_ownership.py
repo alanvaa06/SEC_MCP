@@ -181,10 +181,18 @@ async def test_fund_changes(call: Call) -> None:
     assert record(result["holdings"], ticker="SHOP")["change"] == -855_788
 
 
+async def test_a_fund_that_sells_short_shows_both_sides(call: Call) -> None:
+    result = await call("short_seller")
+    sides = {r["group"]: r["weight"] for r in records(result["exposure"]) if r["by"] == "side"}
+    assert sides["long"] > 50
+    assert sides["short"] < -50
+    assert records(result["holdings"])[0]["side"] == "short"
+
+
 async def test_a_fund_that_borrows_holds_swaps(call: Call) -> None:
     result = await call("leveraged_fund")
     swap = next(row for row in records(result["holdings"]) if row["type"] == "equity derivative")
-    assert swap["contract"].startswith("swap on NASDAQ-100 Index notional ")
+    assert swap["contract"].startswith("swap on NASDAQ-100 Index (pays FEDL01) notional ")
     assert result["returns"]["rows"] == [["TQQQ", -3.81, -20.46, 11.45]]
 
 

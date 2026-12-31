@@ -1317,6 +1317,10 @@
    "status": 200,
    "type": "text/xml"
   },
+  "https://www.sec.gov/Archives/edgar/data/1479599/000207169126027911/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
   "https://www.sec.gov/Archives/edgar/data/1579982/000094040025014992/primary_doc.xml": {
    "status": 200,
    "type": "text/xml"
@@ -1714,6 +1718,10 @@
    "type": "binary/octet-stream"
   },
   "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=S000024908&type=NPORT-P&count=10&output=atom": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=S000033013&type=NPORT-P&count=10&output=atom": {
    "status": 200,
    "type": "application/xml; charset=utf-8"
   },
