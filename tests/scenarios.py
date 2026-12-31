@@ -179,6 +179,10 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         "get_insider_activity",
         {"company": "AAPL", "filed_from": "2026-08-01", "filed_to": "2026-12-15"},
     ),
+    "insiders_abroad": (
+        "get_insider_activity",
+        {"company": "TSM", "filed_from": "2026-12-09", "filed_to": "2026-12-28", "limit": 6},
+    ),
     "all_insider_transactions": (
         "get_insider_activity",
         {

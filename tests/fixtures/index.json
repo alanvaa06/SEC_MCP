@@ -785,6 +785,30 @@
    "status": 200,
    "type": "text/html"
   },
+  "https://www.sec.gov/Archives/edgar/data/1046179/000104617926000866/wk-form4_1796816328.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1046179/000104617926000867/wk-form4_1796816335.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1046179/000104617926000868/wk-form4_1796816341.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1046179/000104617926000882/wk-form4_1798023628.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1046179/000104617926000883/wk-form4_1798023635.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1046179/000104617926000886/wk-form4_1798455682.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
   "https://www.sec.gov/Archives/edgar/data/1046179/000162828026025362/0001628280-26-025362-index.htm": {
    "status": 200,
    "type": "text/html"

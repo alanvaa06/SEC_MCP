@@ -1,6 +1,7 @@
 """Data about the whole market, from the SEC's bulk files."""
 
 import asyncio
+from collections import Counter
 from collections.abc import Awaitable, Mapping, Sequence
 from datetime import date, timedelta
 from statistics import median
@@ -13,7 +14,7 @@ from sec_filings_mcp.edgar.bulk import FAILS
 from sec_filings_mcp.edgar.insider_market import CompanyTrades
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.fails import Fail
-from sec_filings_mcp.parse.insider_market import PURCHASE, SALE
+from sec_filings_mcp.parse.insider_market import PURCHASE, SALE, MarketTrade
 from sec_filings_mcp.tools.arguments import OffsetArg, QuarterArg, SecurityArg, quarter_ending
 from sec_filings_mcp.tools.output import Output, Page, Table, paginate, table
 from sec_filings_mcp.tools.registry import Toolset, services
@@ -25,16 +26,19 @@ _HALF_MONTH = timedelta(days=14)
 """What a file on fails to deliver covers."""
 _LONGEST_WINDOW = timedelta(days=366)
 _FAR_BELOW = 20
+_TOGETHER = 3
 
 
 class InsiderRanking(Output):
-    """Companies by what their insiders bought or sold in the open market."""
+    """Companies by what their insiders bought or sold on the exchange."""
 
     filed_from: date
     filed_to: date
     companies: Table = Field(
-        description="`insiders` counts people, a group filing together as one. `value` is in US "
-        "dollars. `planned_pct` is the part of it under Rule 10b5-1 plans, decided in advance."
+        description="`insiders` counts people, a group filing together as one. `at_one_price`: how "
+        "many of them traded at the same price on the same day, which points to a stock offering "
+        "or a purchase plan rather than to separate decisions. `value` is in US dollars. "
+        "`planned_pct` is the part of it under Rule 10b5-1 plans, decided in advance."
     )
     page: Page
     warnings: list[str] = Field(default_factory=list)
@@ -97,17 +101,31 @@ async def rank_insider_trades(
         filed_to=view.last,
         companies=table(
             (
-                "ticker", "company", "cik", "insiders", "trades", "shares", "average_price",
-                "value", "planned_pct", "last_trade",
+                "ticker", "company", "cik", "insiders", "at_one_price", "trades", "shares",
+                "average_price", "value", "planned_pct", "last_trade",
             ),
             [_company_row(company) for company in shown],
         ),
         page=page,
-        warnings=_left_out(view.left_out),
+        warnings=[*_off_market(view.off_market), *_unlike_listed(view.unlike_listed)],
     )  # fmt: skip
 
 
-def _left_out(trades: Mapping[str, int]) -> list[str]:
+def _off_market(trades: Mapping[str, Sequence[MarketTrade]]) -> list[str]:
+    if not trades:
+        return []
+    ways = Counter(trade.way for found in trades.values() for trade in found)
+    values = {ticker: sum(trade.value for trade in found) for ticker, found in trades.items()}
+    most = sorted(values.items(), key=lambda item: item[1], reverse=True)[:5]
+    return [
+        "Left out trades that, by their footnotes, were not made on the exchange: "
+        f"{', '.join(f'{count} by {way}' for way, count in ways.most_common())}. The largest are "
+        f"in {', '.join(f'{ticker} (${value / 1e6:,.1f}M)' for ticker, value in most)}. Others "
+        "may be among those counted, if their footnotes do not say so."
+    ]
+
+
+def _unlike_listed(trades: Mapping[str, int]) -> list[str]:
     if not trades:
         return []
     most = sorted(trades.items(), key=lambda item: item[1], reverse=True)[:5]
@@ -124,6 +142,7 @@ def _company_row(company: CompanyTrades) -> dict[str, Any]:
         "company": company.name,
         "cik": company.cik,
         "insiders": company.insiders,
+        "at_one_price": together if (together := company.at_one_price) >= _TOGETHER else None,
         "trades": len(company.trades),
         "shares": round(company.shares),
         "average_price": round(company.value / company.shares, 2),

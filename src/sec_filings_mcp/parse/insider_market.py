@@ -1,5 +1,6 @@
-"""The SEC's quarterly file of all insider reports: every open-market trade in it."""
+"""The SEC's quarterly file of all insider reports: every purchase and sale in it."""
 
+import re
 from collections import defaultdict
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -8,16 +9,18 @@ from pathlib import Path
 
 from sec_filings_mcp.parse.datasets import read_table
 from sec_filings_mcp.parse.numbers import number
+from sec_filings_mcp.parse.off_market import way_of_trading
 from sec_filings_mcp.parse.repeats import ReportedTrade, replaced, shared
 
 PURCHASE, SALE = "P", "S"
 _INSIDE_ROLES = ("Director", "Officer")
 _YES = {"1", "true"}
+_MARK = re.compile(r"F\d+")
 
 
 @dataclass(frozen=True, slots=True)
 class MarketTrade:
-    """One line of a Form 4 with a purchase or a sale in the market."""
+    """One line of a Form 4 with a purchase or a sale."""
 
     issuer_cik: str
     issuer: str
@@ -29,6 +32,8 @@ class MarketTrade:
     price: float
     is_planned: bool
     """Under a Rule 10b5-1 plan, set up in advance."""
+    way: str
+    """How it was made, when the footnotes say that it was not on the exchange."""
 
     @property
     def value(self) -> float:
@@ -42,6 +47,10 @@ def read_market_trades(archive: Path, code: str) -> list[MarketTrade]:
     owners: dict[str, list[dict[str, str]]] = defaultdict(list)
     for row in read_table(archive, "REPORTINGOWNER"):
         owners[row["ACCESSION_NUMBER"]].append(row)
+    footnotes = {
+        (row["ACCESSION_NUMBER"], row["FOOTNOTE_ID"]): row["FOOTNOTE_TXT"]
+        for row in read_table(archive, "FOOTNOTES")
+    }
     found: list[tuple[MarketTrade, ReportedTrade]] = []
     for row in read_table(archive, "NONDERIV_TRANS"):
         accession = row["ACCESSION_NUMBER"]
@@ -55,6 +64,12 @@ def read_market_trades(archive: Path, code: str) -> list[MarketTrade]:
         if not shares or not price:
             continue
         report = reports[accession]
+        cited = dict.fromkeys(
+            mark
+            for column, marks in row.items()
+            if column.endswith("_FN") and marks
+            for mark in _MARK.findall(marks)
+        )
         trade = MarketTrade(
             issuer_cik=report["ISSUERCIK"].zfill(10),
             issuer=report["ISSUERNAME"],
@@ -65,6 +80,9 @@ def read_market_trades(archive: Path, code: str) -> list[MarketTrade]:
             shares=shares,
             price=price,
             is_planned=report.get("AFF10B5ONE", "") in _YES,
+            way=way_of_trading(
+                row["TRANS_CODE"], (footnotes.get((accession, mark), "") for mark in cited)
+            ),
         )
         found.append((trade, _as_reported(trade, row, report, owners[accession])))
     # Of the trades of a group, keep the report of its officer or director.

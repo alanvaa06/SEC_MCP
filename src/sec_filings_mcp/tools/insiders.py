@@ -11,7 +11,7 @@ from pydantic import Field
 
 from sec_filings_mcp.edgar.companies import Company
 from sec_filings_mcp.errors import NotFoundError
-from sec_filings_mcp.parse.insiders import CODES, InsiderReport, Position, balances
+from sec_filings_mcp.parse.insiders import CODES, DEPOSITARY, InsiderReport, Position, balances
 from sec_filings_mcp.parse.repeats import ReportedTrade, replaced, shared
 from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.tools.arguments import (
@@ -31,6 +31,7 @@ _NEAR = timedelta(days=21)
 _ENOUGH = 2
 _ODD_SHOWN = 5
 _REPEATS_SHOWN = 5
+_TOGETHER = 3
 
 Reports = Sequence[tuple[Filing, InsiderReport]]
 
@@ -39,16 +40,17 @@ class InsiderActivity(Output):
     """What the forms read say. Shares are negative when disposed of."""
 
     subject: CompanyRef
-    open_market: Table | None = Field(
+    totals: Table | None = Field(
         None,
-        description="Totals of the open-market purchases and sales in the filings read, each "
-        "counted once.",
+        description="Purchases and sales in the filings read, each counted once. Those with `how` "
+        "were not made on the exchange. `ads`: depositary shares, apart from ordinary ones.",
     )
     insiders: Table | None = Field(None, description="The company's insiders and their role.")
     rows: Table | None = Field(
         None,
-        description="`issuer` is given when the shares are not the subject's own. `accounts`: how "
-        "many balances of that kind add up to `shares`.",
+        description="`issuer` is given when the shares are not the subject's own. `how`: private "
+        "deal, public offering, tender offer or purchase plan, when a footnote says so; the form "
+        "has no code for it. `accounts`: how many balances of that kind add up to `shares`.",
     )
     filings: Page = Field(description="Filings that match; each may hold several rows.")
     warnings: list[str] = Field(default_factory=list)
@@ -69,7 +71,7 @@ async def get_insider_activity(
     show: Annotated[
         Literal["trades", "all_transactions", "holdings", "planned_sales"],
         Field(
-            description="trades: open-market purchases and sales only, those of a day merged into "
+            description="trades: purchases and sales only, those of a day merged into "
             "one row at their average price. all_transactions: every line, also grants, "
             "exercises, tax withholding and gifts. holdings: shares each insider owns after "
             "their last report. planned_sales: Form 144 notices, filed before the sale."
@@ -94,9 +96,7 @@ async def get_insider_activity(
     )
     if not filings:
         raise NotFoundError(
-            f"{subject.name} has no {'/'.join(forms)} filings in that window. "
-            "Insiders of foreign companies filed none before 2026. "
-            "list_filings shows what there is."
+            f"{subject.name} has no {'/'.join(forms)} filings in that window. {_NO_FILINGS[show]}"
         )
     shown, page = paginate(filings, offset, limit, is_complete=is_all)
     if show == "planned_sales":
@@ -152,7 +152,7 @@ async def get_insider_activity(
         totals = _totals(reports, subject.cik)
     return InsiderActivity(
         subject=CompanyRef.of(subject),
-        open_market=totals,
+        totals=totals,
         insiders=_insiders(reports, rows, subject.cik),
         rows=rows if rows.rows else None,
         filings=page,
@@ -160,6 +160,7 @@ async def get_insider_activity(
             *_not_structured(shown, len(reports)),
             *repeats,
             *_trades_elsewhere(reports, subject),
+            *([] if show == "holdings" else _at_one_price(reports)),
             *_odd_prices(
                 (f"{report.issuer_cik} {line.security}", filing.accession, line.date, line.price)
                 for filing, report in reports
@@ -175,8 +176,15 @@ async def get_insider_activity(
     )
 
 
+_FOREIGN = "Insiders of foreign companies filed none before 2026: try show='planned_sales'."
+_NO_FILINGS = {
+    "trades": _FOREIGN,
+    "all_transactions": _FOREIGN,
+    "holdings": _FOREIGN,
+    "planned_sales": "Few were on EDGAR before April 2023. list_filings shows what there is.",
+}
 _WHAT = {
-    "trades": "an open-market trade",
+    "trades": "a purchase or sale",
     "all_transactions": "a transaction",
     "holdings": "a holding",
 }
@@ -238,13 +246,14 @@ def _transactions(reports: Reports, subject_cik: str, *, market_only: bool) -> T
     rows = []
     for filing, report in reports:
         lines = [line for line in report.positions if line.code]
-        for line, trades in _by_day(lines) if market_only else ((line, 1) for line in lines):
+        for line, trades in by_day(lines) if market_only else ((line, 1) for line in lines):
             rows.append(
                 {
                     "date": line.date,
                     "insider": _names(report),
                     "issuer": report.issuer if report.issuer_cik != subject_cik else None,
                     "action": CODES.get(line.code, line.code),
+                    "how": line.way or None,
                     "security": line.security,
                     "shares": line.shares,
                     "price": round(line.price, 4) if trades > 1 and line.price else line.price,
@@ -263,14 +272,14 @@ def _transactions(reports: Reports, subject_cik: str, *, market_only: bool) -> T
     return table(tuple(rows[0]) if rows else (), rows)
 
 
-def _by_day(lines: Iterable[Position]) -> list[tuple[Position, int]]:
+def by_day(lines: Iterable[Position]) -> list[tuple[Position, int]]:
     """Merge an insider's trades of one day: a sale is often reported in a dozen parts."""
     days: dict[tuple[Any, ...], list[Position]] = {}
     for line in lines:
         if line.code in _MARKET:
             whole = line.shares is not None and line.price is not None and not line.is_derivative
-            key = (line.date, line.code, line.security, line.nature, None if whole else id(line))
-            days.setdefault(key, []).append(line)
+            alike = (line.date, line.code, line.security, line.nature, line.way)
+            days.setdefault((*alike, None if whole else id(line)), []).append(line)
     return [(_merged(parts), len(parts)) for parts in days.values()]
 
 
@@ -279,8 +288,13 @@ def _merged(parts: Sequence[Position]) -> Position:
         return parts[0]
     shares = sum(part.shares or 0 for part in parts)
     value = sum((part.shares or 0) * (part.price or 0) for part in parts)
-    # The parts run in order, so the last one has the final balance.
-    return replace(parts[-1], shares=shares, price=value / shares if shares else 0)
+    left = balances(parts, one_account=not parts[0].nature)
+    return replace(
+        parts[-1],
+        shares=shares,
+        price=value / shares if shares else 0,
+        owned_after=left[0] if len(left) == 1 else None,
+    )
 
 
 def _holdings(reports: Reports, subject_cik: str) -> Table:
@@ -319,24 +333,28 @@ def _holdings(reports: Reports, subject_cik: str) -> Table:
 
 
 def _totals(reports: Reports, subject_cik: str) -> Table | None:
-    trades: dict[tuple[str, str], list[tuple[Position, str]]] = {}
+    trades: dict[tuple[str, str, str, bool], list[tuple[Position, str]]] = {}
     issuers: dict[str, str] = {}
     for _, report in reports:
         insider = report.insiders[0].cik if report.insiders else ""
         issuers.setdefault(report.issuer_cik, report.issuer)
         for line in report.positions:
             if line.code in _MARKET and not line.is_derivative and line.shares is not None:
-                trades.setdefault((report.issuer_cik, line.code), []).append((line, insider))
+                is_ads = bool(DEPOSITARY.search(line.security))
+                kind = (report.issuer_cik, line.code, line.way, is_ads)
+                trades.setdefault(kind, []).append((line, insider))
     rows = [
         {
             "issuer": issuers[issuer] if issuer != subject_cik else None,
             "action": CODES[code],
+            "how": way or None,
+            "ads": True if is_ads else None,
             "insiders": len({insider for _, insider in found}),
             "trades": len(found),
             "shares": round(sum(abs(line.shares or 0) for line, _ in found), 4),
             "value": round(sum(abs(_value(line) or 0) for line, _ in found), 2),
         }
-        for (issuer, code), found in trades.items()
+        for (issuer, code, way, is_ads), found in trades.items()
     ]
     return table(tuple(rows[0]), rows) if rows else None
 
@@ -402,6 +420,22 @@ def _odd_prices(prices: Iterable[tuple[str, str, date, float]]) -> list[str]:
         "Copied as filed, but unlike other trades of those weeks, by the filer's mistake or a "
         f"stock split: {'; '.join(list(odd.values())[:_ODD_SHOWN])}."
     ]
+
+
+def _at_one_price(reports: Reports) -> list[str]:
+    """Point out what looks like an offering or a plan, but has no footnote that says so."""
+    together: dict[tuple[Any, ...], set[str]] = {}
+    for _, report in reports:
+        for line in report.positions:
+            if line.code in _MARKET and line.price and not (line.way or line.is_derivative):
+                key = (report.issuer_cik, line.code, line.date, line.price)
+                together.setdefault(key, set()).add(_names(report))
+    return [
+        f"{len(insiders)} insiders report a {CODES[code]} at {price:,} on {day}: the same price on "
+        "the same day points to a stock offering or a purchase plan, not to separate decisions."
+        for (_, code, day, price), insiders in list(together.items())
+        if len(insiders) >= _TOGETHER
+    ][:_ODD_SHOWN]
 
 
 def _trades_elsewhere(reports: Reports, subject: Company) -> list[str]:

@@ -1,12 +1,14 @@
 """Insider ownership reports: Forms 3, 4 and 5, and the sale notices on Form 144."""
 
 import datetime as dt
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from lxml import etree
 
 from sec_filings_mcp.parse.numbers import number
+from sec_filings_mcp.parse.off_market import way_of_trading
 from sec_filings_mcp.parse.xml_text import local_name, parse_xml
 
 CODES = {
@@ -31,6 +33,9 @@ CODES = {
     "U": "tendered in change of control",
 }
 """Transaction codes, from the general instructions of Form 4."""
+
+DEPOSITARY = re.compile(r"\bADS|\bADR|depositary", re.I)
+"""How reports name shares that stand for others, held abroad."""
 
 _ONE_SHARE = 1.01
 """Balances that differ by a share are the same one, rounded."""
@@ -62,6 +67,8 @@ class Position:
     underlying_shares: float | None = None
     exercise_price: float | None = None
     expires: dt.date | None = None
+    way: str = ""
+    """How a purchase or sale was made, when its footnotes say that it was not on the exchange."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,8 +105,12 @@ class SaleNotice:
 def parse_insider_report(body: bytes) -> InsiderReport:
     """Read the XML of a Form 3, 4 or 5."""
     root = parse_xml(body)
+    footnotes = {
+        note.get("id", ""): " ".join(str(note.xpath("string()")).split())
+        for note in root.iterfind("footnotes/footnote")
+    }
     positions = [
-        _position(row, is_derivative=local_name(table) == "derivativeTable")
+        _position(row, footnotes, is_derivative=local_name(table) == "derivativeTable")
         for table in root
         if isinstance(table.tag, str)
         and local_name(table) in {"nonDerivativeTable", "derivativeTable"}
@@ -198,7 +209,9 @@ def _insider(owner: etree._Element) -> Insider:
     )
 
 
-def _position(row: etree._Element, *, is_derivative: bool) -> Position:
+def _position(
+    row: etree._Element, footnotes: Mapping[str, str], *, is_derivative: bool
+) -> Position:
     amounts = "transactionAmounts/"
     # Derivatives priced by total value, such as swaps, report that instead of a share count.
     shares = number(_get(row, amounts + "transactionShares/value"))
@@ -206,9 +219,11 @@ def _position(row: etree._Element, *, is_derivative: bool) -> Position:
     nature = _get(row, "ownershipNature/natureOfOwnership/value")
     is_indirect = _get(row, "ownershipNature/directOrIndirectOwnership/value") == "I"
     after = "postTransactionAmounts/"
+    code = _get(row, "transactionCoding/transactionCode")
+    cited = dict.fromkeys(mark.get("id", "") for mark in row.iter("footnoteId"))
     return Position(
         security=_get(row, "securityTitle/value"),
-        code=_get(row, "transactionCoding/transactionCode"),
+        code=code,
         date=_date(_get(row, "transactionDate/value")),
         shares=-shares if shares and disposed else shares,
         price=number(_get(row, amounts + "transactionPricePerShare/value")),
@@ -218,6 +233,7 @@ def _position(row: etree._Element, *, is_derivative: bool) -> Position:
         underlying_shares=number(_get(row, "underlyingSecurity/underlyingSecurityShares/value")),
         exercise_price=number(_get(row, "conversionOrExercisePrice/value")),
         expires=_date(_get(row, "expirationDate/value")),
+        way=way_of_trading(code, (footnotes.get(note, "") for note in cited)),
     )
 
 

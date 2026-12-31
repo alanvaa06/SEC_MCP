@@ -436,15 +436,17 @@ def test_an_amended_trade_counts_once(tmp_path: Path) -> None:
         SUBMISSION="ACCESSION_NUMBER\tDOCUMENT_TYPE\tFILING_DATE\tDATE_OF_ORIG_SUB\tISSUERCIK\t"
         "ISSUERNAME\tAFF10B5ONE\n"
         "a\t4\t02-JUL-2026\t\t1\tAcme\t0\nb\t4/A\t09-JUL-2026\t02-JUL-2026\t1\tAcme\t1\n",
+        FOOTNOTES="ACCESSION_NUMBER\tFOOTNOTE_ID\tFOOTNOTE_TXT\nb\tF1\tSold in a private sale.\n",
         REPORTINGOWNER="ACCESSION_NUMBER\tRPTOWNERCIK\tRPTOWNER_RELATIONSHIP\n"
         "a\t7\tDirector\nb\t7\tDirector\n",
-        NONDERIV_TRANS=f"{columns}\tTRANS_PRICEPERSHARE\tSHRS_OWND_FOLWNG_TRANS\n"
-        "a\tS\tCommon\t01-JUL-2026\t100\t5000\t900\n"
-        "b\tS\tCommon\t01-JUL-2026\t100\t50\t900\n"
-        "b\tP\tCommon\t01-JUL-2026\t100\t50\t900\n",
+        NONDERIV_TRANS=f"{columns}\tTRANS_PRICEPERSHARE\tSHRS_OWND_FOLWNG_TRANS\tTRANS_CODE_FN\n"
+        "a\tS\tCommon\t01-JUL-2026\t100\t5000\t900\t\n"
+        "b\tS\tCommon\t01-JUL-2026\t100\t50\t900\tF1\n"
+        "b\tP\tCommon\t01-JUL-2026\t100\t50\t900\t\n",
     )
     (trade,) = read_market_trades(archive, SALE)
     assert (trade.price, trade.value, trade.is_planned) == (50, 5000, True)
+    assert trade.way == "private deal"
 
 
 @pytest.mark.parametrize(

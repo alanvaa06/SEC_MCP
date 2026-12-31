@@ -6,9 +6,11 @@ from datetime import date
 import pytest
 
 from sec_filings_mcp.parse.insiders import Position, balances
+from sec_filings_mcp.parse.off_market import way_of_trading
 from sec_filings_mcp.parse.repeats import ReportedTrade, replaced, shared
 from sec_filings_mcp.parse.stakes import Owner, Stake
 from sec_filings_mcp.parse.submissions import Filing
+from sec_filings_mcp.tools.insiders import by_day
 from sec_filings_mcp.tools.stakes import last_of_each, retired_cusips
 
 JULY = date(2026, 7, 1)
@@ -126,3 +128,42 @@ def test_stakes_in_two_classes_of_shares_both_count() -> None:
     ]
     assert retired_cusips(reports) == set()
     assert last_of_each(reports, set(), by_issuer=False) == reports[:2]
+
+
+def _sale(shares: float, owned_after: float, nature: str = "") -> Position:
+    return Position("Common", "S", JULY, -shares, 10.0, owned_after, nature, is_derivative=False)
+
+
+@pytest.mark.parametrize(
+    ("lines", "left"),
+    [
+        ([_sale(10, 90), _sale(20, 70)], 70),
+        ([_sale(20, 70), _sale(10, 90)], 70),
+        ([_sale(10, 90, "trust"), _sale(20, 500, "trust")], None),
+    ],
+    ids=["oldest first", "newest first", "two trusts"],
+)
+def test_the_balance_after_the_trades_of_a_day(lines: list[Position], left: float | None) -> None:
+    ((merged, count),) = by_day(lines)
+    assert (merged.shares, count, merged.owned_after) == (-30, 2, left)
+
+
+@pytest.mark.parametrize(
+    ("code", "note", "way"),
+    [
+        ("P", "Purchased pursuant to a directed share program in the Issuer's IPO.",
+         "public offering"),
+        ("P", "Shares acquired from the Dividend Reinvestment Plan", "purchase plan"),
+        ("P", "The shares were acquired in a private transaction.", "private deal"),
+        ("P", "Pursuant to a tender offer that expired at 5:00 p.m. on April 1, 2025.",
+         "tender offer"),
+        ("P", "Includes 24 shares acquired pursuant to the dividend reinvestment plan.", ""),
+        ("P", "Held by a private investment fund. The price is a weighted average.", ""),
+        ("S", "Sold under a lock-up agreement entered into in connection with the IPO.", ""),
+        ("S", "Consists of shares acquired under the Employee Stock Purchase Plan.", ""),
+        ("S", "Sold in an underwritten secondary offering.", "public offering"),
+        ("G", "A gift made in a private transaction.", ""),
+    ],
+)  # fmt: skip
+def test_footnotes_tell_how_a_trade_was_made(code: str, note: str, way: str) -> None:
+    assert way_of_trading(code, [note]) == way

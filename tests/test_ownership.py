@@ -10,7 +10,7 @@ APPLE_CUSIP = "037833100"
 
 async def test_insider_trades(call: Call) -> None:
     result = await call("insider_trades")
-    (sales,) = records(result["open_market"])
+    (sales,) = records(result["totals"])
     assert sales == {
         "action": "sale",
         "insiders": 8,
@@ -30,6 +30,15 @@ async def test_trades_of_a_day_are_one_row(call: Call) -> None:
     assert round(sum(row["value"] for row in rows), 2) == -171_862_146.75
     keys = [(row["accession"], row["date"], row["security"], row.get("held")) for row in rows]
     assert len(keys) == len(set(keys))
+
+
+async def test_depositary_shares_and_purchase_plans_have_their_own_totals(call: Call) -> None:
+    """At TSMC a depositary share stands for five ordinary ones, and costs five times as much."""
+    result = await call("insiders_abroad")
+    totals = {(row.get("how"), row.get("ads")): row for row in records(result["totals"])}
+    assert set(totals) == {(None, None), (None, True), ("purchase plan", None)}
+    assert (totals[None, True]["shares"], totals[None, True]["value"]) == (300, 107_700)
+    assert (totals[None, None]["shares"], totals[None, None]["value"]) == (2000, 127_310)
 
 
 async def test_all_transactions_include_awards_and_taxes(call: Call) -> None:
@@ -140,7 +149,9 @@ async def test_insider_ranking_leaves_out_ordinary_shares_of_adrs(call: Call) ->
     rows = records(result["companies"])
     assert rows[0]["ticker"] == "AMRZ"
     assert "TSM" not in {row["ticker"] for row in rows}
-    assert "TSM (111)" in " ".join(result["warnings"])
+    off_market, unlike_listed = result["warnings"]
+    assert "105 by purchase plan" in off_market
+    assert "TSM (17)" in unlike_listed
 
 
 async def test_fails_to_deliver(call: Call) -> None:
