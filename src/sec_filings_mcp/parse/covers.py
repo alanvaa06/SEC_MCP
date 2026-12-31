@@ -76,6 +76,8 @@ _EVENT = re.compile(
 _CUSIP = re.compile(r"\b(?=[0-9A-Z]*\d)[0-9A-Z]{6}[ -]?[0-9A-Z]{2}[ -]?\d\b")
 _LONGEST_COVER = 6000
 _LONGEST_ANSWER = 400
+_LONGEST_FORM = 100_000
+"""How far to look for Item 4 in a form without cover pages, as those of the nineties, all short."""
 
 
 def parse_covers(text: str) -> tuple[Owner, ...]:
@@ -98,7 +100,8 @@ def parse_covers(text: str) -> tuple[Owner, ...]:
             )
     if owners:
         return tuple(owners)
-    amount, percent = _ITEM_4_AMOUNT.search(text), _ITEM_4_PERCENT.search(text)
+    amount = _ITEM_4_AMOUNT.search(text, 0, _LONGEST_FORM)
+    percent = _ITEM_4_PERCENT.search(text, 0, _LONGEST_FORM)
     if amount is None or percent is None:
         return ()
     return (Owner("", _shares(amount["rest"]), _share_of_class(percent["rest"])),)

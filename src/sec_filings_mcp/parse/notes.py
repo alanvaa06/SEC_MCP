@@ -221,15 +221,15 @@ def _best_chain(
     before: list[int | None] = []
     latest: dict[str, int] = {}
     set_starts: dict[str, int] = {}
+    reached: dict[tuple[str, int], list[int]] = {}
     for index, candidate in enumerate(found):
         mark, number = candidate.mark, candidate.number
         if index in first and latest.get(mark, 1) > 1:  # Not a heading repeated on every page.
             set_starts[mark] = index
         latest[mark] = number
         best, previous = (candidate.score if index in first else 0.0), None
-        for earlier in range(index):
-            gap = number - found[earlier].number
-            if scores[earlier] and gap in (1, 2) and mark == found[earlier].mark:
+        for gap in (1, 2):
+            for earlier in reached.get((mark, number - gap), ()):
                 room = offsets[candidate.line] - offsets[found[earlier].line]
                 gain = scores[earlier] + candidate.score + _room(room) - 3 * (gap - 1)
                 gain -= _OTHER_SET * (earlier < set_starts.get(mark, 0))
@@ -237,6 +237,8 @@ def _best_chain(
                     best, previous = gain, earlier
         scores.append(best)
         before.append(previous)
+        if best:
+            reached.setdefault((mark, number), []).append(index)
     if not scores or not max(scores):
         return []
     at: int | None = max(range(len(scores)), key=lambda i: scores[i])
