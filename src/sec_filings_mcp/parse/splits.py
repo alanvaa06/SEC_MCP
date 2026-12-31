@@ -17,6 +17,7 @@ be to a whole ratio, and how near the price."""
 _TYPICAL = 0.03
 """How near to the ratio the typical holder stays, with what it bought or sold."""
 _DAILY_MOVE = 0.12
+_DECLARED = 0.25
 _PRICE_COUNTS = 1.5
 """Next to a holder's shares, which trades change too, the price is the better evidence."""
 
@@ -157,6 +158,32 @@ def splits_in(histories: Iterable[Sequence[tuple[date, float]]]) -> list[Split]:
                 splits.append(Split(ratio, max(split.last_before for split in same), first))
             left = [split for split in left if split not in same]
     return sorted(splits, key=lambda split: split.first_after)
+
+
+def declared_splits(
+    ratios: Iterable[tuple[date, float]], counts: Sequence[tuple[date, float]], known: list[Split]
+) -> list[Split]:
+    """Find the splits a company tagged and `splits_in` missed, as when no count was restated.
+
+    `counts` has the newest share count of each filing, by its date. Companies write the ratio of
+    a 5-for-1 split as 5 or as 0.2, so the change in the counts tells which way it went.
+    """
+    found: dict[tuple[date, date], Split] = {}
+    for day, ratio in ratios:
+        before = max((one for one in counts if one[0] < day), default=None)
+        after = min((one for one in counts if one[0] >= day), default=None)
+        if not (ratio > 0 and before and after and before[1] and after[1]):
+            continue
+        if any(split.last_before < after[0] and day <= split.first_after for split in known):
+            continue
+        change = math.log(after[1] / before[1])
+        times = max(ratio, 1 / ratio)
+        whole = round(times)  # A 1-for-14 split is tagged as 0.071.
+        times = whole if abs(times / whole - 1) < _TYPICAL / 2 else times
+        size = times if change > 0 else 1 / times
+        if abs(change - math.log(size)) < min(_DECLARED, abs(change)) and split_name(size):
+            found[before[0], after[0]] = Split(size, before[0], after[0])
+    return list(found.values())
 
 
 def _company_ratio(change: float) -> float | None:

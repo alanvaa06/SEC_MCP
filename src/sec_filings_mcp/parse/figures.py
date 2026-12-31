@@ -19,7 +19,7 @@ from sec_filings_mcp.parse.metrics import (
     costs_left_out,
     describe,
 )
-from sec_filings_mcp.parse.splits import Split, splits_in
+from sec_filings_mcp.parse.splits import Split, declared_splits, splits_in
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,14 +105,27 @@ class Financials:
     def splits(self) -> list[Split]:
         """Splits of the stock that share counts show, oldest first."""
         histories: list[list[tuple[date, float]]] = []
+        newest: dict[date, tuple[date, float]] = {}
         for name in _SHARE_COUNTS:
+            of_metric: dict[date, tuple[date, float]] = {}
             for concept in self._concepts(BY_NAME[name].concepts):
                 by_period: dict[Period, list[tuple[date, float]]] = {}
                 for fact in concept.facts("shares"):
-                    reports = by_period.setdefault(fact.period, [])
-                    reports.append((fact.source.filed, fact.value))
+                    filed, count = fact.source.filed, (fact.period.end, fact.value)
+                    by_period.setdefault(fact.period, []).append((filed, fact.value))
+                    of_metric[filed] = max(count, of_metric.get(filed, count))
                 histories += by_period.values()
-        return splits_in(histories)
+            newest = of_metric or newest  # The basic count, if any: it moves less.
+        found = splits_in(histories)
+        ratios = [
+            (fact.period.end, fact.value)
+            for concept in self._concepts(_SPLIT_RATIOS)
+            for unit in concept.units
+            for fact in concept.facts(unit)
+        ]
+        counts = [(filed, count) for filed, (_, count) in newest.items()]
+        found += declared_splits(ratios, counts, found)
+        return sorted(found, key=lambda split: split.first_after)
 
     def splits_since(self, fact: Fact) -> list[Split]:
         """Return the splits that a figure reported per share, or in shares, does not reflect."""
@@ -416,6 +429,10 @@ _NEVER_NEGATIVE = frozenset(
     }
 )  # fmt: skip
 _SHARE_COUNTS = ("shares_diluted", "shares_basic")
+_SPLIT_RATIOS = (
+    "StockholdersEquityNoteStockSplitConversionRatio1",
+    "StockholdersEquityNoteStockSplitConversionRatio",
+)
 _MAIN_METRICS = ("net_income", "revenue", "operating_cash_flow", "eps_diluted", "pretax_income")
 
 

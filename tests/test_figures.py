@@ -18,6 +18,7 @@ from sec_filings_mcp.tools.statements import breakdown_rows, choose_axis
 REVENUE = "Revenues"
 CASH_FLOW = "NetCashProvidedByUsedInOperatingActivities"
 SHARES = "WeightedAverageNumberOfDilutedSharesOutstanding"
+SPLIT_RATIO = "StockholdersEquityNoteStockSplitConversionRatio1"
 
 
 class Books:
@@ -29,16 +30,15 @@ class Books:
 
     def file(
         self, form: str, filed: str, year: int, name: str,
-        *values: tuple[str, str, str, float], unit: str = "USD",
+        *values: tuple[str, str | None, str, float], unit: str = "USD",
     ) -> None:  # fmt: skip
         """File a report with values: concept, first day, last day, amount."""
         accession = f"0000000001-{filed[2:4]}-{next(self._numbers):06}"
         for concept, start, end, value in values:
             body = self._concepts.setdefault(concept, {"units": {}})
-            body["units"].setdefault(unit, []).append(
-                {"start": start, "end": end, "val": value, "accn": accession, "form": form,
-                 "filed": filed, "fy": year, "fp": name}
-            )  # fmt: skip
+            row = {"end": end, "val": value, "accn": accession, "form": form,
+                   "filed": filed, "fy": year, "fp": name}  # fmt: skip
+            body["units"].setdefault(unit, []).append(row | ({"start": start} if start else {}))
 
     @property
     def facts(self) -> CompanyFacts:
@@ -467,6 +467,28 @@ def test_the_last_report_before_a_restated_one_does_not_reflect_a_split() -> Non
     assert dividends.value == 4.0
     (split,) = financials.splits_since(dividends.terms[0].fact)
     assert split.name == "2-for-1"
+
+
+@pytest.mark.parametrize(
+    ("tagged", "count_after", "split"),
+    [
+        (0.2, 5200, "5-for-1"),  # Carvana gives new shares per old one upside down.
+        (5, 5200, "5-for-1"),
+        (0.071, 75, "1-for-14"),
+        (5, 1040, None),  # Declared, and not reflected yet.
+        (1, 1040, None),
+    ],
+)
+def test_a_split_is_known_from_its_ratio_when_no_count_was_restated(
+    tagged: float, count_after: float, split: str | None
+) -> None:
+    books = Books()
+    year = (SHARES, "2025-01-01", "2025-12-31", 1000)
+    books.file("10-K", "2026-02-18", 2025, "FY", year, unit="shares")
+    after = ("10-Q", "2026-07-29", 2026, "Q2")
+    books.file(*after, (SHARES, "2026-04-01", "2026-06-30", count_after), unit="shares")
+    books.file(*after, (SPLIT_RATIO, None, "2026-05-08", tagged), unit="pure")
+    assert [found.name for found in books.read().splits] == ([split] if split else [])
 
 
 def test_amounts_per_share_are_not_added_up_across_a_split() -> None:
