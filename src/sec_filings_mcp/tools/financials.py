@@ -144,7 +144,7 @@ async def get_financials(
         concepts=concepts,
         differences=_differences(financials, shown, columns, main),
         warnings=[
-            *_scale_warnings(financials, columns),
+            *scale_warnings(financials, shown, columns),
             *_missing(shown, absent, columns),
             *_not_computed(financials, chosen),
             *([] if loaded.untagged else _blank_lately(financials, shown, columns[0])),
@@ -280,22 +280,37 @@ def _how_computed(metric: Metric, column: Column, figure: Figure) -> str:
     return "computed: see concepts"
 
 
-def _scale_warnings(financials: Financials, columns: Sequence[Column]) -> list[str]:
-    """Catch filings that tag share counts or income in the wrong scale."""
-    for column in columns:
-        income = financials.figure(BY_NAME["net_income"], column)
-        shares = financials.figure(BY_NAME["shares_diluted"], column)
-        earnings = financials.figure(BY_NAME["eps_diluted"], column)
-        if not (income and shares and earnings and shares.value and earnings.value):
+_LARGE_REVERSE_SPLIT = 0.1
+
+
+def scale_warnings(
+    financials: Financials, shown: Sequence[MetricSeries], columns: Sequence[Column]
+) -> list[str]:
+    """Catch filings that tag share counts, or figures per share, in the wrong scale."""
+    slips: dict[tuple[float, str], list[str]] = {}
+    for series in shown:
+        if series.unit != "shares":
             continue
-        ratio = abs(income.value / shares.value / earnings.value)
-        for power in (1e3, 1e6):
-            if 0.5 < ratio / power < 2:
-                return [
-                    f"The company tagged its share counts divided by {power:,.0f}: net income per "
-                    f"share only matches EPS after multiplying them. They are shown as filed."
-                ]
-    return []
+        for column, shares in zip(columns, series.figures, strict=True):
+            income = financials.figure(BY_NAME["net_income"], column)
+            earnings = financials.figure(BY_NAME["eps_diluted"], column)
+            if not (income and shares and earnings and shares.value and earnings.value):
+                continue
+            ratio = abs(income.value / earnings.value / shares.value)
+            power = next((p for p in (1e3, 1e6, 1e-3, 1e-6) if 0.5 < ratio / p < 2), None)
+            later = financials.splits_since(shares.terms[0].fact)
+            # A company may restate the EPS of a year after a reverse split, and not the count.
+            if power and all(split.ratio > _LARGE_REVERSE_SPLIT for split in later):
+                slips.setdefault((power, series.metric.name), []).append(column.label)
+    alike: dict[tuple[float, tuple[str, ...]], list[str]] = {}
+    for (power, name), periods in slips.items():
+        alike.setdefault((power, tuple(periods)), []).append(name)
+    return [
+        f"{', '.join(names)} for {', '.join(periods)}: net income divided by EPS gives a count "
+        f"{max(power, 1 / power):,.0f} times {'larger' if power > 1 else 'smaller'}, so the filing "
+        "tagged one of them in the wrong scale, most likely the count. All are shown as filed."
+        for (power, periods), names in alike.items()
+    ]
 
 
 def _missing(

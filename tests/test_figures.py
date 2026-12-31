@@ -11,6 +11,7 @@ from sec_filings_mcp.parse.facts import CompanyFacts
 from sec_filings_mcp.parse.figures import Financials, Frequency
 from sec_filings_mcp.parse.metrics import BY_NAME
 from sec_filings_mcp.parse.reports import parse_report
+from sec_filings_mcp.tools.financials import scale_warnings
 
 REVENUE = "Revenues"
 CASH_FLOW = "NetCashProvidedByUsedInOperatingActivities"
@@ -186,6 +187,23 @@ def test_a_split_is_seen_in_restated_share_counts() -> None:
     )  # fmt: skip
     (split,) = books.read().splits
     assert (split.name, split.first_after) == ("10-for-1", date(2024, 2, 10))
+
+
+def test_counts_in_the_wrong_scale_are_pointed_out() -> None:
+    books = Books()
+    for year, shares in {2023: 50_000, 2024: 50}.items():
+        period = (f"{year}-01-01", f"{year}-12-31")
+        report = ("10-K", f"{year + 1}-02-10", year, "FY")
+        books.file(*report, ("NetIncomeLoss", *period, 100_000))
+        books.file(*report, ("EarningsPerShareDiluted", *period, 2.01), unit="USD/shares")
+        books.file(*report, (SHARES, *period, shares), unit="shares")
+    financials = books.read()
+    columns = financials.columns("annual", 2)
+    shown = [financials.series(BY_NAME[name], columns) for name in ("shares_diluted", "net_income")]
+    (warning,) = scale_warnings(financials, shown, columns)
+    assert warning.startswith(
+        "shares_diluted for FY2024: net income divided by EPS gives a count 1,000 times larger"
+    )
 
 
 HEADINGS = """<table class="report">
