@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from html import unescape
 from itertools import pairwise
 
-from lxml import html
+from lxml import etree, html
 
 _BLOCKS = frozenset(
     {
@@ -32,11 +32,17 @@ _BLOCKS = frozenset(
         *("p", "pre", "section", "table", "tbody", "thead", "tfoot", "tr", "ul"),
     }
 )
+_INLINE = frozenset({"span", "font", "a", "small", "b", "i"})
 _SKIPPED = frozenset({"script", "style", "head", "title", "noscript", "ix:header"})
 _HIDDEN = re.compile(r"display\s*:\s*none", re.I)
 _PAGE_BREAK = re.compile(r"(?:page-)?break-(?:before|after)\s*:\s*(?:always|page)", re.I)
 _BOLD = re.compile(r"font-weight\s*:\s*(?:bold|[6-9]00)", re.I)
-_SPACES = re.compile(r"[\s\u200b\ufeff]+")
+_SPACES = re.compile(r"[\s\u200b\u200e\u200f\ufeff]+")
+_RAISED = re.compile(r"vertical-align\s*:\s*(?:super|text-top)|(?<![\w-])top\s*:\s*-\s*[\d.]", re.I)
+_NOTE_MARKS = re.compile(r"(?:\d{1,2}|[a-n])(?:\s*,\s*(?:\d{1,2}|[a-n]))*")
+_POWER = re.compile(r"[-\u2013\u2212]?\d{1,2}")
+_TEN = re.compile(r"(?:^|[x×*]\s*|and\s+|to\s+)10$")
+_MEASURE = re.compile(r"(?:^|[\s\d])(?:m|ft|km|cm|mm|in|R|r)$")
 _PAGE_NUMBER = re.compile(r"(?:page\s+)?[-–—(\s]*(?:[A-Z]-?)?\d{1,3}[-–—)\s]*|[ivxl]{1,6}", re.I)
 _EDGE_NUMBER = re.compile(r"^\d{1,3}(?=\s*\|)|(?<=[|\s])\d{1,3}$")
 _FOOTER_PAGES = 4
@@ -48,6 +54,8 @@ _CLOSES_PREVIOUS = re.compile(r"[)%\]]+%?")
 _OPENS_NEXT = re.compile(r"[$€£¥(]+|\(?[A-Z]{0,3}\$\(?")
 _SGML_HEADER = re.compile(rb"\s*<DOCUMENT>\s*<TYPE>.{0,2000}?<TEXT>\s*", re.S)
 """What EDGAR puts before most documents: their type, number, file name and description."""
+_HTML = re.compile(rb"<(?:html|body|div|p|font|tr|td|br)\b", re.I)
+"""Tags that no plain text filing has. Those use `<TABLE>`, `<PAGE>`, `<S>` and `<C>`."""
 _SGML_PAGE = re.compile(r"^[ \t]*<PAGE>[ \t\divx-]*$", re.I | re.M)
 _SGML_TAG = re.compile(r"</?(?:PAGE|TABLE|CAPTION|S|C|FN|TEXT|DOCUMENT)>", re.I)
 _ENTITY = re.compile(r"&(?:amp|lt|gt|quot|nbsp|#\d{2,4});")
@@ -95,8 +103,7 @@ def render(body: bytes) -> TextDocument:
     """Convert a filing document, HTML or plain text, to readable text."""
     if header := _SGML_HEADER.match(body):
         body = body[header.end() :]
-    head = body[:4000].lower()
-    if b"<html" in head or b"<body" in head or b"<div" in head or b"<p>" in head or b"<p " in head:
+    if _HTML.search(body, 0, 4000):
         return _HtmlRenderer().render(body)
     return _plain(decode(body))
 
@@ -109,11 +116,21 @@ def parse_html(body: bytes) -> html.HtmlElement:
     except UnicodeDecodeError:
         encoding = "cp1252"
     parser = html.HTMLParser(encoding=encoding, huge_tree=True)
-    tree = html.document_fromstring(body, parser=parser)
+    try:
+        tree = html.document_fromstring(body, parser=parser)
+    except etree.ParserError:  # Nothing but a declaration, or tags cut short.
+        return html.document_fromstring("<html><body></body></html>")
     if any("depth" in error.message for error in parser.error_log):
         # Past some 2,000 open tags the rest of the document is dropped without them.
         return html.document_fromstring(_INLINE_TAG.sub(b"", body), parser=parser)
     return tree
+
+
+def is_raised(element: html.HtmlElement) -> bool:
+    """Tell whether an element is set as a superscript, by its tag or by its style."""
+    return element.tag == "sup" or (
+        element.tag in _INLINE and _RAISED.search(element.get("style") or "") is not None
+    )
 
 
 def decode(body: bytes) -> str:
@@ -185,6 +202,9 @@ class _HtmlRenderer:
             self._end_line()
         if tag == "hr" or (style and _PAGE_BREAK.search(style)):
             self._breaks.add(len(self._lines))
+        if is_raised(element) and (mark := self._mark(element)):
+            self._add(mark, bold=bold)
+            return None
         if tag == "tr":
             self._row(element, bold=bold)
             self._end_line()
@@ -195,6 +215,24 @@ class _HtmlRenderer:
         bold = bold or tag in {"b", "strong"} or bool(style and _BOLD.search(style))
         self._add(element.text, bold=bold)
         return bold
+
+    def _mark(self, raised: html.HtmlElement) -> str | None:
+        """Write a footnote mark so that it does not pass for a digit of the number before it."""
+        text = " ".join(raised.text_content().split())
+        before = "".join(self._parts[-3:])
+        if _POWER.fullmatch(text) and _TEN.search(before):
+            return f"^{text}"
+        if not _NOTE_MARKS.fullmatch(text):
+            return None
+        if self._is_fraction(raised):  # As in 6 7/8.
+            return f" {text}" if before[-1:].isdigit() else text
+        return text if _MEASURE.search(before) else f"({text})"
+
+    def _is_fraction(self, raised: html.HtmlElement) -> bool:
+        after, following = raised.tail, raised.getnext()
+        if not after and following is not None and isinstance(following.tag, str):
+            after = following.text_content()
+        return (after or "").lstrip().startswith(("/", "\u2044"))
 
     def _close(self, element: html.HtmlElement) -> None:
         if element.tag == "a":
@@ -273,7 +311,8 @@ class _HtmlRenderer:
         tops: list[tuple[int, str]] = []
         for position in sorted(self._breaks):
             page = range(position, min(position + _PAGE_TOP, len(self._lines)))
-            if found := next(((i, item) for i in page if (item := self._item(i))), None):
+            found = next(((i, item) for i in page if (item := self._item(i))), None)
+            if found and found not in tops[-1:]:  # Two breaks in a row mark one page.
                 tops.append(found)
         if sum(item == following for (_, item), (_, following) in pairwise(tops)) < _FOOTER_PAGES:
             return set()

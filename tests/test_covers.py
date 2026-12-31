@@ -72,6 +72,9 @@ def test_names(name: str, expected: str) -> None:
 @pytest.mark.parametrize(
     ("amount", "percent", "expected"),
     [
+        ("BY EACH PERSON......3,610,000", "BY LINE 9 -- 5.4201", (3610000, 5.4201)),
+        # What the filer typed there is the percentage, not 14 shares.
+        ("BY EACH REPORTING PERSON 14.62%", "BY AMOUNT IN ROW (9) 14.62%", (None, 14.62)),
         # A footnote's mark sticks to the number once the text has lost its styles.
         (
             "BY EACH REPORTING PERSON 393,188,8511",

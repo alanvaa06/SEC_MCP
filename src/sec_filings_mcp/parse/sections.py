@@ -170,7 +170,7 @@ _OTHER_TITLES: Mapping[str, tuple[str, ...]] = {
 
 _ITEM_LINE = re.compile(
     r"^\W*(?:PART\s+(?:I{1,3}|IV)\b[\s.,:|\-–—]*)?"
-    r"ITEMS?[\s|\-–—]*(?P<number>\d{1,2}(?:\.\d{2})?)[\s|]*(?:\(?(?P<letter>[A-K])\)?(?![A-Za-z']))?"
+    r"ITEMS?[\s|\-–—]*(?P<number>\d{1,2}(?:\.\d{2})?|l(?=[.\s]))[\s|]*(?:\(?(?P<letter>[A-K])\)?(?![A-Za-z']))?"
     r"(?:\s*\(T\))?(?P<others>(?:[\s.]*(?:,|and|&|through|[-–])\s*(?:Items?\s*)?\d{1,2}[A-C]?"
     r"(?!\d|\.\d))*)"
     r"[\s.:|\-–—]*(?P<title>.*)$",
@@ -190,7 +190,7 @@ _PAGE_REFERENCE = re.compile(
 _PAGES = re.compile(r"(?:[A-Z]-?)?\d{1,3}(?:\s*[-–,]\s*(?:[A-Z]-?)?\d{1,3})*|[ivx]+")
 _PAGE_WORD = re.compile(r"\s*\|?\s*Pages?$", re.I)
 _DISCUSSION = re.compile(
-    r"\W*(?:combined\s+)?management(?:['’]s)?\s+discussion(?:\s+(?:and|&)\s+analysis)?"
+    r"[^\w\"“]*(?:combined\s+)?management(?:['’]s)?\s+discussion(?:\s+(?:and|&)\s+analysis)?"
     r"(?:\s+of\s+.{0,120})?|financial review",
     re.I,
 )
@@ -305,10 +305,12 @@ def _item_candidates(
         match = _ITEM_LINE.match(line.text)
         if match is None:
             continue
-        number = match["number"] + (match["letter"] or "").upper()
+        number = match["number"].lower().replace("l", "1") + (match["letter"] or "").upper()
         title = match["title"].strip(" |.") or _next_text(document.lines, index)
         readings = _readings(number, title, part, vocabulary)
         target = document.anchors.get(line.link_target or "", index)
+        if target < index and not line.bold and _is_heading(document, target):
+            continue  # An entry of a list of links that follows the text.
         if target <= index:
             add(index, title, match["others"], readings, 0.2 * line.bold)
         elif index < target < len(offsets) and not _is_labelled(document.lines, target):
@@ -328,6 +330,15 @@ def _without_page(title: str) -> str:
 
 def _is_labelled(lines: list[Line], index: int) -> bool:
     return any(_ITEM_LINE.match(line.text) for line in lines[index : index + 3])
+
+
+def _is_heading(document: TextDocument, index: int) -> bool:
+    """Tell an Item's own heading, near a line, from its entry in a contents page."""
+    return any(
+        _ITEM_LINE.match(line.text) is not None
+        and document.anchors.get(line.link_target or "", 0) <= at
+        for at, line in enumerate(document.lines[index : index + 3], index)
+    )
 
 
 def _next_text(lines: list[Line], index: int) -> str:
@@ -624,7 +635,13 @@ def _with_main_parts(
     after = pointers[discussion].end if discussion in pointers else 0
     found: dict[str, int | None] = {}
     if statements in missing:
-        found[statements] = headings.statements(sections)
+        # The selected data before the discussion has the same names as the statements.
+        real = next((s for s in sections if s.id == discussion and discussion not in missing), None)
+        found[statements] = headings.statements(sections, real.start if real else after)
+        if found[statements] is None:
+            earlier = headings.statements(sections, 0)
+            is_audited = statements == "8" and earlier in headings.reports
+            found[statements] = earlier if not real or is_audited else None
     if discussion in missing:
         found[discussion] = headings.discussion(after) or headings.discussion(0)
     starts = {id_: start for id_, start in found.items() if start is not None}
@@ -657,8 +674,10 @@ class _Headings:
         """Find them, leaving out the entries of a contents page."""
         headings = cls([], [], [])
         for index, line in enumerate(document.lines):
-            if len(line.text) > _LONGEST_HEADING or (
-                document.anchors.get(line.link_target or "", 0) > index
+            if (
+                len(line.text) > _LONGEST_HEADING
+                or "...." in line.text  # Up to the page number, in a contents page.
+                or document.anchors.get(line.link_target or "", 0) > index
             ):
                 continue
             if _DISCUSSION.fullmatch(line.text):
@@ -678,10 +697,10 @@ class _Headings:
                 return start
         return None
 
-    def statements(self, sections: list[Section]) -> int | None:
+    def statements(self, sections: list[Section], after: int) -> int | None:
         """Return where the statements follow each other, or the reports on them before."""
-        consolidated = [name for name in self.statement_names if "consolidated" in name[1]]
-        for names in (consolidated, self.statement_names):
+        named = [name for name in self.statement_names if name[0] > after]
+        for names in ([name for name in named if "consolidated" in name[1]], named):
             for (start, name), (second, _) in pairwise(names):
                 if not start + _LISTED_WITHIN < second < start + _LONG_STATEMENT:
                     continue  # The names in an index, or the last of them.

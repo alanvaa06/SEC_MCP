@@ -32,7 +32,7 @@ _PERCENT = re.compile(
     re.I | re.S,
 )
 _ITEM_4_AMOUNT = re.compile(
-    r"item\s+4\b.{0,200}?(?:amount|number\s+of\s+shares)\s+beneficially\s+owned(?P<rest>.*?)"
+    r"item\s+4\b.{0,200}?(?:amount|number\s+of\s+shares)\s+beneficially\s+owned(?P<rest>.{0,3000}?)"
     r"percent\s+of",
     re.I | re.S,
 )
@@ -43,15 +43,16 @@ _ITEM_4_PERCENT = re.compile(
 _ROW_WORDS = re.compile(
     r"\((?:see|not|discretionary|including|in\s+row|\d{1,2}\))[^)]*\)|"
     r"\d{0,2}[.)]?\s*\bby\s+(?:each\s+(?:reporting\s+)?person|(?:the\s+)?amount\s+in)|"
-    r"(?:in\s+)?(?:row|item|note)s?\s*\(?\s*\d+(?!\.?\d)\s*\)?(?:\s*\(\w\))?|-[1-9]\d*-|"
+    r"(?:in\s+)?(?:row|line|item|note)s?\s*\(?\s*\d+(?!\.?\d)\s*\)?(?:\s*\(\w\))?|-[1-9]\d*-|"
     r"^\W*(?:9|1\d)[.)]?\s*$",
     re.I | re.M,
 )
+_LEADERS = re.compile(r"\.{3,}|_{3,}")
 _NEXT_ROW = re.compile(r"(?:^|[\s|(])\d{1,2}[\s|.):]*$")
 _SHARES = re.compile(
     # Digits after a last group of three are the mark of a footnote.
     r"(?<![\w.,/$])(?:(?P<grouped>\d{1,3}(?:,\d{3})+)(?:\d{1,2})?|(?P<plain>\d+))(?:\.\d+)?"
-    r"(?![\d,%/]|\)|\s*%)"
+    r"(?![\d,%/]|\.\d|\)|\s*%)"
 )
 _NONE = re.compile(r"\bnone\b|\bnil\b|\bzero\b|-0-", re.I)
 _SHARE_OF_CLASS = re.compile(r"(?<![\w.,/$])(?P<number>\d{1,3}(?:\.\d+)?|\.\d+)(?![\d,/])")
@@ -136,7 +137,8 @@ def _name(written: str) -> str:
 
 def _answer(rest: str) -> str:
     """Leave out what is not the answer: references to other rows, and the next row's number."""
-    return _ROW_WORDS.sub(" ", _NEXT_ROW.sub("", rest)[:_LONGEST_ANSWER])
+    rest = _LEADERS.sub(" ", _NEXT_ROW.sub("", rest))
+    return _ROW_WORDS.sub(" ", rest[:_LONGEST_ANSWER])
 
 
 def _shares(rest: str) -> float | None:

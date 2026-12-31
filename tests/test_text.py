@@ -31,6 +31,33 @@ def test_the_header_edgar_adds_is_not_part_of_the_document() -> None:
     assert render(page).text == "Hi"
 
 
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        ("$1,234<sup>1</sup> million", "$1,234(1) million"),
+        ("Officer<span style='position: relative; top: -3pt'>2, 3</span>", "Officer(2, 3)"),
+        ("Total<sup>a</sup><!-- end -->", "Total(a)"),
+        ("Total <sup>(1)</sup>", "Total (1)"),
+        ("5 x 10<sup>6</sup> cells, 40 m<sup>2</sup>", "5 x 10^6 cells, 40 m2"),
+        ("6<sup>7</sup>/<sub>8</sub>% notes due May 1<sup>st</sup>", "6 7/8% notes due May 1st"),
+    ],
+)
+def test_a_raised_mark_is_no_digit_of_the_number_before_it(written: str, read: str) -> None:
+    assert render(f"<html><p>{written}</p></html>".encode()).text == read
+
+
+@pytest.mark.parametrize(
+    ("page", "read"),
+    [
+        (b"<!DOCTYPE html>\n<html", ""),
+        (b"<FONT size=2>Revenue rose.</FONT><BR>Costs fell.", "Revenue rose.\nCosts fell."),
+        (b"<TABLE><TR><TD>Sales</TD><TD>10</TD></TR></TABLE>", "Sales | 10"),
+    ],
+)
+def test_pages_that_open_in_unusual_ways(page: bytes, read: str) -> None:
+    assert render(page).text == read
+
+
 def test_text_laid_out_with_spaces_keeps_its_lines() -> None:
     page = b"<html><p>Selected  data</p><pre>\nSales   10\nCosts    <b>4</b>\n</pre>after</html>"
     assert render(page).text == "Selected data\nSales   10\nCosts    4\nafter"

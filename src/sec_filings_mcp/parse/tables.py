@@ -6,10 +6,10 @@ from dataclasses import dataclass
 
 from lxml import html
 
-from sec_filings_mcp.parse.text import parse_html
+from sec_filings_mcp.parse.text import is_raised, parse_html
 
 _LINE_TAGS = frozenset({"br", "p", "div", "li", "tr"})
-_SPACES = re.compile(r"[\s\u200b\ufeff]+")
+_SPACES = re.compile(r"[\s\u200b\u200e\u200f\ufeff]+")
 _FOOTNOTE = re.compile(r"[\s(*]*\(?[\d*†‡]{0,2}[a-z]?\)?[\s)*,]*")
 _NEARBY = 60
 
@@ -105,8 +105,9 @@ def _pieces(element: html.HtmlElement) -> Iterator[str | None]:
     """Yield the text of a cell without footnote marks, and None where a line ends."""
     yield element.text or ""
     for child in element:
-        is_mark = child.tag == "sup" and _FOOTNOTE.fullmatch(child.text_content())
-        if isinstance(child.tag, str) and not is_mark:
+        if isinstance(child.tag, str) and not (
+            is_raised(child) and _FOOTNOTE.fullmatch(child.text_content())
+        ):
             if child.tag in _LINE_TAGS:
                 yield None
             yield from _pieces(child)

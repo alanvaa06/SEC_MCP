@@ -95,6 +95,42 @@ def test_a_header_on_every_page_does_not_start_an_item() -> None:
     assert "Seventh part" in text[sections["7"].start : sections["7"].end]
 
 
+def test_a_heading_between_two_page_breaks_is_kept() -> None:
+    page_break = '<hr style="page-break-after: always">'
+    pages = "".join(f"{page_break}<p>Item 7</p><p>Part {n}.</p>{PROSE}" for n in range(6))
+    page = (
+        f"<p>Item 1. Business</p>{PROSE}{page_break}{page_break}<p>(Continued)</p>{page_break}"
+        f"<p>Item 7. {ITEMS['7.']}</p><p>First part.</p>{PROSE}{pages}"
+        f"{page_break}<p>Page left blank.</p>{page_break}<p>Item 8. {ITEMS['8.']}</p>{PROSE}"
+    )
+    text, sections = sections_of(page)
+    assert list(sections) == ["1", "7", "8"]
+    assert "First part." in text[sections["7"].start : sections["7"].end]
+
+
+def test_links_listed_after_the_text_are_not_its_headings() -> None:
+    last = ("Directors, Executive Officers and Corporate Governance", "Executive Compensation",
+            "Security Ownership", "Certain Relationships", "Principal Accountant Fees")  # fmt: skip
+    items = [*ITEMS.items(), *((f"{n}.", title) for n, title in enumerate(last, 10))]
+    short = "<p>See the proxy statement.</p>"
+    body = "".join(
+        f"<p><a name=i{n}>Item {number} {title}</a></p>{short if title in last else PROSE}"
+        for n, (number, title) in enumerate(items)
+    )
+    links = "".join(
+        f"<p><a href=#i{n}>Item {number} {title}</a></p>" for n, (number, title) in enumerate(items)
+    )
+    text, sections = sections_of(f"{body}<p>QuickLinks</p>{links}")
+    for number, title in items:
+        heading = f"Item {number} {title}\n"
+        assert sections[number.strip(".")].start == text.index(heading)
+    # A heading may link back to its entry in the contents page and is still a heading.
+    contents = links.replace("<a ", "<a name=c ", 1)
+    headings = body.replace("<a name=i0>", "<a name=i0 href=#c>")
+    text, sections = sections_of(f"{contents}{headings}")
+    assert text[sections["1"].start :].startswith("Item 1. Business\nWords")
+
+
 def test_a_contents_page_may_have_two_columns_and_link_only_its_page_numbers() -> None:
     rows = [
         ("Overview", "a", "Risk Factors", "d"),
@@ -127,6 +163,18 @@ def test_the_statements_are_found_after_the_last_item() -> None:
     assert found.startswith("Report of Independent")
     assert "Consolidated Statements of Cash Flows" in found
     assert sections["15"].end == sections["8"].start
+
+
+def test_the_selected_data_is_not_the_statements() -> None:
+    page = (
+        f"<p>Item 3. Key Information</p>{statements()}<p>Item 4. Information on the Company</p>"
+        f"{PROSE}<p>Item 5. Operating and Financial Review and Prospects</p>{PROSE}"
+        "<p>Item 18. Financial Statements</p><p>See page F-1.</p><p>Item 19. Exhibits</p>"
+        f"<p>None.</p>{statements()}"
+    )
+    text, sections = sections_of(page, "20-F")
+    assert "Cash Flows" in text[sections["3"].start : sections["3"].end]
+    assert sections["18"].start > sections["19"].start
 
 
 def test_the_discussion_may_be_elsewhere_than_its_item() -> None:
