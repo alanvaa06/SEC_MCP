@@ -26,6 +26,7 @@ _PROXIES = {"DEF 14A", "DEFC14A", "DEF 14C"}
 _BEFORE, _AFTER = timedelta(days=45), timedelta(days=240)
 _LEAST_BYTES = 20_000
 """EX-13 of a foreign company is a certificate of a page or two."""
+_PART_BYTES = 150_000
 
 
 def annual_report(filing: OpenFiling) -> str | None:
@@ -37,6 +38,22 @@ def annual_report(filing: OpenFiling) -> str | None:
         if document.type.startswith(kinds) and not 0 < document.size < _LEAST_BYTES
     ]
     return max(reports, key=lambda document: document.size).type if reports else None
+
+
+def canadian_report(filing: OpenFiling) -> str | None:
+    """Say which exhibits hold the parts of a Form 40-F, which itself is a cover for them."""
+    exhibits = [
+        repr(document.type)
+        for document in filing.index.documents
+        if document.type.startswith(("EX-1", "EX-2", "EX-99")) and document.size > _PART_BYTES
+        if not document.type.startswith("EX-10")
+    ]
+    if not filing.index.form.startswith("40-F") or not exhibits:
+        return None
+    return (
+        "The annual information form, the financial statements and the MD&A of a 40-F are often "
+        f"exhibits: read_filing with document={' or '.join(exhibits)}."
+    )
 
 
 async def where_to_read_on(

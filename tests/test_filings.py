@@ -12,7 +12,7 @@ from sec_filings_mcp.edgar.old_tickers import choose_holder
 from sec_filings_mcp.parse.filing_index import Document, FilingIndex
 from sec_filings_mcp.parse.forms import parse_request
 from sec_filings_mcp.sec.search import SearchPage
-from sec_filings_mcp.tools.pointers import annual_report
+from sec_filings_mcp.tools.pointers import annual_report, canadian_report
 from tests.conftest import Call
 from tests.helpers import record, records
 from tests.scenarios import APPLE_2025
@@ -351,12 +351,23 @@ async def test_an_item_left_to_the_proxy_names_it(call: Call) -> None:
 def test_which_exhibit_is_the_annual_report(
     form: str, sizes: dict[str, int], expected: str | None
 ) -> None:
+    assert annual_report(filing_with(form, sizes)) == expected
+
+
+def filing_with(form: str, sizes: dict[str, int]) -> OpenFiling:
+    """Make a filing from the types and sizes of its documents."""
     documents = tuple(
         Document(number, kind, "", f"{kind}.htm", "", size)
         for number, (kind, size) in enumerate(sizes.items(), 1)
     )
     index = FilingIndex("0", form, date(2026, 2, 24), None, None, (), (), documents)
-    assert annual_report(OpenFiling("0", index)) == expected
+    return OpenFiling("0", index)
+
+
+def test_a_canadian_report_names_the_exhibits_with_its_parts() -> None:
+    sizes = {"40-F": 2_119_380, "EX-1": 481_379, "EX-2": 18_941_754, "EX-31.1": 200_000}
+    assert (canadian_report(filing_with("40-F", sizes)) or "").endswith("'EX-1' or 'EX-2'.")
+    assert canadian_report(filing_with("10-K", sizes)) is None
 
 
 async def test_search_amendments_and_words_with_accents(call: Call) -> None:

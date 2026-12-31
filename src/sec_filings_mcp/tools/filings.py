@@ -39,7 +39,13 @@ from sec_filings_mcp.tools.output import (
     paginate,
     table,
 )
-from sec_filings_mcp.tools.pointers import NOTE_NUMBER, SHORT, annual_report, where_to_read_on
+from sec_filings_mcp.tools.pointers import (
+    NOTE_NUMBER,
+    SHORT,
+    annual_report,
+    canadian_report,
+    where_to_read_on,
+)
 from sec_filings_mcp.tools.registry import Toolset, services
 
 toolset = Toolset()
@@ -417,6 +423,8 @@ def _outline_notes(
             f"Items {' and '.join(main)} are in the annual report: read_filing with "
             f"document={report!r}, and with `section` for a part of it."
         )
+    if parts := canadian_report(filing):
+        yield parts
     for name, items, shown in (
         ("parties", index.parties, _PARTIES_SHOWN),
         ("documents", readable, _DOCUMENTS_SHOWN),
@@ -715,7 +723,8 @@ def _choose_section(content: ReadableDocument, wanted: str, filing: OpenFiling) 
         for s in content.sections[:40]
     )
     raise NotFoundError(
-        f"No section {wanted!r} in {filing.index.form} {filing.accession}. It has: {available}."
+        f"No section {wanted!r} in {filing.index.form} {filing.accession}. It has: {available}. "
+        f"{canadian_report(filing) or ''}".rstrip()
     )
 
 
