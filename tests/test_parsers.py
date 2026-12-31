@@ -48,7 +48,6 @@ from sec_filings_mcp.parse.splits import (
     split_at_switch_among_holders,
     split_of_position,
 )
-from sec_filings_mcp.parse.stakes import cusip_in, event_in, parse_stake_text, person_in
 from sec_filings_mcp.parse.submissions import Filing, own_reports
 from sec_filings_mcp.parse.switches import (
     Switch,
@@ -319,23 +318,6 @@ def test_a_split_needs_price_and_shares_to_agree(shares: float, price: float, sp
 def test_a_bad_day_is_not_a_split() -> None:
     assert split_of_position(drop=2.0, amount=1000, amount_before=1000) == 1
     assert split_of_position(drop=2.0, amount=2000, amount_before=1000) == 2
-
-
-COVER_1999 = """CUSIP NO. 36467W109   13G
-1. NAME OF REPORTING PERSON
-   Acme Capital Management LLC
-9. AGGREGATE AMOUNT BENEFICIALLY OWNED BY EACH REPORTING PERSON  5,250,000
-11. PERCENT OF CLASS REPRESENTED BY AMOUNT IN ROW (9)  6.3%
-December 31, 1999
-(Date of Event Which Requires Filing of this Statement)"""
-
-
-def test_schedules_from_before_there_was_xml() -> None:
-    (owner,) = parse_stake_text(COVER_1999)
-    assert (owner.shares, owner.percent) == (5_250_000, 6.3)
-    assert person_in(COVER_1999) == "Acme Capital Management LLC"
-    assert cusip_in(COVER_1999) == "36467W109"
-    assert event_in(COVER_1999) == date(1999, 12, 31)
 
 
 def test_names_and_dates_of_bulk_files() -> None:

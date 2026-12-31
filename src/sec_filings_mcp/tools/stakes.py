@@ -11,7 +11,7 @@ from pydantic import Field
 
 from sec_filings_mcp.errors import NotFoundError
 from sec_filings_mcp.parse.names import plain_name
-from sec_filings_mcp.parse.stakes import Stake
+from sec_filings_mcp.parse.stakes import Owner, Stake
 from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.tools.arguments import (
     CompanyArg,
@@ -27,6 +27,7 @@ toolset = Toolset()
 
 _PURPOSE_CHARS = 300
 _MUST_REPORT = 5.0
+_ENOUGH_IN_COMMON = 2
 
 
 class LargeOwners(Output):
@@ -88,7 +89,7 @@ async def get_large_owners(
     retired = set() if held else retired_cusips(read)
     if view != "history":
         read = last_of_each(read, retired, by_issuer=held)
-    rows = [_stake_row(filing, stake, held=held) for filing, stake in read]
+    rows = [_stake_row(filing, stake, subject.name if held else "") for filing, stake in read]
     return LargeOwners(
         subject=CompanyRef.of(subject),
         stakes=table(tuple(rows[0]), rows) if rows else None,
@@ -103,27 +104,30 @@ async def get_large_owners(
 
 @dataclass
 class _Position:
-    """An owner's stake in one security: its last report, and every name it reported under."""
+    """An owner's stake in one security: its last report, and every name and CUSIP it went by."""
 
     filing: Filing
     stake: Stake
     names: set[frozenset[str]]
-    cusip: str
+    cusips: set[str]
 
     def covers(
         self, stake: Stake, names: set[frozenset[str]], retired: Collection[str], *, by_issuer: bool
     ) -> bool:
         """Tell whether an older report is about this same position."""
-        if self.cusip and stake.cusip and self.cusip != stake.cusip:
+        if self.cusips and stake.cusip and stake.cusip not in self.cusips:
             titles = {_title(self.stake.security), _title(stake.security)} - {""}
             is_known = bool(self.stake.security and stake.security)
             if len(titles) > 1 or not (is_known or stake.cusip in retired):
                 return False
         if by_issuer:
             return self.stake.issuer_cik == stake.issuer_cik
-        # Only the main owner counts: a member that left a group does not speak for the others.
+        # A member that left a group does not speak for the others, so one name in common is not
+        # enough, unless it is that of the main owner.
         same_filer = bool(stake.filer_cik) and self.stake.filer_cik == stake.filer_cik
-        return same_filer or bool(names & self.names)
+        members = {_words(owner.name) for owner in stake.owners if owner.name}
+        same_group = len(members & self.names) >= max(_ENOUGH_IN_COMMON, len(members) / 2)
+        return same_filer or bool(names & self.names) or same_group
 
 
 def retired_cusips(stakes: Iterable[tuple[Filing, Stake]]) -> set[str]:
@@ -156,9 +160,9 @@ def last_of_each(
         )
         if known:
             known.names |= names
-            known.cusip = known.cusip or stake.cusip
+            known.cusips |= {stake.cusip} - {""}
         else:
-            positions.append(_Position(filing, stake, names, stake.cusip))
+            positions.append(_Position(filing, stake, names, {stake.cusip} - {""}))
     positions.sort(key=lambda p: (p.stake.main.percent or 0) if p.stake.main else 0, reverse=True)
     return [(position.filing, position.stake) for position in positions]
 
@@ -168,9 +172,12 @@ def _words(name: str) -> frozenset[str]:
     return frozenset(plain_name(name).split())
 
 
-def _stake_row(filing: Filing, stake: Stake, *, held: bool) -> dict[str, Any]:
-    main = stake.main
-    others = [o.name for o in stake.owners if o is not main and o.name]
+def _stake_row(filing: Filing, stake: Stake, holder: str) -> dict[str, Any]:
+    """Describe a stake by its largest owner, or by the holder that was asked about."""
+    held = bool(holder)
+    own = (o for o in stake.owners if held and _words(o.name) == _words(holder))
+    main = next(own, stake.main)
+    others = [_with_percent(o, main) for o in stake.owners if o is not main and o.name]
     return {
         "issuer": stake.issuer if held else None,
         "issuer_cik": stake.issuer_cik if held else None,
@@ -186,6 +193,12 @@ def _stake_row(filing: Filing, stake: Stake, *, held: bool) -> dict[str, Any]:
         "filed": filing.filed,
         "accession": filing.accession,
     }
+
+
+def _with_percent(owner: Owner, main: Owner | None) -> str:
+    if owner.percent is None or (main and owner.percent == main.percent):
+        return owner.name
+    return f"{owner.name} ({owner.percent:g}%)"
 
 
 def _shorten(text: str) -> str:

@@ -96,6 +96,18 @@ def may_be_split(price: float, price_before: float) -> bool:
     return bool(price and price_before) and price / price_before < 0.8
 
 
+def in_new_shares(before: float, split: float, now: float) -> float:
+    """Return what a position from before a split amounts to after it.
+
+    A reverse split leaves no fractions, and brokers round them up or down: a difference of less
+    than one share is none.
+    """
+    after = before * split
+    if split >= 1:
+        return after
+    return now if abs(now - after) < 1 else float(round(after))
+
+
 def split_name(ratio: float) -> str | None:
     """Write a split the way companies announce it."""
     if ratio == 1:

@@ -1,8 +1,9 @@
 """Data about the whole market, from the SEC's bulk files."""
 
 import asyncio
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Mapping, Sequence
 from datetime import date, timedelta
+from statistics import median
 from typing import Annotated, Any, Literal
 
 from fastmcp import Context
@@ -23,6 +24,7 @@ _USUAL_WINDOW = timedelta(days=60)
 _HALF_MONTH = timedelta(days=14)
 """What a file on fails to deliver covers."""
 _LONGEST_WINDOW = timedelta(days=366)
+_FAR_BELOW = 20
 
 
 class InsiderRanking(Output):
@@ -179,12 +181,29 @@ async def get_fails_to_deliver(
         published_through=newest,
         page=page,
         warnings=[
-            f"By {first} {security} had another CUSIP, {cusip_before}: pass it to see the days "
-            "before the change."
-        ]
-        if cusip_before not in {cusip, None}
-        else [],
+            *_odd_prices(fails),
+            *(
+                [
+                    f"By {first} {security} had another CUSIP, {cusip_before}: pass it to see the "
+                    "days before the change."
+                ]
+                if cusip_before not in {cusip, None}
+                else []
+            ),
+        ],
     )
+
+
+def _odd_prices(fails: Sequence[Fail]) -> list[str]:
+    priced = [(fail.day, fail.price) for fail in fails if fail.price]
+    odd = [
+        f"{day} ({price})"
+        for number, (day, price) in enumerate(priced)
+        if price * _FAR_BELOW < median(near for _, near in priced[max(0, number - 2) : number + 3])
+    ]
+    if not odd:
+        return []
+    return [f"The SEC's file has a wrong price, and so a wrong value, on {', '.join(odd)}."]
 
 
 async def _cusip_or_none(finding: Awaitable[str]) -> str | None:

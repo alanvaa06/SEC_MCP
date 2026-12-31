@@ -17,7 +17,12 @@ from sec_filings_mcp.parse.holdings import (
     Report,
     positions,
 )
-from sec_filings_mcp.parse.splits import may_be_split, split_name, split_of_position
+from sec_filings_mcp.parse.splits import (
+    in_new_shares,
+    may_be_split,
+    split_name,
+    split_of_position,
+)
 from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.parse.switches import Switch, carried_over, same_security
 from sec_filings_mcp.tools.arguments import (
@@ -34,6 +39,10 @@ toolset = Toolset()
 _LIMITS = (
     "13F covers long positions in US-listed shares and options over them: no shorts, cash, bonds "
     "or foreign listings."
+)
+
+_CLOSED = (
+    "A closed position cites the manager's filing for the quarter before, the last one to list it."
 )
 
 _DUE = timedelta(days=46)
@@ -231,7 +240,7 @@ def _portfolio_rows(
         split: float = split_of_position(drops.get(line.cusip, 1), shares, was)
         if key in same:
             split = recoded[key][1] or 1
-        was *= split
+        was = in_new_shares(was, split, shares)
         change, status = shares - was, _status(shares, was)
         price = line.value / line.amount if line.amount else 0
         rows.append(
@@ -410,6 +419,7 @@ async def get_13f_holders(
         page=page,
         warnings=[
             *_holder_warnings(now, then, split or 1),
+            *([_CLOSED] if any(row["status"] == "closed" for row in shown) else []),
             *_code_warnings(codes, replaced, is_split_known=split is not None),
         ],
     )  # fmt: skip
@@ -446,7 +456,7 @@ def _holder_rows(now: Holders, then: Holders | None, split: float) -> list[dict[
     for cik in {**now.held, **(then.held if then else {})}:
         held, was = now.held.get(cik), then.held.get(cik) if then else None
         shares = held.shares if held else 0
-        shares_before = was.shares * split if was else 0
+        shares_before = in_new_shares(was.shares, split, shares) if was else 0
         line: HeldBy | None = held or was
         if line is None:
             continue
@@ -495,9 +505,9 @@ def _holder_warnings(now: Holders, then: Holders | None, split: float) -> list[s
         shares = sum(then.held[cik].shares for cik in silent)
         largest = max((then.held[cik] for cik in silent), key=lambda holder: holder.shares)
         warnings.append(
-            f"{len(silent)} managers that held {shares:,.0f} shares the quarter before are missing "
-            f"because the file has no full report of theirs for this one (late, confidential or "
-            f"made by another manager), so they may still hold them; the largest is "
+            f"Missing: managers that held {shares:,.0f} shares the quarter before, {len(silent)} "
+            "in all. The file has no full report of theirs for this one (late, confidential or "
+            "made by another manager), so they may still hold them. The largest is "
             f"{largest.manager} (CIK {int(largest.cik)}). See get_13f_portfolio for one manager."
         )
     if split != 1:

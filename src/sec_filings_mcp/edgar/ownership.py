@@ -8,6 +8,7 @@ from typing import TypeVar
 
 from sec_filings_mcp.edgar.companies import Companies
 from sec_filings_mcp.edgar.filings import Filings
+from sec_filings_mcp.parse.covers import cusip_in, event_in, parse_covers
 from sec_filings_mcp.parse.forms import edgar_forms, is_form
 from sec_filings_mcp.parse.identifiers import folder_url, index_url
 from sec_filings_mcp.parse.insiders import (
@@ -16,15 +17,7 @@ from sec_filings_mcp.parse.insiders import (
     parse_insider_report,
     parse_sale_notice,
 )
-from sec_filings_mcp.parse.stakes import (
-    Owner,
-    Stake,
-    cusip_in,
-    event_in,
-    parse_stake,
-    parse_stake_text,
-    person_in,
-)
+from sec_filings_mcp.parse.stakes import Owner, Stake, parse_stake
 from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.sec.client import FOREVER, SecClient
 
@@ -91,10 +84,9 @@ class Ownership:
         if filer and subject and filer.cik == subject.cik:
             # Companies file for their executives: the name is only on the cover.
             filer = None
-        name = filer.name if filer else person_in(text)
-        owners = parse_stake_text(text) or (Owner("", None, None),)
-        largest = max(owners, key=lambda o: (o.percent or 0, o.shares or 0))
-        owners = tuple(replace(o, name=name) if o is largest else o for o in owners)
+        owners = parse_covers(text) or (Owner("", None, None),)
+        if filer and not any(owner.name for owner in owners):
+            owners = (replace(owners[0], name=filer.name), *owners[1:])
         return Stake(
             issuer_cik=subject.cik if subject else "",
             issuer=subject.name if subject else "",

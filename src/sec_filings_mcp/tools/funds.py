@@ -13,7 +13,12 @@ from sec_filings_mcp.edgar.funds import Fund
 from sec_filings_mcp.errors import NotFoundError
 from sec_filings_mcp.parse.datasets import month_end
 from sec_filings_mcp.parse.funds import FundHolding, FundReport
-from sec_filings_mcp.parse.splits import may_be_split, split_name, split_of_position
+from sec_filings_mcp.parse.splits import (
+    in_new_shares,
+    may_be_split,
+    split_name,
+    split_of_position,
+)
 from sec_filings_mcp.parse.switches import Switch, carried_over
 from sec_filings_mcp.tools.arguments import AsOfArg, OffsetArg
 from sec_filings_mcp.tools.institutions import Recoded, unknown_ratios
@@ -316,7 +321,7 @@ def _changes(
         split: float = split_of_position(drops.get(line.cusip, 1), amount, amount_before)
         if key in same:
             split = recoded[key][1] or 1
-        amount_before *= split
+        amount_before = in_new_shares(amount_before, split, amount)
         change = amount - amount_before
         if not change:
             continue

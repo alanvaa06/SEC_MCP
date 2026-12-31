@@ -1,5 +1,6 @@
 """How reports of ownership are put together: what repeats, and what replaces what."""
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -98,6 +99,22 @@ def test_a_new_cusip_does_not_leave_the_old_stake_behind() -> None:
     reports = [now, before, gone]
     assert retired_cusips(reports) == {"00A"}
     assert last_of_each(reports, {"00A"}, by_issuer=False) == [now, gone]
+
+
+def test_a_group_is_one_position_whoever_reports_for_it() -> None:
+    """Names of a group change with the filer: `Eric Li` was `Shufu Li`."""
+
+    def group(filed: date, cusip: str, *names: str) -> tuple[Filing, Stake]:
+        filing, stake = _stake("9", "", cusip, filed, "ADS" if filed.year > 2025 else "")
+        members = (Owner(name, 1, 90 - number) for number, name in enumerate(names))
+        return filing, replace(stake, filer_cik=f"{filed.year}", owners=tuple(members))
+
+    now = group(date(2026, 9, 8), "00B", "Eric Li", "Volvo Car Corporation", "PSD Investment")
+    with_old_cusip = group(date(2026, 7, 2), "00A", "Eric Li", "VOLVO CAR CORP", "PSD Investment")
+    before = group(date(2024, 5, 10), "00A", "Shufu Li", "Volvo Car Corp", "PSD Investment")
+    alone = group(date(2022, 5, 10), "00A", "Snita Holding", "Volvo Car Corp")
+    reports = [now, with_old_cusip, before, alone]
+    assert last_of_each(reports, set(), by_issuer=False) == [now, alone]
 
 
 def test_stakes_in_two_classes_of_shares_both_count() -> None:
