@@ -2,7 +2,7 @@
 
 EDGAR's list of tickers forgets a company once it is acquired or delisted. Its full-text search
 still counts the filings that name the symbol, by filer, and for many of them it shows the last
-ticker beside the name.
+ticker beside the name. Most press releases end with it too, as in (NYSE: BSC).
 """
 
 import asyncio
@@ -17,7 +17,11 @@ from sec_filings_mcp.sec.search import SearchPage, SearchQuery, search
 _FILER = re.compile(r"(?P<name>.+?)\s+(?:\((?P<tickers>[^()]*)\)\s+)?\(CIK (?P<cik>\d{10})\)")
 _BANKRUPT = "Q"
 """Added to the ticker of a company in bankruptcy: SIVB became SIVBQ."""
+_EXCHANGES = ("NYSE", "NASDAQ")
 _LEAD = 1.75
+_CLEAR_LEAD = 3
+_ENOUGH_QUOTES = 15
+"""With this many, whoever is not among those that quote a symbol did not have it."""
 _FEWEST_BY_NAME = 5
 _FEWEST_BY_SHARE = 20
 
@@ -30,6 +34,8 @@ class FormerHolder:
     name: str
     is_certain: bool
     """EDGAR shows the ticker beside its name; otherwise its filings are the ones to name it."""
+    before: "FormerHolder | None" = None
+    """Who probably had it earlier: HCP was HCP Inc. before it was HashiCorp."""
 
 
 @dataclass(slots=True)
@@ -45,20 +51,59 @@ class _Filer:
 async def former_holder(client: SecClient, symbol: str) -> FormerHolder | None:
     """Return the company whose ticker this was, or nothing if the filings do not settle it."""
     phrase = f'"{symbol}"'
-    pages = await asyncio.gather(
-        search(client, SearchQuery(f'{phrase} "trading symbol"', forms=("10-K", "10-Q", "8-K"))),
-        search(client, SearchQuery(phrase, forms=("10-K",))),
+    queries = (
+        SearchQuery(f'{phrase} "trading symbol"', forms=("10-K", "10-Q", "8-K")),
+        SearchQuery(phrase, forms=("10-K",)),
+        *(SearchQuery(f'"{exchange} {symbol}"') for exchange in _EXCHANGES),
     )
-    return choose_holder(symbol, pages)
+    pages = await asyncio.gather(*(search(client, query) for query in queries))
+    return choose_holder(symbol, pages[:2], pages[2:])
 
 
-def choose_holder(symbol: str, pages: Iterable[SearchPage]) -> FormerHolder | None:
-    """Read who had a symbol from the counts of filings that name it."""
-    counted = [(page.total, _by_filer(page.filers)) for page in pages]
-    for _, filers in counted:
+def choose_holder(
+    symbol: str, naming: Iterable[SearchPage], quoting: Iterable[SearchPage] = ()
+) -> FormerHolder | None:
+    """Read who had a symbol from the counts of filings that name it, or quote it after the name
+    of an exchange."""
+    counted = [(page.total, _by_filer(page.filers)) for page in naming]
+    quotes = sorted(
+        (filer for page in quoting for filer in _by_filer(page.filers)),
+        key=lambda filer: -filer.filings,
+    )
+    for filers in (*(filers for _, filers in counted), quotes):
         for filer in filers:
             if not filer.tickers.isdisjoint({symbol, symbol + _BANKRUPT}):
-                return FormerHolder(filer.cik, filer.names[0], is_certain=True)
+                before = _by_quotes(symbol, [other for other in quotes if other.cik != filer.cik])
+                return FormerHolder(filer.cik, filer.names[0], is_certain=True, before=before)
+    if quoted := _by_quotes(symbol, quotes):
+        return quoted
+    named = _by_mentions(symbol, counted)
+    if named and quotes and quotes[0].filings >= _ENOUGH_QUOTES:
+        likely = {f.cik for f in quotes if f.filings * _CLEAR_LEAD >= quotes[0].filings}
+        return named if named.cik in likely else None
+    return named
+
+
+def _by_quotes(symbol: str, quotes: list[_Filer]) -> FormerHolder | None:
+    """Choose who quotes it most, unless that is a customer or a rival: NASDAQ: RIMM."""
+    if not quotes:
+        return None
+    most = quotes[0].filings
+    for letters in (symbol, symbol.replace("X", "")):  # TWX was Time Warner.
+        for filer in quotes:
+            if (
+                len(letters) > 1
+                and filer.filings >= max(_FEWEST_BY_NAME, most / _CLEAR_LEAD)
+                and any(_abbreviates(letters, name) for name in filer.names)
+            ):
+                return FormerHolder(filer.cik, filer.names[0], is_certain=False)
+    others = next((f.filings for f in quotes if f.cik != quotes[0].cik), 0)
+    if most >= max(_FEWEST_BY_SHARE, _CLEAR_LEAD * others):
+        return FormerHolder(quotes[0].cik, quotes[0].names[0], is_certain=False)
+    return None
+
+
+def _by_mentions(symbol: str, counted: list[tuple[int, list[_Filer]]]) -> FormerHolder | None:
     # By name first: most filings that name CELG are from Bristol-Myers, which bought Celgene.
     for _, filers in counted:
         first, second = [*filers, None, None][:2]

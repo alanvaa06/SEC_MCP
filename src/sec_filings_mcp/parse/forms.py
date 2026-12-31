@@ -28,8 +28,23 @@ _OTHER_NAMES: dict[str, tuple[str, ...]] = {
     "424B": tuple(f"424B{number}" for number in range(1, 9)),
 }
 _FORM = re.compile(
-    r"(?:\d+-?[A-Z]+|[A-Z]+-?\d+|SCHEDULE|DEF|PRE|N)[0-9A-Z/ -]*|PROXY|[3-5]|144|D|C"
+    r"""
+    (?:
+        (?:(?:SC|SCHEDULE|NT|DEF|PRE)\ )?
+        (?:  # 10-K, 10-12B, DEF 14A, S-1
+            \d{1,3}-?[A-Z][0-9A-Z-]* | \d\d-\d{1,2}[A-Z][0-9A-Z-]* | [A-Z]{1,5}-?\d{1,3}[0-9A-Z-]*
+        )(?:\ POS)?
+        | (?:NT\ )?N-?PORT(?:-[A-Z]+)? | (?:NT\ )?N-[A-Z]+\d? | NSAR-[ABU]T? | C-(?:AR|TR|U|W)
+        | SC\ TO-[A-Z] | POS\ (?:AM[CI]?|EX) | POSASR | ABS-EE | DRS(?:LTR)? | F-[NX]
+        | ARS | CERT | CORRESP | DOS | DSTRBRPT | EFFECT | FWP | NO\ ACT | QUALIF | REGDEX | RW
+        | SD | SUPPL | UPLOAD | 425 | 487 | 497 | 144 | 25 | [3-5] | C | D
+    )(?:/A)?
+    | PROXY(?:\ STATEMENT)?
+    """,
+    re.X,
 )
+"""Only shapes that forms have: any capitals would take in half of `Old National Bancorp 10-K`."""
+_QUARTER = re.compile(r"Q[1-4]", re.I)
 _IDLE = re.compile(r"latest|last|newest|most|recent|form", re.I)
 _WHEN = re.compile(
     r"(?P<year>(?:19|20)\d\d)(?:-(?P<month>0[1-9]|1[0-2])|-?Q(?P<quarter>[1-4]))?", re.I
@@ -53,10 +68,15 @@ class FilingRequest:
 
 
 def parse_request(text: str) -> FilingRequest | None:
-    """Read `AAPL 10-K`, `AAPL 10-K 2023`, `AAPL 10-Q 2026-06` or `Ford proxy 2025`."""
+    """Read `AAPL 10-K`, `AAPL 10-K 2023`, `AAPL 10-Q 2025 Q3` or `Ford proxy 2025`."""
     company, *rest = text.split() or [""]
     words = [company, *(word for word in rest if not _IDLE.fullmatch(word))]
     when = next((found for word in words[1:] if (found := _WHEN.fullmatch(word))), None)
+    quarter = next((word for word in words[1:] if _QUARTER.fullmatch(word)), None)
+    if when and quarter and when[0] == when["year"]:
+        words.remove(quarter)
+        words[words.index(when[0])] = when[0] + quarter
+        when = _WHEN.fullmatch(when[0] + quarter)
     year, months = None, range(1, 13)
     if when:
         words.remove(when[0])
@@ -68,7 +88,7 @@ def parse_request(text: str) -> FilingRequest | None:
     for position in range(1, len(words)):
         form = " ".join(words[position:]).upper()
         if _FORM.fullmatch(form):
-            form = "DEF 14A" if form == "PROXY" else form
+            form = "DEF 14A" if form.startswith("PROXY") else form
             ended = when[0] if when else ""
             return FilingRequest(" ".join(words[:position]), form, ended, year, months)
     return None

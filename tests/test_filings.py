@@ -7,6 +7,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from sec_filings_mcp.edgar.old_tickers import choose_holder
+from sec_filings_mcp.parse.forms import parse_request
 from sec_filings_mcp.sec.search import SearchPage
 from tests.conftest import Call
 from tests.helpers import record, records
@@ -115,6 +116,69 @@ def test_who_had_a_ticker_is_read_from_the_counts(
 ) -> None:
     holder = choose_holder(symbol, [SearchPage(total, True, [], by) for total, by in pages])
     assert (holder.name if holder else None) == expected
+
+
+def _quotes(**filings: int) -> SearchPage:
+    """Return the page of a search for a quoted symbol, with a count for each filer."""
+    by_filer = {
+        f"{name.replace('_', ' ')}  (CIK {cik:010d})": count
+        for cik, (name, count) in enumerate(filings.items(), 1)
+    }
+    return SearchPage(sum(filings.values()), True, [], by_filer)
+
+
+@pytest.mark.parametrize(
+    ("symbol", "quotes", "expected"),
+    [
+        ("BSC", _quotes(BEAR_STEARNS_COMPANIES=68, OmniLit=22), "BEAR STEARNS COMPANIES"),
+        ("GPS", _quotes(GAP_INC=336, BANC_OF_AMERICA_COMMERCIAL_MORTGAGE=47), "GAP INC"),
+        ("TWX", _quotes(BANKRATE_INC=47, TIME_WARNER_INC=22), "TIME WARNER INC"),
+        ("WYE", _quotes(PROGENICS_PHARMACEUTICALS=62, WYETH=58, CITIUS_ONCOLOGY=14), "WYETH"),
+        ("JAVA", _quotes(SUN_MICROSYSTEMS=20, Guidance_Software=15), None),
+    ],
+)
+def test_who_had_a_ticker_quotes_it_with_the_exchange(
+    symbol: str, quotes: SearchPage, expected: str | None
+) -> None:
+    """Those that merely name the symbol lose to those that do so after the exchange."""
+    naming = SearchPage(40, True, [], {"JAMMIN JAVA CORP.  (CIK 0000000099)": 30})
+    holder = choose_holder(symbol, [naming], [quotes])
+    assert (holder.name if holder else None) == expected
+
+
+def test_a_ticker_may_have_had_two_holders() -> None:
+    last = SearchPage(9, True, [], {"HashiCorp, Inc.  (HCP)  (CIK 0001720671)": 9})
+    holder = choose_holder("HCP", [last], [_quotes(HCP_INC=85, First_American=20)])
+    assert holder
+    assert holder.before
+    assert (holder.name, holder.is_certain) == ("HashiCorp, Inc.", True)
+    assert (holder.before.name, holder.before.is_certain) == ("HCP INC", False)
+
+
+@pytest.mark.parametrize(
+    ("text", "company", "form", "ended"),
+    [
+        ("AAPL 10-K", "AAPL", "10-K", ""),
+        ("AAPL latest 10-K", "AAPL", "10-K", ""),
+        ("Palo Alto Networks 10-K", "Palo Alto Networks", "10-K", ""),
+        ("Old National Bancorp 10-K 2024", "Old National Bancorp", "10-K", "2024"),
+        ("The New York Times proxy statement 2026", "The New York Times", "DEF 14A", "2026"),
+        ("JPM 10-Q 2025 Q3", "JPM", "10-Q", "2025Q3"),
+        ("JPM 10-Q Q3 2025", "JPM", "10-Q", "2025Q3"),
+        ("SPY NPORT-P 2025-03", "SPY", "NPORT-P", "2025-03"),
+        ("Motel 6 S-1", "Motel 6", "S-1", ""),
+        ("BRK.B SC 13D/A", "BRK.B", "SC 13D/A", ""),
+    ],
+)
+def test_a_filing_is_asked_for_in_words(text: str, company: str, form: str, ended: str) -> None:
+    request = parse_request(text)
+    assert request
+    assert (request.company, request.form, request.ended) == (company, form, ended)
+
+
+@pytest.mark.parametrize("text", ["AAPL", "Penn National Gaming", "National Presto Industries"])
+def test_a_name_alone_asks_for_no_filing(text: str) -> None:
+    assert parse_request(text) is None
 
 
 async def test_the_namesake_that_reports_is_the_company(call: Call) -> None:

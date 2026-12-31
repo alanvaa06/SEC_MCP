@@ -833,6 +833,22 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2001-01-01&enddt=2026-12-30&q=%22NASDAQ+EQR%22&locationType=any": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2001-01-01&enddt=2026-12-30&q=%22NASDAQ+TWTR%22&locationType=any": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2001-01-01&enddt=2026-12-30&q=%22NYSE+EQR%22&locationType=any": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2001-01-01&enddt=2026-12-30&q=%22NYSE+TWTR%22&locationType=any": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2001-01-01&enddt=2026-12-30&q=%22TWTR%22&forms=10-K&locationType=any": {
    "status": 200,
    "type": "application/json"

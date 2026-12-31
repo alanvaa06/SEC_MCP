@@ -173,10 +173,13 @@ class Companies:
         role = "was the ticker" if holder.is_certain else "seems to have been the ticker"
         if symbol in plain_name(holder.name).split():
             role = "is in the name"  # KODAK is no ticker, but it is clear who is meant.
-        return (
-            company or Company(holder.cik, holder.name),
-            f"{_UNLISTED.format(symbol)}. It {role} of {holder.name}{now}, CIK {int(holder.cik)}.",
+        note = (
+            f"{_UNLISTED.format(symbol)}. It {role} of {holder.name}{now}, CIK {int(holder.cik)}."
         )
+        if holder.before:
+            before = holder.before
+            note += f" Earlier it seems to have been that of {before.name}, CIK {int(before.cik)}."
+        return company or Company(holder.cik, holder.name), note
 
     async def _with_reports(self, companies: Mapping[str, Company]) -> dict[str, Company]:
         """Leave the filers that report as companies do, out of several with the same name."""
@@ -218,7 +221,7 @@ class Companies:
 
     async def _ambiguous(self, query: str) -> str:
         if holder := await self.former_holder(query):
-            return f"{holder[1]} Pass that CIK."
+            return f"{holder[1]} Pass that CIK if it is the one you mean."
         candidates = await self.find(query, limit=8)
         if is_like_a_ticker(query):
             start = no_such_ticker(query)
@@ -395,7 +398,7 @@ def no_such_ticker(symbol: str) -> str:
     """Say what to do about a ticker that nobody has, nor is known to have had."""
     return (
         f"{_UNLISTED.format(symbol)}; one that was acquired, delisted or renamed is found by its "
-        "name."
+        "name. A few banks report to their regulator, not to the SEC."
     )
 
 
