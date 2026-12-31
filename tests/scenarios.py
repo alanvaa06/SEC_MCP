@@ -63,6 +63,7 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         },
     ),
     "search_amendments": ("search_filings", {"query": "café", "forms": ["10-K/A"], "limit": 3}),
+    "item_in_the_proxy": ("read_filing", {"filing": APPLE_2025, "section": "11"}),
     "report_in_an_exhibit": ("read_filing", {"filing": "0000051143-25-000015", "section": "7"}),
     "note_by_number": (
         "read_filing",

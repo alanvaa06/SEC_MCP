@@ -1,14 +1,18 @@
 """Finding, reading and comparing filings, through an MCP client."""
 
+from datetime import date
 from typing import Any
 
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
+from sec_filings_mcp.edgar.filings import OpenFiling
 from sec_filings_mcp.edgar.old_tickers import choose_holder
+from sec_filings_mcp.parse.filing_index import Document, FilingIndex
 from sec_filings_mcp.parse.forms import parse_request
 from sec_filings_mcp.sec.search import SearchPage
+from sec_filings_mcp.tools.pointers import annual_report
 from tests.conftest import Call
 from tests.helpers import record, records
 from tests.scenarios import APPLE_2025
@@ -327,6 +331,32 @@ async def test_company_and_form_stand_for_the_latest_filing(call: Call) -> None:
 
 async def test_an_item_that_only_refers_to_an_exhibit_says_so(call: Call) -> None:
     assert "document='EX-13'" in (await call("report_in_an_exhibit"))["note"]
+
+
+async def test_an_item_left_to_the_proxy_names_it(call: Call) -> None:
+    note = (await call("item_in_the_proxy"))["note"]
+    assert note.endswith("DEF 14A 0001308179-26-000008, filed 2026-01-08.")
+
+
+@pytest.mark.parametrize(
+    ("form", "sizes", "expected"),
+    [
+        ("10-K", {"EX-13": 900_000, "EX-31": 9_000}, "EX-13"),
+        # Abroad EX-13.1 certifies, and the annual report is EX-15.1, as at AstraZeneca.
+        ("20-F", {"EX-13.1": 12_928, "EX-15.1": 1_273_967, "EX-15.2": 4_779}, "EX-15.1"),
+        ("20-F", {"EX-13.1": 4_468, "EX-15.1": 2_304}, None),
+        ("10-K", {"EX-15": 90_000}, None),
+    ],
+)
+def test_which_exhibit_is_the_annual_report(
+    form: str, sizes: dict[str, int], expected: str | None
+) -> None:
+    documents = tuple(
+        Document(number, kind, "", f"{kind}.htm", "", size)
+        for number, (kind, size) in enumerate(sizes.items(), 1)
+    )
+    index = FilingIndex("0", form, date(2026, 2, 24), None, None, (), (), documents)
+    assert annual_report(OpenFiling("0", index)) == expected
 
 
 async def test_search_amendments_and_words_with_accents(call: Call) -> None:

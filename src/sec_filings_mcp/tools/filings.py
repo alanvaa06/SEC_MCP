@@ -39,6 +39,7 @@ from sec_filings_mcp.tools.output import (
     paginate,
     table,
 )
+from sec_filings_mcp.tools.pointers import NOTE_NUMBER, SHORT, annual_report, where_to_read_on
 from sec_filings_mcp.tools.registry import Toolset, services
 
 toolset = Toolset()
@@ -73,12 +74,6 @@ _SECTION_NICKNAMES = {
     "risks": "risk factors",
 }
 _ITEM_NUMBER = re.compile(r"(?:i{1,3}|iv)-\d{1,2}[a-c]?|\d{1,2}[a-k]?|\d\.\d\d|s\d{1,3}")
-_ELSEWHERE = re.compile(
-    r"\bincorporat\w+\b.{0,60}\bby reference|\b(?:see|refer to|set forth|included|contained|found"
-    r"|appears?|presented|captions?|pages?|notes? \d{1,2})\b", re.I
-)  # fmt: skip
-_NOTE_NUMBER = re.compile(r"notes?\s*(?:no\b\.?|#)?\s*(\d{1,2}|[a-z])\b", re.I)
-_POINTER = 1_500
 _FORMS_SHOWN = 10
 _PARTIES_SHOWN = 12
 _DOCUMENTS_SHOWN = 60
@@ -415,12 +410,12 @@ def _outline_notes(
     better = _BETTER_TOOL.get(index.form.removesuffix("/A"))
     if better and not (better == "get_financials" and index.filed < _FIRST_XBRL):
         yield f"{better} returns this form as structured data."
-    main = [section for section in sections if section.id in {"7", "8"}]
-    report = _annual_report(filing)
-    if report and any(section.length < _POINTER for section in main):
+    main = ("5", "18") if index.form.startswith("20-F") else ("7", "8")
+    report = annual_report(filing)
+    if report and any(section.length < SHORT for section in sections if section.id in main):
         yield (
-            f"Items 7 and 8 are in the annual report: read_filing with document={report!r}, and "
-            "section='note 5' for a note to the financial statements."
+            f"Items {' and '.join(main)} are in the annual report: read_filing with "
+            f"document={report!r}, and with `section` for a part of it."
         )
     for name, items, shown in (
         ("parties", index.parties, _PARTIES_SHOWN),
@@ -461,7 +456,8 @@ async def read_filing(
     `name: value` outlines with every field. To find where something is said, search_in_filing is
     cheaper than reading through.
     """
-    filings = services(context).filings
+    tools = services(context)
+    filings = tools.filings
     opened = await filings.open(filing)
     content = await filings.read(opened, await filings.document(opened, document))
     chosen = _choose_section(content, section, opened) if section else None
@@ -477,7 +473,7 @@ async def read_filing(
         offset=start,
         next_offset=end if end < last else None,
         end=last,
-        note=_elsewhere(opened, content, chosen) if chosen else None,
+        note=await where_to_read_on(tools.companies, opened, content, chosen) if chosen else None,
         text=content.text[start:end].strip("\n"),
     )
 
@@ -557,7 +553,8 @@ async def compare_filings(
     Good for risk factors, legal proceedings and MD&A from one year to the next. Compare filings
     of the same form.
     """
-    filings = services(context).filings
+    tools = services(context)
+    filings = tools.filings
     texts: list[str] = []
     sources: list[FilingSource] = []
     title, notes = "whole document", []
@@ -569,7 +566,7 @@ async def compare_filings(
         if section:
             chosen = _same_note(content, latest) or _choose_section(content, section, opened)
             start, end = chosen.start, chosen.end
-            if note := _elsewhere(opened, content, chosen):
+            if note := await where_to_read_on(tools.companies, opened, content, chosen):
                 notes.append(f"{opened.accession}: {note}")
             if latest is None:
                 latest, title = chosen, f"{chosen.id} {chosen.title}"
@@ -601,25 +598,6 @@ async def compare_filings(
         ),
         page=page,
     )
-
-
-def _annual_report(filing: OpenFiling) -> str | None:
-    """Return the exhibit with the annual report to shareholders, if there is one."""
-    return next((d.type for d in filing.index.documents if d.type.startswith("EX-13")), None)
-
-
-def _elsewhere(filing: OpenFiling, content: ReadableDocument, section: Section) -> str | None:
-    """Say where to go on when an Item only refers to text in another place."""
-    text = content.text[section.start : section.end]
-    if len(text) > _POINTER or not _ELSEWHERE.search(text):
-        return None
-    note = "This section is short and seems to refer to text elsewhere."
-    numbers = {f"note {found[1].lower()}" for found in _NOTE_NUMBER.finditer(text)}
-    if named := [repr(s.id) for s in content.notes if s.id.lower() in numbers and s != section]:
-        return f"{note} Read section={' and section='.join(named)}."
-    if content.document == filing.index.primary and (report := _annual_report(filing)):
-        return f"{note} The annual report to shareholders is document={report!r}."
-    return f"{note} Find it with search_in_filing, or among the sections of get_filing."
 
 
 def _item_codes(items: Sequence[str] | None) -> tuple[str, ...]:
@@ -689,7 +667,7 @@ def _choose_note(content: ReadableDocument, number: str, filing: OpenFiling) -> 
     if content.notes:
         listed = ", ".join(f"{n.id} ({_clip(n.title, 40)})" for n in content.notes)
         raise NotFoundError(f"No note {number} in {filing.accession}. It has: {listed}.")
-    report = _annual_report(filing)
+    report = annual_report(filing)
     if report and content.document == filing.index.primary:
         raise NotFoundError(
             f"The notes to the financial statements are in the annual report: document={report!r}."
@@ -702,7 +680,7 @@ def _choose_note(content: ReadableDocument, number: str, filing: OpenFiling) -> 
 
 def _choose_section(content: ReadableDocument, wanted: str, filing: OpenFiling) -> Section:
     """Match a section by id, by number alone, or by words of its title."""
-    if number := _NOTE_NUMBER.match(wanted.strip()):
+    if number := NOTE_NUMBER.match(wanted.strip()):
         return _choose_note(content, number[1].lower(), filing)
     names = vocabulary_of(filing.index.form) or {}
     key = wanted.strip().lower().removeprefix("item").strip(" .")
@@ -733,7 +711,7 @@ def _choose_section(content: ReadableDocument, wanted: str, filing: OpenFiling) 
             options = ", ".join(f"{s.id} ({names.get(s.id) or s.title})" for s in matches[:8])
             raise InvalidInputError(f"Section {wanted!r} could be: {options}. Pass its id.")
     available = ", ".join(
-        f"{s.id} ({shorten(names.get(s.id) or s.title, 50, placeholder=' [...]')})"
+        f"{s.id} ({shorten(s.title or names.get(s.id, ''), 50, placeholder=' [...]')})"
         for s in content.sections[:40]
     )
     raise NotFoundError(
