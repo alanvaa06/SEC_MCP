@@ -1,0 +1,29 @@
+name: Live
+
+# Makes the test calls against the SEC itself, to notice when its services change.
+# Needs a repository secret SEC_USER_AGENT, such as "Jane Doe jane@example.com".
+
+on:
+  schedule:
+    - cron: "23 13 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    env:
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+    steps:
+      - if: ${{ env.SEC_USER_AGENT == '' }}
+        run: echo "::notice::Skipped. Add the secret SEC_USER_AGENT to run these tests."
+      - if: ${{ env.SEC_USER_AGENT != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: ${{ env.SEC_USER_AGENT != '' }}
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - if: ${{ env.SEC_USER_AGENT != '' }}
+        run: uv run --locked pytest -m live -n 4

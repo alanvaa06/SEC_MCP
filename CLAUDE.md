@@ -78,6 +78,7 @@ To add an agent, create `docs/agents/<name>.md` in this format. Keep one file pe
 
 ## References
 `docs/references/` holds project-specific reference docs. Read the relevant one ON DEMAND, never all at once. Wire each as a one-line rule below:
+- **Before touching `sec/`, `edgar/` or a parser**: read the matching section of `docs/references/edgar.md` (how SEC endpoints and forms really behave).
 - _Add rules here as you drop docs into `docs/references/`._
 
 ## Workflow Orchestration
