@@ -289,6 +289,23 @@ async def test_the_limit_survives_a_clock_set_back(tmp_path: Path, pauses: list[
     assert pauses == []
 
 
+def test_a_full_cache_forgets_what_was_used_least(tmp_path: Path) -> None:
+    """Room for a little under four answers: the expired one goes first, then the unused one."""
+    cache = ResponseCache(tmp_path / "cache.sqlite3", 12_000)
+    with time_machine.travel("2026-01-05", tick=False) as clock:
+        for name, ttl in (("expired", 1), ("used", FOREVER), ("unused", FOREVER)):
+            cache.put(name, os.urandom(3_000), ttl)
+            clock.shift(10)
+        assert cache.get("used")
+        for name in ("third", "fourth"):
+            clock.shift(10)
+            cache.put(name, os.urandom(3_000), FOREVER)
+        names = ("expired", "used", "unused", "third", "fourth")
+        kept = [name for name in names if cache.get(name)]
+    cache.close()
+    assert kept == ["used", "third", "fourth"]
+
+
 def test_a_damaged_cache_is_replaced(tmp_path: Path) -> None:
     file = tmp_path / "cache.sqlite3"
     file.write_bytes(b"not a database, " * 100)
