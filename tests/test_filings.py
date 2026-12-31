@@ -35,6 +35,10 @@ async def test_a_listed_company_comes_before_its_namesakes(call: Call) -> None:
     assert record(found["matches"], cik="0000734198")["name"] == "COSTCO CO INC"
 
 
+async def test_a_baseline_filed_later_is_pointed_out(call: Call) -> None:
+    assert "`baseline` is the later filing" in (await call("compared_backwards"))["note"]
+
+
 async def test_a_ticker_nobody_has_today_finds_who_had_it(call: Call) -> None:
     acquired = await call("find_an_old_ticker")
     assert acquired["profile"]["cik"] == "0001418091"

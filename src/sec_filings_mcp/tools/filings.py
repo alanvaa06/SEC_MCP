@@ -535,7 +535,7 @@ async def search_in_filing(
 async def compare_filings(
     baseline: Annotated[
         str,
-        Field(description="The earlier filing, given like `filing`.", min_length=3, max_length=300),
+        Field(description="The earlier filing, given like `filing`.", min_length=1, max_length=300),
     ],
     filing: FilingArg,
     context: Context,
@@ -582,6 +582,8 @@ async def compare_filings(
             f"These texts have {len(texts[0]):,} and {len(texts[1]):,} characters, too many to "
             "compare. Compare them section by section: get_filing lists the sections."
         )
+    if sources[0].filed > sources[1].filed:
+        notes.append("`baseline` is the later filing here: what it added is shown as removed.")
     changes, similarity = await asyncio.to_thread(compare, *texts)
     shown, page = paginate(changes, offset, limit)
     kinds = [change.kind for change in changes]

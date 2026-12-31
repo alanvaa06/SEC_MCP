@@ -13,7 +13,7 @@ from sec_filings_mcp.parse.instance import InstanceFact, parse_instance
 from sec_filings_mcp.parse.metrics import BY_NAME
 from sec_filings_mcp.parse.reports import parse_report
 from sec_filings_mcp.tools.caveats import caveats, is_doubtful_profit, missing, scale_warnings
-from sec_filings_mcp.tools.statements import breakdown_rows
+from sec_filings_mcp.tools.statements import breakdown_rows, choose_axis
 
 REVENUE = "Revenues"
 CASH_FLOW = "NetCashProvidedByUsedInOperatingActivities"
@@ -583,6 +583,14 @@ def test_the_most_exact_of_the_values_of_a_fact_is_kept() -> None:
 def _segment_fact(value: float, *members: tuple[str, str], unit: str = "USD") -> InstanceFact:
     period = Period(date(2025, 12, 31), date(2025, 1, 1))
     return InstanceFact("us-gaap:Revenues", period, value, unit, tuple(sorted(members)))
+
+
+def test_an_axis_of_another_taxonomy_with_a_stray_figure_is_not_chosen() -> None:
+    stray, used = "srt:StatementGeographicalAxis", "ifrs-full:GeographicalAreasAxis"
+    facts = [_segment_fact(1, (stray, "country:BR"))]
+    assert choose_axis(facts, "geography") == stray
+    facts += [_segment_fact(9, (used, "country:GB")), _segment_fact(8, (used, "country:IN"))]
+    assert choose_axis(facts, "geography") == used
 
 
 def test_sales_of_a_segment_with_and_without_those_to_others_are_two_rows() -> None:

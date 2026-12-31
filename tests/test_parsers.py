@@ -211,6 +211,7 @@ def test_each_ceo_gets_their_own_pay() -> None:
         _pay_fact("PeoTotalCompAmt", 0.0, person="open:EricWuMember"),
         _pay_fact("PeoName", "Eric Wu"),
         _pay_fact("TotalShareholderRtnAmt", 19.0),
+        _pay_fact("CoSelectedMeasureName", "Adjusted EBITDA** is"),
     ]
     found = read_pay_versus_performance(facts, summary)
     assert found is not None
@@ -219,6 +220,7 @@ def test_each_ceo_gets_their_own_pay() -> None:
         "Shrisha Radhakrishna": 1_955_693,
         "Carrie Wheeler": 4_909_110,
     }
+    assert found.measure == "Adjusted EBITDA"
 
 
 def test_a_ceo_who_leaves_does_not_split_the_year() -> None:

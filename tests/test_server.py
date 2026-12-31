@@ -98,6 +98,8 @@ async def test_prompts_name_only_tools_that_are_loaded(settings: Settings) -> No
         ("read_filing", {"filing": "0000320193-25-000079", "section": "99"}, "1A"),
         ("get_financials", {"company": "zzxqj nonexistent"}, "find_company"),
         ("get_filing", {"filing": "https://example.com/x"}, "accession number"),
+        ("get_filing", {"filing": "KR"}, "a company and form"),
+        ("get_fund_holdings", {"fund": "BRK-B"}, "get_filing(filing='1067983 10-Q')"),
         (
             "list_filings",
             {"company": "AAPL", "filed_from": "2025-02-01", "filed_to": "2025-01-01"},
@@ -124,6 +126,11 @@ async def test_prompts_name_only_tools_that_are_loaded(settings: Settings) -> No
             "get_breakdown",
             {"filing": APPLE_2025, "axis": "product", "concept": "Assets"},
             "CostOfGoodsAndServicesSold",
+        ),
+        (
+            "get_breakdown",
+            {"filing": APPLE_2025, "axis": "product", "concept": "operating_income"},
+            "It is by us-gaap:StatementBusinessSegmentsAxis",
         ),
         ("get_filing", {"filing": "TSM 10-K"}, "Its annual reports are on form 20-F."),
         ("rank_insider_trades", {"quarter": "2001Q1"}, "get_insider_activity"),

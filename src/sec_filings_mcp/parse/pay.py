@@ -219,7 +219,12 @@ def read_pay_versus_performance(
             for y in years
             if y.ceos
         ]
-    return PayVersusPerformance(measures[-1] if measures else "", tuple(years), misdated)
+    measure = _AFTER_A_NAME.sub("", measures[-1]) if measures else ""
+    return PayVersusPerformance(measure, tuple(years), misdated)
+
+
+_AFTER_A_NAME = re.compile(r"[\s*†‡]*(?:\b(?:is|was))?\s*$")
+"""What is tagged with a measure's name by mistake: Adjusted EBITDA is."""
 
 
 def _fiscal_years(

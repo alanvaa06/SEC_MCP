@@ -59,6 +59,10 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         "compare_filings",
         {"baseline": APPLE_2024, "filing": APPLE_2025, "section": "Note 13", "limit": 3},
     ),
+    "compared_backwards": (
+        "compare_filings",
+        {"baseline": APPLE_2025, "filing": APPLE_2024, "section": "note 13", "limit": 1},
+    ),
     "passages": ("search_in_filing", {"filing": APPLE_2025, "query": "tariffs", "limit": 3}),
     "what_changed": (
         "compare_filings",

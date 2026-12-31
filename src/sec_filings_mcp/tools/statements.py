@@ -1,7 +1,8 @@
 """One filing's figures as its company presents them: statements and breakdowns."""
 
 import re
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Collection, Mapping, Sequence
 from typing import Annotated, Any, NamedTuple
 
 from fastmcp import Context
@@ -241,7 +242,7 @@ async def get_breakdown(
             page=page,
             warnings=joint_notes(opened),
         )
-    name = _choose_axis(split, axis)
+    name = choose_axis(split, axis)
     chosen = _on_axis(split, name)
     if concept:
         wanted = _concept_names(concept)
@@ -250,9 +251,16 @@ async def get_breakdown(
         ]
         if not chosen:
             available = sorted({_short(f.concept) for f in _on_axis(split, name)})
+            others = _axes_of(split, wanted)
+            elsewhere = f" It is by {' and '.join(others)}." if others else ""
             raise NotFoundError(
-                f"{concept!r} is not split by {name}. These are: {', '.join(available[:40])}."
+                f"{concept!r} is not split by {name}.{elsewhere} On this axis there are: "
+                f"{', '.join(available[:40])}."
             )
+    warnings = joint_notes(opened)
+    revenue = _axes_of(split, _concept_names("revenue"))
+    if not concept and revenue and name not in revenue:
+        warnings.append(f"Revenue is not split by {name}, but by {' and '.join(revenue)}.")
     rows, columns = breakdown_rows(chosen, name, labels, facts)
     shown, page = paginate(rows, offset, limit)
     units = {row["unit"] for row in rows}
@@ -263,7 +271,7 @@ async def get_breakdown(
             ("concept", *(["unit"] if units else []), "member", "also_by", *columns), shown
         ),
         page=page,
-        warnings=joint_notes(opened),
+        warnings=warnings,
     )
 
 
@@ -294,17 +302,17 @@ class _RowKey(NamedTuple):
     """Set if it is tagged as the figure of an operating or reportable segment."""
 
 
-def _choose_axis(facts: Sequence[InstanceFact], wanted: str) -> str:
-    available = {axis for fact in facts for axis, _ in fact.dimensions}
+def choose_axis(facts: Sequence[InstanceFact], wanted: str) -> str:
+    """Return the axis that a word such as geography stands for in these facts."""
+    available = Counter(axis for fact in facts for axis, _ in fact.dimensions)
     text = wanted.strip().lower()
     for axis in available:
         if text in {axis.lower(), axis.rpartition(":")[2].lower()}:
             return axis
     for word, names in _AXIS_NAMES.items():
-        if word in text:
-            for name in names:
-                if name in available:
-                    return name
+        # A foreign company may have a stray figure on an axis of the U.S. taxonomy.
+        if word in text and (used := max(names, key=available.__getitem__)) in available:
+            return used
     letters = text.replace(" ", "")
     matches = sorted(axis for axis in available if letters in axis.lower())
     if len(matches) == 1:
@@ -317,6 +325,18 @@ def _choose_axis(facts: Sequence[InstanceFact], wanted: str) -> str:
 
 def _on_axis(facts: Sequence[InstanceFact], axis: str) -> list[InstanceFact]:
     return [fact for fact in facts if any(name == axis for name, _ in fact.dimensions)]
+
+
+def _axes_of(facts: Sequence[InstanceFact], concepts: Collection[str]) -> list[str]:
+    """Return the axes that split any of these concepts the most, at most three."""
+    counts = Counter(
+        axis
+        for fact in facts
+        if fact.concept.lower() in concepts or fact.concept.rpartition(":")[2].lower() in concepts
+        for axis, _ in fact.dimensions
+        if not axis.endswith(_LEVELS)
+    )
+    return [axis for axis, _ in counts.most_common(3)]
 
 
 def _concept_names(wanted: str) -> set[str]:

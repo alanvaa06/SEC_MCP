@@ -35,7 +35,7 @@ FilingArg = Annotated[
         description="Accession number, sec.gov URL, or a company and form for the latest one: "
         "'AAPL 10-K'. Add when its period ended for an earlier one: 'AAPL 10-K 2023', "
         "'AAPL 10-Q 2026-06'.",
-        min_length=3,
+        min_length=1,
         max_length=300,
     ),
 ]

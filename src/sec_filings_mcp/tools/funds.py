@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import date
 from typing import Annotated, Any, Literal
 
@@ -114,7 +114,8 @@ async def get_fund_holdings(
     filings = await found.filings(named, as_of, enough=_ENOUGH)
     newest = await found.newest(named, filings)
     if newest is None:
-        raise NotFoundError(_no_reports(named, as_of))
+        history = await services(context).companies.history(named.cik)
+        raise NotFoundError(_no_reports(named, as_of, {f.form for f in history.filings}))
     filing, report = newest
     before = None
     recoded: Recoded = {}
@@ -170,8 +171,15 @@ async def get_fund_holdings(
     )  # fmt: skip
 
 
-def _no_reports(fund: Fund, as_of: date | None) -> str:
+def _no_reports(fund: Fund, as_of: date | None, forms: Collection[str]) -> str:
     until = f" filed by {as_of}" if as_of else ""
+    if "10-K" in forms:
+        return (
+            f"{fund.name} files a 10-K and 10-Qs, as a company does, and no Form N-PORT{until}. "
+            "So do trusts that hold metal, crypto or futures, and business development companies. "
+            "What it holds is in the financial statements: "
+            f"get_filing(filing='{int(fund.cik)} 10-Q')."
+        )
     return (
         f"{fund.name or fund.series_id} has no Form N-PORT{until}. Funds have filed it since 2019. "
         "Money market funds file N-MFP instead, and earlier portfolios are in N-Q and N-CSR: "
