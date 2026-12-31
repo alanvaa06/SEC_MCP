@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from sec_filings_mcp.parse.facts import CompanyFacts, Period
-from sec_filings_mcp.parse.figures import Financials, Frequency
+from sec_filings_mcp.parse.facts import CompanyFacts, Period, Span
+from sec_filings_mcp.parse.figures import Column, Financials, Frequency
 from sec_filings_mcp.parse.instance import InstanceFact, parse_instance
 from sec_filings_mcp.parse.metrics import BY_NAME
 from sec_filings_mcp.parse.reports import parse_report
@@ -211,6 +211,87 @@ def test_the_last_quarter_of_a_restated_year_is_on_the_basis_of_the_others() -> 
     financials = books.read()
     assert _figures(financials, "revenue", "quarterly")["Q4 FY2022"] == 810
     assert _figures(financials, "revenue", "annual")["FY2022"] == 2_620
+
+
+def _sold_business(books: Books, half_restated: float) -> None:
+    """File reports of a company that sold half of itself in 2025, after two like quarters."""
+    first, half, year = ("2024-01-01", "2024-03-31"), "2024-06-30", "2024-12-31"
+    books.file("10-Q", "2024-05-08", 2024, "Q1", (REVENUE, *first, 100))
+    books.file("10-Q", "2024-08-08", 2024, "Q2", (REVENUE, "2024-01-01", half, 200))
+    books.file("10-K", "2025-02-10", 2024, "FY", (REVENUE, "2024-01-01", year, 400))
+    books.file(
+        "10-Q", "2025-08-08", 2025, "Q2",
+        (REVENUE, "2025-01-01", "2025-06-30", half_restated),
+        (REVENUE, "2024-01-01", half, half_restated),
+    )  # fmt: skip
+    books.file("10-K", "2026-02-10", 2025, "FY", (REVENUE, "2024-01-01", year, 200))
+
+
+def test_a_trailing_year_is_not_put_together_from_two_bases() -> None:
+    """Honeywell restated 2024 without a business that its reports on 2025 still had."""
+    books = Books()
+    _sold_business(books, half_restated=200)
+    financials = books.read()
+    assert financials.figure(BY_NAME["revenue"], TO_JUNE) is None
+    (reason,) = financials.gaps.values()
+    assert "filed 2026-02-10, restated earlier periods" in reason
+    original = books.read(original=True)
+    figure = original.figure(BY_NAME["revenue"], TO_JUNE)
+    assert figure
+    assert figure.value == 400
+
+
+def test_a_slip_in_a_report_between_does_not_restate_a_year() -> None:
+    """Church & Dwight tagged a line of its quarterly reports as the revenue of the year before."""
+    books = Books()
+    first, half, year = ("2024-01-01", "2024-03-31"), "2024-06-30", ("2024-01-01", "2024-12-31")
+    books.file("10-Q", "2024-05-08", 2024, "Q1", (REVENUE, *first, 100))
+    books.file("10-Q", "2024-08-08", 2024, "Q2", (REVENUE, "2024-01-01", half, 200))
+    books.file("10-K", "2025-02-10", 2024, "FY", (REVENUE, *year, 400))
+    books.file(
+        "10-Q", "2025-08-08", 2025, "Q2",
+        (REVENUE, "2025-01-01", "2025-06-30", 210), (REVENUE, "2024-01-01", half, 200),
+        (REVENUE, *year, 17),
+    )  # fmt: skip
+    books.file("10-K", "2026-02-10", 2025, "FY", (REVENUE, *year, 400))
+    figure = books.read().figure(BY_NAME["revenue"], TO_JUNE)
+    assert figure
+    assert figure.value == 410
+
+
+def test_a_trailing_year_restated_as_a_whole_is_computed() -> None:
+    books = Books()
+    _sold_business(books, half_restated=100)
+    financials = books.read()
+    figure = financials.figure(BY_NAME["revenue"], TO_JUNE)
+    assert figure
+    assert figure.value == 200
+
+
+TO_JUNE = Column("TTM", date(2025, 6, 30), date(2024, 7, 1), Span.YEAR, is_trailing=True)
+
+
+@pytest.mark.parametrize(
+    ("first", "later", "last_quarter"),
+    [(4_774_000, 4_963_000, 2_128_000), (4_774_321, 4_774_000, 2_316_679)],
+)
+def test_a_year_repeated_after_its_quarters_were_restated_holds_for_them(
+    first: float, later: float, last_quarter: float
+) -> None:
+    """Tesla restated nine months, and then gave the same year again. Rounding restates nothing."""
+    books = Books()
+    nine, year = ("2024-01-01", "2024-09-30"), ("2024-01-01", "2024-12-31")
+    for quarter, end in enumerate(("2024-03-31", "2024-06-30"), start=1):
+        books.file(
+            "10-Q", f"2024-{quarter * 3 + 1:02}-24", 2024, f"Q{quarter}",
+            ("NetIncomeLoss", "2024-01-01", end, quarter * 1_400_000),
+        )  # fmt: skip
+    books.file("10-Q", "2024-10-24", 2024, "Q3", ("NetIncomeLoss", *nine, first))
+    books.file("10-K", "2025-01-30", 2024, "FY", ("NetIncomeLoss", *year, 7_091_000))
+    books.file("10-Q", "2025-10-23", 2025, "Q3", ("NetIncomeLoss", *nine, later))
+    books.file("10-K", "2026-01-29", 2025, "FY", ("NetIncomeLoss", *year, 7_091_000))
+    found = _figures(books.read(), "net_income", "quarterly")
+    assert found["Q4 FY2024"] == last_quarter
 
 
 def _two_years(books: Books, *of_2023: tuple[str, float, str, float]) -> None:
@@ -591,6 +672,26 @@ def test_a_split_is_known_from_its_ratio_when_no_count_was_restated(
     books.file(*after, (SHARES, "2026-04-01", "2026-06-30", count_after), unit="shares")
     books.file(*after, (SPLIT_RATIO, None, "2026-05-08", tagged), unit="pure")
     assert [found.name for found in books.read().splits] == ([split] if split else [])
+
+
+def test_earnings_per_share_date_a_split_that_no_count_shows() -> None:
+    """Alphabet gave no share count of all its classes between 2015 and 2024."""
+    books = Books()
+    earnings = "EarningsPerShareDiluted"
+    of_2020, of_2021 = ("2020-01-01", "2020-12-31"), ("2021-01-01", "2021-12-31")
+    unit = "USD/shares"
+    books.file("10-K", "2015-02-10", 2014, "FY",
+               (SHARES, "2014-01-01", "2014-12-31", 1000), unit="shares")  # fmt: skip
+    books.file("10-K", "2022-02-02", 2021, "FY",
+               (earnings, *of_2021, 112.2), (earnings, *of_2020, 58.61), unit=unit)  # fmt: skip
+    after = ("10-K", "2023-02-03", 2022, "FY")
+    books.file(*after, (earnings, *of_2021, 5.61), (earnings, *of_2020, 2.93), unit=unit)
+    books.file(*after, (SPLIT_RATIO, None, "2022-07-15", 20), unit="pure")
+    books.file("10-Q", "2024-07-24", 2024, "Q2",
+               (SHARES, "2024-04-01", "2024-06-30", 20_500), unit="shares")  # fmt: skip
+    (split,) = books.read().splits
+    assert split.name == "20-for-1"
+    assert split.first_after == date(2023, 2, 3)
 
 
 def test_amounts_per_share_are_not_added_up_across_a_split() -> None:
