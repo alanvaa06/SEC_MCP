@@ -11,7 +11,7 @@ from sec_filings_mcp.parse.repeats import ReportedTrade, replaced, shared
 from sec_filings_mcp.parse.stakes import Owner, Stake
 from sec_filings_mcp.parse.submissions import Filing
 from sec_filings_mcp.tools.insiders import by_day
-from sec_filings_mcp.tools.stakes import last_of_each, retired_cusips
+from sec_filings_mcp.tools.stakes import last_of_each, retired_cusips, size_changes
 
 JULY = date(2026, 7, 1)
 
@@ -117,6 +117,28 @@ def test_a_group_is_one_position_whoever_reports_for_it() -> None:
     alone = group(date(2022, 5, 10), "00A", "Snita Holding", "Volvo Car Corp")
     reports = [now, with_old_cusip, before, alone]
     assert last_of_each(reports, set(), by_issuer=False) == [now, alone]
+
+
+def test_a_split_shows_in_the_size_of_the_class() -> None:
+    """Carvana split its stock 5 for 1 in May 2026. The owner of its other class has all of it."""
+
+    def stake(shares: float, percent: float) -> Stake:
+        _, stake = _stake("9", "", "00A", JULY)
+        return replace(stake, owners=(Owner("", shares, percent),))
+
+    reports = [
+        (date(2026, 9, 30), stake(79_936_843, 11.1)),
+        (date(2026, 6, 30), stake(63_427_023, 8.9)),
+        (date(2026, 3, 31), stake(10_377_287, 7.25)),
+        (date(2026, 3, 31), stake(7_446_815, 5.2)),
+        (date(2026, 1, 31), stake(677_118, 100)),
+        (date(2025, 6, 30), stake(5_657_525, 4.2)),
+        (date(2025, 6, 30), stake(0, 0)),
+    ]
+    (change,) = size_changes(reports)
+    assert (change.last_before, change.first_after) == (date(2026, 3, 31), date(2026, 6, 30))
+    assert change.after / change.before == pytest.approx(5, abs=0.1)
+    assert size_changes(reports[2:]) == []
 
 
 def test_stakes_in_two_classes_of_shares_both_count() -> None:

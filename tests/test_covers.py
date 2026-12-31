@@ -5,6 +5,7 @@ from datetime import date
 import pytest
 
 from sec_filings_mcp.parse.covers import cusip_in, event_in, parse_covers
+from sec_filings_mcp.parse.stakes import Owner, parse_stake
 
 # 0001104659-24-059901, about Polestar: the filer EDGAR names is Volvo, not the largest owner.
 POLESTAR = """CUSIP No. 731105201
@@ -75,6 +76,12 @@ def test_names(name: str, expected: str) -> None:
         ("BY EACH PERSON......3,610,000", "BY LINE 9 -- 5.4201", (3610000, 5.4201)),
         # What the filer typed there is the percentage, not 14 shares.
         ("BY EACH REPORTING PERSON 14.62%", "BY AMOUNT IN ROW (9) 14.62%", (None, 14.62)),
+        # 0000017283-01-000357: neither the row nor the rule is a number of shares.
+        (
+            "BY EACH REPORTING PERSON\nno longer reportable under Rule 13D-G\n\n NONE",
+            "BY AMOUNT IN ROW 9\n 0.0%",
+            (0, 0),
+        ),
         # A footnote's mark sticks to the number once the text has lost its styles.
         (
             "BY EACH REPORTING PERSON 393,188,8511",
@@ -117,6 +124,19 @@ def test_a_schedule_without_cover_pages_answers_in_item_4() -> None:
 (c) Number of shares as to which such person has: sole power to vote"""
     (owner,) = parse_covers(text)
     assert (owner.name, owner.shares, owner.percent) == ("", 123_501_432, 5.999)
+
+
+def test_a_cover_left_empty_is_answered_in_item_4() -> None:
+    """As in 0002063571-26-000001, about GameStop."""
+    stake = parse_stake(b"""<edgarSubmission xmlns="http://www.sec.gov/edgar/schedule13g"><formData>
+    <coverPageHeaderReportingPersonDetails><reportingPersonName/><classPercent/>
+    </coverPageHeaderReportingPersonDetails><items>
+    <item2><filingPersonName>Ali Ehad Turker</filingPersonName></item2>
+    <item4><amountBeneficiallyOwned>269,777</amountBeneficiallyOwned>
+    <classPercent>0.09%</classPercent><numberOfSharesPersonHas>
+    <solePowerOrDirectToVote>269,777</solePowerOrDirectToVote></numberOfSharesPersonHas>
+    </item4></items></formData></edgarSubmission>""")
+    assert stake.owners == (Owner("Ali Ehad Turker", 269_777, 0.09, 269_777),)
 
 
 def test_the_first_page() -> None:

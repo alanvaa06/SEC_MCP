@@ -51,7 +51,8 @@ _LEADERS = re.compile(r"\.{3,}|_{3,}")
 _NEXT_ROW = re.compile(r"(?:^|[\s|(])\d{1,2}[\s|.):]*$")
 _SHARES = re.compile(
     # Digits after a last group of three are the mark of a footnote.
-    r"(?<![\w.,/$])(?:(?P<grouped>\d{1,3}(?:,\d{3})+)(?:\d{1,2})?|(?P<plain>\d+))(?:\.\d+)?"
+    r"(?<![\w.,/$])(?:(?P<grouped>\d{1,3}(?:,\d{3})+)(?:\d{1,2})?|(?P<plain>\d+)(?![A-Za-z]\b))"
+    r"(?:\.\d+)?"
     r"(?![\d,%/]|\.\d|\)|\s*%)"
 )
 _NONE = re.compile(r"\bnone\b|\bnil\b|\bzero\b|-0-", re.I)
@@ -128,7 +129,7 @@ def _name(written: str) -> str:
     for line in re.split(r"[\n|]", _NUMBERS_OF_PERSONS.sub("\n", written)):
         if _ROW_NUMBER.match(line):
             continue
-        name = _SHORT_NAME.sub("", _TAX_NUMBER.sub("", line)).strip(" \t:;*#_-/")
+        name = _SHORT_NAME.sub("", _TAX_NUMBER.sub("", line)).strip(" \t:;*#_-–/")
         name = name.lstrip(".)( ").rstrip("( ")
         if len(name) > 1 and any(letter.isalpha() for letter in name):
             return " ".join(name.split())

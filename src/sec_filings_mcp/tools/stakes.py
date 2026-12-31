@@ -4,6 +4,7 @@ import re
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
+from statistics import median
 from typing import Annotated, Any, Literal
 
 from fastmcp import Context
@@ -28,6 +29,9 @@ toolset = Toolset()
 _PURPOSE_CHARS = 300
 _MUST_REPORT = 5.0
 _ENOUGH_IN_COMMON = 2
+_LEAST_PRECISE, _WHOLE_CLASS = 1.0, 90.0
+"""Percentages come rounded; and who has a whole class has another one than the rest."""
+_OTHER_SIZE = 1.9
 
 
 class LargeOwners(Output):
@@ -98,8 +102,21 @@ async def get_large_owners(
         }
         or None,
         filings=page,
-        warnings=[*_stake_warnings(read, view, page, retired), *_nothing_found(rows, view)],
+        warnings=[
+            *_stake_warnings(read, view, page, retired),
+            *_nothing_found(rows, view),
+        ],
     )
+
+
+@dataclass(frozen=True, slots=True)
+class SizeChange:
+    """A class of shares that came to count many more shares, or fewer, between two reports."""
+
+    last_before: date
+    before: float
+    first_after: date
+    after: float
 
 
 @dataclass
@@ -209,10 +226,25 @@ def _stake_warnings(
     read: Sequence[tuple[Filing, Stake]], view: str, page: Page, retired: Collection[str]
 ) -> list[str]:
     warnings = []
+    changes = size_changes((stake.event or filing.filed, stake) for filing, stake in read)
+    if changes and view != "stakes_held":
+        sizes = "; ".join(
+            f"{_millions(c.before)} on {c.last_before} and {_millions(c.after)} on {c.first_after}"
+            for c in changes
+        )
+        warnings.append(
+            f"The class had about {sizes}, as after a split or merger: `shares` from before and "
+            "after do not compare, `percent` does."
+        )
     if old := sorted({stake.cusip for _, stake in read} & set(retired)):
         warnings.append(
             f"No recent report is about {', '.join(old)}: those shares were split, exchanged or "
             "merged since, and their numbers do not compare with the others."
+        )
+    if view == "owners" and (repeated := _repeated_owners(read)):
+        warnings.append(
+            f"Listed under several CUSIPs: {'; '.join(repeated)}. Those may be different classes, "
+            "or the older row is the same stake from before a split, exchange or merger."
         )
     if view == "owners" and any(
         s.main and s.main.percent is not None and s.main.percent < _MUST_REPORT for _, s in read
@@ -228,6 +260,52 @@ def _stake_warnings(
     if page.next_offset:
         warnings.append("Older filings were not read: an owner that last reported then is missing.")
     return warnings
+
+
+def size_changes(stakes: Iterable[tuple[date, Stake]]) -> list[SizeChange]:
+    """Find when a class of shares doubled or halved, from the shares and percentages reported.
+
+    Shares are counted as of the day of each report, so a split makes them incomparable.
+    """
+    sizes: dict[str, list[tuple[date, float]]] = {}
+    for day, stake in stakes:
+        main = stake.main
+        if main and main.shares and main.percent and _LEAST_PRECISE < main.percent < _WHOLE_CLASS:
+            size = main.shares / main.percent * 100
+            sizes.setdefault(stake.cusip, []).append((day, size))
+    changes = []
+    for known in sizes.values():
+        known.sort()
+        start = 0
+        for i in range(1, len(known)):
+            # Some count shares they could convert, so no size is taken from one report alone.
+            before = median(size for _, size in known[max(start, i - 3) : i])
+            after = median(size for _, size in known[i : i + 3])
+            if all(
+                max(size / before, before / size) > _OTHER_SIZE for size in (after, known[i][1])
+            ):
+                changes.append(SizeChange(*known[i - 1], *known[i]))
+                start = i
+    return changes
+
+
+def _millions(shares: float) -> str:
+    return f"{float(f'{shares / 1e6:.3g}'):,g} million shares"
+
+
+def _repeated_owners(read: Iterable[tuple[Filing, Stake]]) -> list[str]:
+    """Name those listed for several CUSIPs, unless each is known to be another class."""
+    seen: dict[frozenset[str], list[Stake]] = {}
+    for _, stake in read:
+        if stake.main and stake.main.name and stake.cusip:
+            seen.setdefault(_words(stake.main.name), []).append(stake)
+    return [
+        stakes[0].main.name
+        for stakes in seen.values()
+        if stakes[0].main
+        and len({stake.cusip for stake in stakes}) > 1
+        and not all(stake.security for stake in stakes)
+    ]
 
 
 def _nothing_found(rows: Sequence[object], view: str) -> list[str]:

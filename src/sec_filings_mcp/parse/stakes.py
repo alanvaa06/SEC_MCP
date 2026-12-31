@@ -44,6 +44,13 @@ class Stake:
 def parse_stake(body: bytes) -> Stake:
     """Read the XML of a Schedule 13D or 13G, in use since December 2024."""
     root = parse_xml(body)
+    owners = tuple(
+        _owner(node)
+        for node in root.iter()
+        if isinstance(node.tag, str) and local_name(node) in _PERSON
+    )
+    if not any(owner.shares or owner.percent for owner in owners):
+        owners = _in_item_4(root) or owners
     return Stake(
         issuer_cik=(_first(root, "issuerCIK") or _first(root, "issuerCik")).zfill(10),
         issuer=_first(root, "issuerName"),
@@ -53,11 +60,7 @@ def parse_stake(body: bytes) -> Stake:
             _first(root, "dateOfEvent") or _first(root, "eventDateRequiresFilingThisStatement")
         ),
         filer_cik=_first(root, "cik").zfill(10),
-        owners=tuple(
-            _owner(node)
-            for node in root.iter()
-            if isinstance(node.tag, str) and local_name(node) in _PERSON
-        ),
+        owners=owners,
         purpose=_first(root, "transactionPurpose"),
     )
 
@@ -72,6 +75,23 @@ def _owner(node: etree._Element) -> Owner:
         percent=number(_first(node, "percentOfClass") or _first(node, "classPercent")),
         sole_voting=number(_first(node, "soleVotingPower")),
         shared_voting=number(_first(node, "sharedVotingPower")),
+    )
+
+
+def _in_item_4(root: etree._Element) -> tuple[Owner, ...]:
+    """Read the stake where a filer left the cover page empty."""
+    item = next(root.iter("{*}item4"), None)
+    shares = number(_first(item, "amountBeneficiallyOwned")) if item is not None else None
+    if item is None or shares is None:
+        return ()
+    return (
+        Owner(
+            name=_first(root, "filingPersonName") or _first(root, "reportingPersonName"),
+            shares=shares,
+            percent=number(_first(item, "classPercent").rstrip("% ")),
+            sole_voting=number(_first(item, "solePowerOrDirectToVote")),
+            shared_voting=number(_first(item, "sharedPowerOrDirectToVote")),
+        ),
     )
 
 
