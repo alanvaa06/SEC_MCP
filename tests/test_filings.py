@@ -305,7 +305,7 @@ async def test_notes_in_the_annual_report_are_looked_for_there(client: Client[An
 async def test_a_note_is_compared_with_the_one_of_the_same_title(call: Call) -> None:
     result = await call("note_compared")
     assert result["section"] == "note 13 Segment Information and Geographic Data"
-    assert result["characters"] == [13_084, 13_662]
+    assert result["characters"] == [3_270, 4_038]  # Without the report of the auditor after it.
 
 
 async def test_passages_can_be_opened_at_their_offset(call: Call) -> None:

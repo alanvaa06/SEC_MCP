@@ -1,7 +1,7 @@
 """Finding the notes to the financial statements, which carry a number and no Item."""
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 
 from sec_filings_mcp.parse.sections import Section
@@ -20,15 +20,31 @@ _FIRST_TITLE = re.compile(
     r"accounting polic|basis of pres|nature of|organi[sz]ation|description of (?:the )?business",
     re.I,
 )
-_CONTINUED = re.compile(r"\bcontinued\b|\(cont", re.I)
+_CONTINUED = re.compile(r"\bcontinued\b|\(cont|\bcont['’]d\b", re.I)
 _TITLE_END = re.compile(r"(?<=[a-z)]{2})[.:](?=\s|$)|\s+\|?\s*\d{1,3}$|\s*\|")
-_SENTENCE = re.compile(r"(?:to|of|in|for|and|or|above|below|herein|is|are|provides?)\b|\W", re.I)
+_NO_TITLE = re.compile(
+    r"(?:to|of|in|for|and|or|above|below|herein|is|are|provides?)\b|\W|\d|$"
+    # The parts of Item 15 are numbered too.
+    r"|(?:consolidated\s+)?financial\s+statements?(?:$|\s+(?:and\s+)?schedules?\b)"
+    r"|exhibits?\b|reports?\s+on\s+form\b", re.I
+)  # fmt: skip
+_YEAR = re.compile(r"^(?:19|20)\d\d\s+(?=[A-Z][a-z])")
 _MONTH = re.compile(
     r"(?:jan|febr)uary|march|april|may|june|july|august|(?:sept|nov|dec)ember|october", re.I
 )
+_AFTER_NOTES = re.compile(
+    r"\W*(?:reports?\s+of\s+(?:the\s+)?(?:independent|management)\b"
+    r"|independent\s+(?:registered\s+)?(?:public\s+)?(?:auditor|accountant)\S*\s+report\b"
+    r"|management\S*\s+(?:annual\s+)?(?:report|responsibility)\b"
+    r"|schedule\s+[IV]+\b|exhibit\s+index\b|index\s+to\s+exhibits\b|glossary\b"
+    r"|power\s+of\s+attorney\b|signatures?\W*$)", re.I
+)  # fmt: skip
+_WITHOUT_NOTES = {"1", "1A", "1B", "1C", "2", "3", "4", "4A", "5", "6"}
+"""Items of an annual report whose lists, and page numbers, are no notes to its statements."""
 _LONG_TITLE = 160
 _SHORT_LINE = 90
 _FEWEST = 3
+_OTHER_SET = 3.5
 _NEAR = 60
 """Lines from the heading of all the notes to the first one, after which some have a page head."""
 
@@ -53,7 +69,19 @@ def find_notes(document: TextDocument, sections: Sequence[Section]) -> tuple[Sec
         for index, line in enumerate(document.lines)
         if _BEGINNING.match(line.text) and not line.links and "|" not in line.text
     ]
-    labelled, unlabelled = (_candidates(document.lines, is_labelled=way) for way in (True, False))
+    before_statements = (
+        [section for section in sections if section.id in _WITHOUT_NOTES]
+        if any(section.id == "8" for section in sections)
+        else []
+    )
+    labelled, unlabelled = (
+        [
+            candidate
+            for candidate in _candidates(document.lines, is_labelled=way)
+            if not any(s.start <= offsets[candidate.line] < s.end for s in before_statements)
+        ]
+        for way in (True, False)
+    )
     best: tuple[float, tuple[Section, ...]] = (0, ())
     for found, is_labelled in (
         (labelled, True),
@@ -81,7 +109,12 @@ def find_notes(document: TextDocument, sections: Sequence[Section]) -> tuple[Sec
         total = sum(candidate.score for candidate in chain)
         if total > best[0]:
             last = offsets[chain[-1].line]
-            stop = min((section.start for section in sections if section.start > last), default=end)
+            stops = [
+                *(section.start for section in sections),
+                *(offsets[c.line] for c in found if (c.number, c.title) == (1, chain[0].title)),
+                *_what_follows(document.lines, chain[-1].line, offsets),
+            ]
+            stop = min((offset for offset in stops if offset > last), default=end)
             best = total, _spans(chain, offsets, stop)
     return best[1]
 
@@ -90,17 +123,11 @@ def _candidates(lines: Sequence[Line], *, is_labelled: bool) -> list[_Candidate]
     found = []
     for index, line in enumerate(lines):
         match = _HEADING.match(line.text.strip())
-        if match is None or bool(match["label"]) is not is_labelled:
-            continue
-        if _CONTINUED.search(line.text) or line.links:
+        if match is None or bool(match["label"]) is not is_labelled or line.links:
             continue
         token = match["number"]
-        title = match["title"].strip(" |")
-        if not title:
-            title = next((n.text.strip() for n in lines[index + 1 : index + 4] if n.text), "")
-        elif cut := _TITLE_END.search(title):
-            title = title[: cut.start()]
-        if not title or title[0].islower() or title[0].isdigit() or _SENTENCE.match(title):
+        title = _title(match["title"], lines[index + 1 : index + 4])
+        if not _is_title(title, is_labelled=is_labelled) or _CONTINUED.search(line.text):
             continue
         mark = "" if is_labelled else _mark(line.text.strip(), match)
         is_heading = is_labelled or line.bold or title.isupper() or _is_capitalized(title)
@@ -125,11 +152,46 @@ def _candidates(lines: Sequence[Line], *, is_labelled: bool) -> list[_Candidate]
         number = int(token) if token.isdigit() else ord(token.upper()) - ord("A") + 1
         if score > 0 and number:
             found.append(_Candidate(index, number, token, title[:_LONG_TITLE], mark, score))
-    # The head or foot of a page follows its number, page after page.
-    numbers: dict[tuple[str, str], set[int]] = {}
+    return _without_page_heads(found)
+
+
+def _title(after_number: str, next_lines: Sequence[Line]) -> str:
+    title = after_number.strip(" |")
+    if not title:
+        return next((line.text.strip() for line in next_lines if line.text), "")
+    cut = _TITLE_END.search(title)
+    return title[: cut.start()] if cut else title
+
+
+def _is_title(title: str, *, is_labelled: bool) -> bool:
+    words = _YEAR.sub("", title) if is_labelled else title
+    return not (words[:1].islower() or _NO_TITLE.match(words) or _CONTINUED.search(title))
+
+
+def _without_page_heads(found: Sequence[_Candidate]) -> list[_Candidate]:
+    """Leave out the head or foot of a page, which follows its number page after page.
+
+    The statements of a parent and its units may each have a note of the same title, but not with
+    ever higher numbers.
+    """
+    numbers: dict[tuple[str, str], list[int]] = {}
     for candidate in found:
-        numbers.setdefault((candidate.title, candidate.mark), set()).add(candidate.number)
-    return [c for c in found if len(numbers[c.title, c.mark]) < _FEWEST]
+        numbers.setdefault((candidate.title, candidate.mark), []).append(candidate.number)
+    heads = {
+        key
+        for key, on in numbers.items()
+        if any(a < b < c for a, b, c in zip(on, on[1:], on[2:], strict=False))
+    }
+    return [candidate for candidate in found if (candidate.title, candidate.mark) not in heads]
+
+
+def _what_follows(lines: Sequence[Line], last: int, offsets: Sequence[int]) -> Iterator[int]:
+    """Find where the notes give way to the auditor's report, a schedule or the signatures."""
+    for index in range(last + 1, len(lines)):
+        text = lines[index].text.strip()
+        if _AFTER_NOTES.match(text) and _is_short(text) and "|" not in text:
+            yield offsets[index]
+            return
 
 
 def _mark(text: str, match: re.Match[str]) -> str:
@@ -150,16 +212,27 @@ def _is_short(line: str) -> bool:
 def _best_chain(
     found: Sequence[_Candidate], first: Collection[int], offsets: Sequence[int]
 ) -> list[_Candidate]:
-    """Pick the headings numbered one after the other that best share out the text."""
+    """Pick the headings numbered one after the other that best share out the text.
+
+    A prospectus holds the statements of a year and those of the quarters after it, each with its
+    notes, so a step over the start of another set costs more than the longest note gains.
+    """
     scores: list[float] = []
     before: list[int | None] = []
+    latest: dict[str, int] = {}
+    set_starts: dict[str, int] = {}
     for index, candidate in enumerate(found):
+        mark, number = candidate.mark, candidate.number
+        if index in first and latest.get(mark, 1) > 1:  # Not a heading repeated on every page.
+            set_starts[mark] = index
+        latest[mark] = number
         best, previous = (candidate.score if index in first else 0.0), None
         for earlier in range(index):
-            gap = candidate.number - found[earlier].number
-            if scores[earlier] and gap in (1, 2) and candidate.mark == found[earlier].mark:
+            gap = number - found[earlier].number
+            if scores[earlier] and gap in (1, 2) and mark == found[earlier].mark:
                 room = offsets[candidate.line] - offsets[found[earlier].line]
                 gain = scores[earlier] + candidate.score + _room(room) - 3 * (gap - 1)
+                gain -= _OTHER_SET * (earlier < set_starts.get(mark, 0))
                 if gain > best:
                     best, previous = gain, earlier
         scores.append(best)
