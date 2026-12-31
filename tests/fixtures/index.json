@@ -37,7 +37,15 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/AdjustmentForAmortization/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/AdjustmentForAmortization/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/AmortizationOfIntangibleAssets/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -50,6 +58,10 @@
    "type": "application/json"
   },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/Assets/USD/CY2026Q3I.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -117,7 +129,15 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/Depreciation/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/Depreciation/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/DepreciationAmortizationAndAccretionNet/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -125,7 +145,15 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/DepreciationAndAmortization/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/DepreciationAndAmortization/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/DepreciationDepletionAndAmortization/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -149,7 +177,15 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ExplorationExpense/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/ExplorationExpense/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/GeneralAndAdministrativeExpense/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -193,11 +229,23 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/IncomeLossAttributableToParent/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/IncomeLossAttributableToParent/USD/CY2025.json": {
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -206,6 +254,10 @@
    "type": "application/json"
   },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/IncomeLossFromContinuingOperationsPerDilutedShare/USD-per-shares/CY2024Q4.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/IncomeLossIncludingPortionAttributableToNoncontrollingInterest/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -225,7 +277,15 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/MarketingAndAdvertisingExpense/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/MarketingAndAdvertisingExpense/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/MarketingExpense/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -325,7 +385,15 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/OtherDepreciationAndAmortization/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/OtherDepreciationAndAmortization/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/PolicyholderBenefitsAndClaimsIncurredNet/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -401,7 +469,15 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/ResearchAndDevelopmentExpenseSoftwareExcludingAcquiredInProcessCost/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -481,11 +557,23 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/SellingAndMarketingExpense/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/SellingAndMarketingExpense/USD/CY2025.json": {
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/SellingExpense/USD/CY2024.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/api/xbrl/frames/us-gaap/SellingExpense/USD/CY2025.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/api/xbrl/frames/us-gaap/SellingGeneralAndAdministrativeExpense/USD/CY2024.json": {
    "status": 200,
    "type": "application/json"
   },
@@ -745,6 +833,14 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2001-01-01&enddt=2026-12-30&q=tariffs&ciks=0000320193&locationType=any&sort=desc": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2026-01-01&enddt=2026-06-30&q=%22going+concern%22&forms=10-K%2C10-K405&sics=3711&locationType=any-3711": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://efts.sec.gov/LATEST/search-index?dateRange=custom&startdt=2026-01-01&enddt=2026-06-30&q=%22substantial+doubt%22+tariffs&forms=10-K%2C10-K405&locationType=any": {
    "status": 200,
    "type": "application/json"
@@ -941,6 +1037,34 @@
    "status": 200,
    "type": "text/xml"
   },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526464189/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526464211/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526464214/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526464218/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526464219/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526465884/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1067983/000119312526505717/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
   "https://www.sec.gov/Archives/edgar/data/1174610/000207169126025355/primary_doc.xml": {
    "status": 200,
    "type": "text/xml"
@@ -1110,6 +1234,10 @@
    "type": "text/xml"
   },
   "https://www.sec.gov/Archives/edgar/data/1350694/000135069426000004/primary_doc.xml": {
+   "status": 200,
+   "type": "text/xml"
+  },
+  "https://www.sec.gov/Archives/edgar/data/1579982/000094040025014992/primary_doc.xml": {
    "status": 200,
    "type": "text/xml"
   },
@@ -1486,6 +1614,50 @@
    "type": "application/xml; charset=utf-8"
   },
   "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=S000042977&type=NPORT-P&count=10&output=atom": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=S000042977&type=NPORT-P&count=10&output=atom&dateb=20251231": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&SIC=3571&type=10-K&start=0&count=100&output=atom": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&SIC=3571&type=10-K&start=100&count=100&output=atom": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&SIC=3571&type=10-K&start=200&count=100&output=atom": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&SIC=3571&type=10-K&start=300&count=100&output=atom": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&SIC=3571&type=10-K&start=400&count=100&output=atom": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&SIC=3571&type=10-K&start=500&count=100&output=atom": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&SIC=3571&type=10-K&start=600&count=100&output=atom": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&SIC=3571&type=10-K&start=700&count=100&output=atom": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&SIC=3571&type=10-K&start=800&count=100&output=atom": {
+   "status": 200,
+   "type": "application/xml; charset=utf-8"
+  },
+  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&SIC=3571&type=10-K&start=900&count=100&output=atom": {
    "status": 200,
    "type": "application/xml; charset=utf-8"
   },

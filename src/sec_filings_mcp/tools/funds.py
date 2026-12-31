@@ -377,8 +377,8 @@ def _warnings(report: FundReport, matched: Sequence[Mapping[str, Any]] | None) -
         value = sum(row["value"] for row in matched)
         weight = sum(row["weight"] for row in matched)
         warnings.append(
-            f"The {len(matched)} holdings that match add up to {value:,} dollars, {weight:.2f}% "
-            "of net assets."
+            f"The holdings that match ({len(matched)}) add up to {value:,} dollars, "
+            f"{weight:.2f}% of net assets."
         )
     notional = sum(holding.notional or 0 for holding in report.holdings) / (report.net_assets or 1)
     unknown = sum(1 for holding in report.holdings if holding.notional is None)

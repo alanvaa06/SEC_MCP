@@ -37,6 +37,20 @@ async def test_a_listed_company_comes_before_its_namesakes(call: Call) -> None:
     assert record(found["matches"], cik="0000734198")["name"] == "COSTCO CO INC"
 
 
+async def test_search_in_one_company_newest_first(call: Call) -> None:
+    rows = records((await call("search_one_company"))["results"])
+    assert {row["cik"] for row in rows} == {"0000320193"}
+    assert [row["form"] for row in rows] == ["10-K", "10-Q"]
+
+
+async def test_search_in_an_industry(call: Call) -> None:
+    result = await call("search_an_industry")
+    assert result["page"]["total"] == 10
+    assert record(result["results"], form="10-K", cik="0001425287")["company"].startswith(
+        "Workhorse"
+    )
+
+
 async def test_a_baseline_filed_later_is_pointed_out(call: Call) -> None:
     assert "`baseline` is the later filing" in (await call("compared_backwards"))["note"]
 

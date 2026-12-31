@@ -160,7 +160,7 @@ async def get_insider_activity(
             *_not_structured(shown, len(reports)),
             *repeats,
             *_trades_elsewhere(reports, subject),
-            *([] if show == "holdings" else _at_one_price(reports)),
+            *(_other_grants(rows) if show == "holdings" else _at_one_price(reports)),
             *_odd_prices(
                 (f"{report.issuer_cik} {line.security}", filing.accession, line.date, line.price)
                 for filing, report in reports
@@ -295,6 +295,15 @@ def _merged(parts: Sequence[Position]) -> Position:
         price=value / shares if shares else 0,
         owned_after=left[0] if len(left) == 1 else None,
     )
+
+
+def _other_grants(holdings: Table) -> list[str]:
+    if "derivative" not in holdings.columns:
+        return []
+    return [
+        "Stock units and options are counted grant by grant, and a report lists only the grants it "
+        "is about: an insider may hold others, also where the row says 0."
+    ]
 
 
 def _holdings(reports: Reports, subject_cik: str) -> Table:

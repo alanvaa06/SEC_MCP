@@ -274,6 +274,30 @@ async def test_a_screen_computes_fourth_quarters(call: Call) -> None:
     assert any("`computed`" in warning for warning in result["warnings"])
 
 
+async def test_figures_as_first_reported(call: Call) -> None:
+    result = await call("as_first_reported")
+    periods = records(result["periods"])
+    assert [row["filed"][:4] for row in periods] == ["2025", "2024", "2023", "2022", "2021", "2020"]
+    assert record(result["values"], metric="eps_diluted")["FY2020"] == 3.28
+
+
+async def test_only_what_was_restated(call: Call) -> None:
+    """The four-for-one split of August 2020."""
+    result = await call("restated")
+    values = [(row["period"], row["version"], row["value"]) for row in records(result["values"])]
+    assert values == [
+        ("Q3 FY2020", 2, 0.65), ("Q3 FY2020", 1, 2.58),
+        ("Q2 FY2020", 2, 0.64), ("Q2 FY2020", 1, 2.55),
+    ]  # fmt: skip
+
+
+async def test_an_industry_is_ranked_apart(call: Call) -> None:
+    """NVIDIA is in the recorded tables too, under another code."""
+    (apple,) = records((await call("industry_screen"))["companies"])
+    assert (apple["cik"], apple["industry"]) == ("0000320193", "Electronic Computers")
+    assert apple["gross_margin"] == 0.4621
+
+
 async def test_peers_have_quarters_reported_only_since_the_start_of_the_year(call: Call) -> None:
     """The cash flow of a quarter: 111,482 in fiscal 2025 less 81,754 by June, for Apple."""
     result = await call("peers")

@@ -45,6 +45,21 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         "search_filings",
         {"items": ["4.02"], "filed_from": "2026-06-01", "filed_to": "2026-06-30", "limit": 5},
     ),
+    "search_one_company": (
+        "search_filings",
+        {"company": "AAPL", "query": "tariffs", "order": "newest", "limit": 2},
+    ),
+    "search_an_industry": (
+        "search_filings",
+        {
+            "sic": "3711",
+            "forms": ["10-K"],
+            "query": '"going concern"',
+            "filed_from": "2026-01-01",
+            "filed_to": "2026-06-30",
+            "limit": 2,
+        },
+    ),
     "search_amendments": ("search_filings", {"query": "café", "forms": ["10-K/A"], "limit": 3}),
     "report_in_an_exhibit": ("read_filing", {"filing": "0000051143-25-000015", "section": "7"}),
     "note_by_number": (
@@ -100,6 +115,27 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "untagged_report": (
         "get_financials",
         {"company": "2007855", "metrics": ["revenue"], "periods": 2, "as_of": "2026-06-30"},
+    ),
+    "as_first_reported": (
+        "get_financials",
+        {
+            "company": "AAPL",
+            "basis": "original",
+            "metrics": ["revenue", "eps_diluted"],
+            "periods": 6,
+            "as_of": "2025-12-31",
+        },
+    ),
+    "restated": (
+        "get_concept_history",
+        {
+            "company": "AAPL",
+            "concept": "us-gaap:EarningsPerShareDiluted",
+            "span": "quarter",
+            "restated_only": True,
+            "as_of": "2025-12-31",
+            "limit": 4,
+        },
     ),
     "concepts_by_words": ("get_concept_history", {"company": "AAPL", "concept": "inventory"}),
     "concept": (
@@ -187,6 +223,10 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
             "filters": [{"metric": "gross_margin", "min": 0.6}],
         },
     ),
+    "industry_screen": (
+        "screen_companies",
+        {"metrics": ["revenue", "gross_margin"], "period": "2024", "sic": "3571", "limit": 3},
+    ),
     "peers": (
         "screen_companies",
         {
@@ -221,7 +261,21 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
             "filed_to": "2026-12-15",
         },
     ),
+    "insider_holdings": (
+        "get_insider_activity",
+        {
+            "company": "AAPL",
+            "show": "holdings",
+            "filed_from": "2026-08-01",
+            "filed_to": "2026-12-15",
+        },
+    ),
     "large_owners": ("get_large_owners", {"company": "GME"}),
+    "stake_history": ("get_large_owners", {"company": "GME", "view": "history", "limit": 5}),
+    "stakes_held": (
+        "get_large_owners",
+        {"company": "1067983", "view": "stakes_held", "filed_from": "2026-11-01"},
+    ),
     "berkshire": ("get_13f_portfolio", {"manager": "1067983", "quarter": "2026Q3", "limit": 10}),
     "manager_by_name": (
         "get_13f_portfolio",
@@ -236,8 +290,18 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         {"manager": "1067983", "quarter": "2022Q3", "limit": 2},
     ),
     "apple_holders": ("get_13f_holders", {"security": "AAPL", "quarter": "2026Q3", "limit": 5}),
+    "apple_sellers": (
+        "get_13f_holders",
+        {"security": "AAPL", "quarter": "2026Q3", "sort_by": "sold", "limit": 5},
+    ),
+    "apple_puts": (
+        "get_13f_holders",
+        {"security": "AAPL", "quarter": "2026Q3", "option": "Put", "limit": 5},
+    ),
     "exxon_holders": ("get_13f_holders", {"security": "XOM", "quarter": "2026Q3", "limit": 5}),
     "fund": ("get_fund_holdings", {"fund": "ARKK", "limit": 10}),
+    "holding_of_a_fund": ("get_fund_holdings", {"fund": "ARKK", "contains": "tesla"}),
+    "fund_a_year_ago": ("get_fund_holdings", {"fund": "ARKK", "as_of": "2025-12-31", "limit": 2}),
     "fund_changes": ("get_fund_holdings", {"fund": "ARKK", "view": "changes", "limit": 10}),
     "leveraged_fund": ("get_fund_holdings", {"fund": "TQQQ", "limit": 5}),
     "pay": ("get_executive_pay", {"company": "AAPL"}),

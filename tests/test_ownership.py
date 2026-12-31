@@ -47,6 +47,21 @@ async def test_all_transactions_include_awards_and_taxes(call: Call) -> None:
     assert len(actions) > 2
 
 
+async def test_holdings_are_the_newest_of_each_kind(call: Call) -> None:
+    result = await call("insider_holdings")
+    direct, by_spouse = (
+        row for row in records(result["rows"]) if row["insider"] == "LEVINSON ARTHUR D"
+    )
+    assert (direct["shares"], by_spouse["shares"], by_spouse["held"]) == (
+        3559576,
+        56000,
+        "By Spouse",
+    )
+    grants = record(result["rows"], insider="Borders Ben", derivative=True)
+    assert (grants["shares"], grants["accounts"]) == (4413, 4)
+    assert any("may hold others" in warning for warning in result["warnings"])
+
+
 async def test_planned_sales_point_out_a_mistyped_value(call: Call) -> None:
     """The notice says that 218,078 shares are worth $3,329,584: about 15 dollars each."""
     result = await call("planned_sales")
@@ -63,6 +78,20 @@ async def test_each_large_owner_appears_once(call: Call) -> None:
     (cohen,) = [row for row in owners if "Cohen" in row["owner"] or "RC Ventures" in row["owner"]]
     assert (cohen["shares"], cohen["percent"], cohen["form"]) == (42_492_652, 8.4, "13D/A")
     assert result["purposes"][cohen["accession"]]
+
+
+async def test_a_stake_through_time(call: Call) -> None:
+    rows = records((await call("stake_history"))["stakes"])
+    assert {row["owner"] for row in rows} == {"Cohen Ryan"}
+    assert [row["filed"] for row in rows] == sorted((row["filed"] for row in rows), reverse=True)
+    assert (rows[0]["shares"], rows[0]["percent"]) == (42_492_652, 8.4)
+
+
+async def test_stakes_that_a_company_holds(call: Call) -> None:
+    result = await call("stakes_held")
+    delta = record(result["stakes"], issuer="DELTA AIR LINES, INC.")
+    assert (delta["shares"], delta["percent"], delta["event"]) == (64_450_000, 9.8, "2026-09-30")
+    assert delta["with"].startswith("Warren E. Buffett")
 
 
 async def test_portfolio(call: Call) -> None:
@@ -101,6 +130,18 @@ async def test_holders_of_a_security(call: Call) -> None:
     assert first["accession"] == "0002012383-26-003985"
 
 
+async def test_holders_who_sold_the_most(call: Call) -> None:
+    changes = [row["change"] for row in records((await call("apple_sellers"))["holders"])]
+    assert changes == sorted(changes)
+    assert changes[0] == -6_902_857
+
+
+async def test_options_are_counted_apart_from_shares(call: Call) -> None:
+    shares = record((await call("apple_sellers"))["holders"], cik="0000886982")
+    puts = record((await call("apple_puts"))["holders"], cik="0000886982")
+    assert (shares["shares"], puts["shares"]) == (104_841_248, 11_271_700)
+
+
 async def test_a_new_cusip_does_not_make_holders_new(call: Call) -> None:
     """Exxon moved from New Jersey to Texas in July 2026, and got another CUSIP."""
     result = await call("exxon_holders")
@@ -120,6 +161,18 @@ async def test_fund(call: Call) -> None:
     assert abs(tesla["value"] / result["net_assets"] * 100 - tesla["weight"]) < 0.01
     months = records(result["flows"])
     assert all(abs(m["sales"] + m["reinvested"] - m["redemptions"] - m["net"]) <= 1 for m in months)
+
+
+async def test_one_holding_of_a_fund(call: Call) -> None:
+    result = await call("holding_of_a_fund")
+    (tesla,) = records(result["holdings"])
+    assert (tesla["ticker"], tesla["weight"]) == ("TSLA", 11.284)
+    assert "returns" not in result
+
+
+async def test_a_fund_as_it_was_known(call: Call) -> None:
+    report = (await call("fund_a_year_ago"))["report"]
+    assert (report["filed"], report["as_of"]) == ("2025-12-29", "2025-10-31")
 
 
 async def test_fund_changes(call: Call) -> None:
