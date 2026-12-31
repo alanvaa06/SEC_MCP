@@ -16,6 +16,11 @@ _CURLY_QUOTES = str.maketrans("“”„", '"""')
 _ALIKE = {mark: f"[{marks}]" for marks in ("'’‘`´", "\\-–—‑−") for mark in marks if mark != "\\"}
 """Marks that readers do not tell apart, and filers use as they come."""
 _WHOLE_WORD = 3
+_SAME_PARAGRAPH = 0.5
+"""Share of words in common above which a paragraph is a rewording of another."""
+_PART = 0.8
+"""Share of its words that another has when a paragraph is a part split from it."""
+_FEWEST_WORDS = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,21 +143,63 @@ def _key(line: str) -> str:
 
 def _pair_up(gone: list[str], added: list[str]) -> list[Change]:
     """Match each new paragraph with the removed one it rewords, if there is one."""
-    left = dict(enumerate(gone))
-    words = {index: set(_WORD.findall(line.lower())) for index, line in left.items()}
-    changes = []
-    for line in added:
-        mine = set(_WORD.findall(line.lower()))
-        best, score = None, 0.5
+    old_words, new_words = _bags(gone), _bags(added)
+    left = dict.fromkeys(range(len(gone)))
+    olds: list[list[int]] = []
+    news = [[index] for index in range(len(added))]
+    for mine in new_words:
+        best, score = None, _SAME_PARAGRAPH
         for index in left:
-            both = len(mine & words[index]) / max(1, len(mine | words[index]))
-            if both > score:
+            if (both := _overlap(mine, old_words[index])) > score:
                 best, score = index, both
-        if best is None:
-            changes.append(Change("added", "", line))
-        else:
-            changes.append(Change("reworded", left.pop(best), line))
-    return changes + [Change("removed", line, "") for line in left.values()]
+        if best is not None:
+            del left[best]
+        olds.append([] if best is None else [best])
+    olds += [[index] for index in left]
+    news += [[] for _ in left]
+    _join_parts(olds, news, old_words, new_words)
+    _join_parts(news, olds, new_words, old_words)
+    changes = []
+    for old, new in zip(olds, news, strict=True):
+        before = " ".join(gone[index] for index in sorted(old))
+        after = " ".join(added[index] for index in sorted(new))
+        if _key(before) != _key(after):
+            kind = "reworded" if old and new else "removed" if old else "added"
+            changes.append(Change(kind, before, after))
+    return changes
+
+
+def _join_parts(
+    wholes: list[list[int]],
+    parts: list[list[int]],
+    whole_words: Sequence[frozenset[str]],
+    part_words: Sequence[frozenset[str]],
+) -> None:
+    """Put the paragraphs that another was split into together with it, in the lists given."""
+    for lone in [i for i, whole in enumerate(wholes) if not whole and len(parts[i]) == 1]:
+        mine = part_words[parts[lone][0]]
+        if len(mine) < _FEWEST_WORDS:
+            continue
+        for index, whole in enumerate(wholes):
+            if not whole or index == lone:
+                continue
+            words = whole_words[whole[0]]
+            if len(mine & words) < _PART * len(mine):
+                continue
+            now = frozenset().union(*(part_words[part] for part in parts[index]))
+            if _overlap(now | mine, words) > _overlap(now, words):
+                parts[index] += parts[lone]
+                parts[lone] = []
+                break
+
+
+def _bags(lines: Sequence[str]) -> list[frozenset[str]]:
+    return [frozenset(_WORD.findall(line.lower())) for line in lines]
+
+
+def _overlap(one: frozenset[str], other: frozenset[str]) -> float:
+    """Return the share of the words of two texts that both have."""
+    return len(one & other) / max(1, len(one | other))
 
 
 def _inline_diff(before: str, after: str) -> str:

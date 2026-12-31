@@ -317,7 +317,7 @@ async def test_passages_can_be_opened_at_their_offset(call: Call) -> None:
 
 async def test_compare_filings(call: Call) -> None:
     result = await call("what_changed")
-    assert result["summary"] == {"added": 7, "removed": 16, "reworded": 53}
+    assert result["summary"] == {"added": 6, "removed": 15, "reworded": 53}
     assert result["similarity"] == 0.921
     assert {row["kind"] for row in records(result["changes"])} >= {"added"}
     assert result["baseline"]["filed"] < result["filing"]["filed"]

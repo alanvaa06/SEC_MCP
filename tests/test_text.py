@@ -163,6 +163,28 @@ def test_a_moved_paragraph_is_not_a_change() -> None:
     assert compare(before, after) == ([], 1.0)
 
 
+SPLIT = (
+    "Our supply chain depends on a few foundries in Asia, and any interruption there would delay "
+    "shipments to customers for months.",
+    "Customers may also cancel or postpone their orders without notice, which could leave us with "
+    "excess inventory that we must write down.",
+)
+
+
+@pytest.mark.parametrize(
+    "texts", [(" ".join(SPLIT), "\n".join(SPLIT)), ("\n".join(SPLIT), " ".join(SPLIT))]
+)
+def test_a_paragraph_split_in_two_or_joined_is_not_a_change(texts: tuple[str, str]) -> None:
+    assert compare(*texts) == ([], 1.0)
+
+
+def test_a_paragraph_both_split_and_reworded_is_one_change() -> None:
+    after = "\n".join(SPLIT).replace("a few foundries", "two foundries")
+    (change,), _ = compare(" ".join(SPLIT), after)
+    assert change.kind == "reworded"
+    assert "depends on [-a few-] {+two+} foundries" in change.text
+
+
 def test_forms_people_ask_for_become_edgar_forms() -> None:
     assert edgar_forms(["13D", "13f", "s-1"]) == (
         "SCHEDULE 13D", "SC 13D", "13F-HR", "13F-NT", "S-1",
