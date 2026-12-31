@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 496" role="img" aria-labelledby="title desc">
+<title id="title">SEC filings MCP</title>
+<desc id="desc">Net sales of 416,161 million dollars, highlighted in Apple's fiscal 2025 income statement and traced to its XBRL concept, its accession number and its filing date.</desc>
+<style>
+  :root { --bg: #E9F0EC; --ink: #10201B; --soft: #4A5F57; --paper: #FFFFFF; --edge: #BFD0C7;
+    --mark: #FFE14D; --mark-ink: #10201B; --pen: #1F4FD8; --tag: #1F4FD8; --tag-ink: #FFFFFF; --tag-soft: #C9D7FF; }
+  text { font-family: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", sans-serif; fill: var(--ink); }
+  .soft { fill: var(--soft); }
+  .page text { font-family: "Times New Roman", Times, "Liberation Serif", serif; }
+  .num { text-anchor: end; }
+  .hit { fill: var(--mark-ink); font-weight: 700; }
+  .tag text { fill: var(--tag-ink); }
+  .tag .key { fill: var(--tag-soft); }
+</style>
+<rect width="1200" height="496" rx="16" fill="var(--bg)"/>
+<text x="56" y="164" font-size="76" font-weight="700" letter-spacing="-2.5">SEC filings</text>
+<text x="56" y="244" font-size="76" font-weight="700" letter-spacing="-2.5">MCP</text>
+<text x="56" y="312" font-size="23">Ask about any company that files with the SEC.</text>
+<text x="56" y="346" font-size="23">Get the figure and the filing it came from.</text>
+<text class="soft" x="56" y="410" font-size="20">20 tools, 64 metrics, live from EDGAR, no API key</text>
+<g class="page"><rect x="572" y="40" width="580" height="272" rx="4" fill="var(--paper)" stroke="var(--edge)"/>
+<text x="862" y="78" font-size="20" font-weight="700" text-anchor="middle">CONSOLIDATED STATEMENTS OF OPERATIONS</text>
+<text class="soft" x="862" y="102" font-size="18" text-anchor="middle">Apple Inc., Form 10-K, in millions of dollars</text>
+<text class="num" x="896" y="140" font-size="20" font-weight="700">2025</text>
+<text class="num" x="1012" y="140" font-size="20" font-weight="700">2024</text>
+<text class="num" x="1128" y="140" font-size="20" font-weight="700">2023</text>
+<path d="M596 150H1128" stroke="var(--ink)"/>
+<rect x="813" y="158" width="91" height="30" fill="var(--mark)"/>
+<text x="596" y="180" font-size="22">Net sales</text>
+<text class="num hit" x="896" y="180" font-size="22">416,161</text>
+<text class="num" x="1012" y="180" font-size="22">391,035</text>
+<text class="num" x="1128" y="180" font-size="22">383,285</text>
+<text x="596" y="216" font-size="22">Gross margin</text>
+<text class="num" x="896" y="216" font-size="22">195,201</text>
+<text class="num" x="1012" y="216" font-size="22">180,683</text>
+<text class="num" x="1128" y="216" font-size="22">169,148</text>
+<text x="596" y="252" font-size="22">Operating income</text>
+<text class="num" x="896" y="252" font-size="22">133,050</text>
+<text class="num" x="1012" y="252" font-size="22">123,216</text>
+<text class="num" x="1128" y="252" font-size="22">114,301</text>
+<text x="596" y="288" font-size="22">Net income</text>
+<text class="num" x="896" y="288" font-size="22">112,010</text>
+<text class="num" x="1012" y="288" font-size="22">93,736</text>
+<text class="num" x="1128" y="288" font-size="22">96,995</text>
+</g>
+<path d="M813 173H784V328" fill="none" stroke="var(--pen)" stroke-width="2.5"/>
+<g class="tag"><rect x="572" y="328" width="580" height="128" rx="4" fill="var(--tag)"/>
+<text class="key" x="596" y="354" font-size="16">XBRL concept</text><text x="596" y="379" font-size="20">RevenueFromContractWithCustomerExcludingAssessedTax</text>
+<text class="key" x="596" y="414" font-size="16">Accession number</text><text x="596" y="439" font-size="20">0000320193-25-000079</text>
+<text class="key" x="862" y="414" font-size="16">Period end</text><text x="862" y="439" font-size="20">2025-09-27</text>
+<text class="key" x="1012" y="414" font-size="16">Filed</text><text x="1012" y="439" font-size="20">2025-10-31</text>
+</g></svg>

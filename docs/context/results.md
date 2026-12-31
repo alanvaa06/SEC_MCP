@@ -10,3 +10,4 @@ Review notes for completed work. 1-4 lines per entry, list format, readable.
 - 2026-12-31: figures of companies that changed their CIK are continuous (Exxon Mobil, Alphabet, Six Flags, Pinnacle). Compared over 295 of them and 120 others before and after: 17 more answer, none fewer.
 - 2026-12-31: every document parser runs in linear time. Over 500 real filings the answers stayed the same and took a fifth of the CPU time.
 - 2026-12-31: known limits. Notes of a few 20-F (SAP, Santander, Novo Nordisk) are not split; 13D/A without a cover page give no percentages; a handful of proxies have a pay table that stays unread, and the answer says so; some totals of small filers are missing rather than guessed.
+- 2026-12-31: README redone with a light and a dark banner (`docs/assets/`), questions matched to tools, a diagram and a coverage table. Banner figures are those of `test_annual_figures_of_apple`; rendered with GitHub's Markdown API.
