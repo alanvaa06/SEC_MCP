@@ -86,10 +86,17 @@ class ExecutivePay:
         )
         forms = {filing.form for filing in annual}
         if forms & _FOREIGN_FORMS and not forms & set(_FORMS):
+            what = f"{company.name} is a foreign private issuer and files no proxy statement."
+            if "20-F" in forms:
+                return (
+                    f"{what} Its annual report covers pay, usually of all executives together: "
+                    f"search_in_filing with filing='{company.cik} 20-F' and query "
+                    "'aggregate compensation paid to directors and executive officers'."
+                )
             return (
-                f"{company.name} is a foreign private issuer and files no proxy statement. Item "
-                f"6.B of its annual report covers pay: read_filing with filing='{company.cik} "
-                "20-F' and section '6.B'."
+                f"{what} Its circular for the shareholders' meeting has the pay table: find it "
+                f"with search_filings, company='{company.cik}', forms=['6-K'] and query "
+                "'\"summary compensation table\"'."
             )
         if as_of < _FIRST_TOTALS:
             return (

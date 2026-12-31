@@ -16,6 +16,7 @@ from sec_filings_mcp.parse.identifiers import (
     parse_filing_ref,
     submission_url,
 )
+from sec_filings_mcp.parse.notes import find_notes
 from sec_filings_mcp.parse.sections import Section, find_sections
 from sec_filings_mcp.parse.submission import SubmittedDocument, split_submission
 from sec_filings_mcp.parse.submissions import own_reports
@@ -67,6 +68,8 @@ class ReadableDocument:
     text: str
     sections: tuple[Section, ...]
     content: TextDocument
+    notes: tuple[Section, ...] = ()
+    """The notes to the financial statements, which lie inside a section."""
 
 
 class Filings:
@@ -190,9 +193,11 @@ class Filings:
 def _read(body: bytes, document: Document, form: str) -> ReadableDocument:
     if is_xml_form(body):
         content, sections = render_xml(body)
+        notes: tuple[Section, ...] = ()
     else:
         content = render(body)
         sections = find_sections(content, form if document.sequence == 1 else document.type)
+        notes = find_notes(content, sections)
     if document.size == 0:
         document = replace(document, size=len(body))
-    return ReadableDocument(document, content.text, tuple(sections), content)
+    return ReadableDocument(document, content.text, tuple(sections), content, notes)

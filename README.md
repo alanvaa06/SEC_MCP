@@ -54,8 +54,8 @@ Then ask, for example:
 | **filings** | | |
 | `list_filings` | One filer's filings since the 1990s, by form, date or 8-K Item | submissions |
 | `search_filings` | Filings of any company that contain some words, since 2001 | full-text search |
-| `get_filing` | A filing's parties, documents and sections, with their size | filing index |
-| `read_filing` | The text of a document or section, by pages | filing |
+| `get_filing` | A filing's parties, documents, sections and notes to the financial statements, with their size | filing index |
+| `read_filing` | The text of a document, a section or a numbered note, by pages | filing |
 | `search_in_filing` | Passages about something, with their section and offset | filing |
 | `compare_filings` | Paragraphs added, removed and reworded between two filings | filings |
 | **financials** | | |

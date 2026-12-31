@@ -1,5 +1,11 @@
 """Finding, reading and comparing filings, through an MCP client."""
 
+from typing import Any
+
+import pytest
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
+
 from tests.conftest import Call
 from tests.helpers import record, records
 from tests.scenarios import APPLE_2025
@@ -63,8 +69,11 @@ async def test_search_filings(call: Call) -> None:
 
 async def test_annual_report_has_every_item(call: Call) -> None:
     result = await call("filing")
-    sections = records(result["sections"])
-    assert [row["section"] for row in sections] == [
+    sections = [row["section"] for row in records(result["sections"])]
+    notes = [name for name in sections if name.startswith("note ")]
+    assert notes == [f"note {number}" for number in range(1, 14)]
+    assert sections.index("note 1") == sections.index("8") + 1
+    assert [name for name in sections if name not in notes] == [
         "front", "1", "1A", "1B", "1C", "2", "3", "4", "5", "6", "7", "7A", "8", "9", "9A", "9B",
         "9C", "10", "11", "12", "13", "14", "15", "16",
     ]  # fmt: skip
@@ -76,7 +85,7 @@ async def test_annual_report_has_every_item(call: Call) -> None:
 
 async def test_quarterly_report_names_items_by_part(call: Call) -> None:
     sections = records((await call("quarterly_report"))["sections"])
-    names = [row["section"] for row in sections]
+    names = [row["section"] for row in sections if not row["section"].startswith("note ")]
     assert names[:5] == ["front", "I-1", "I-2", "I-3", "I-4"]
     assert "II-1A" in names
 
@@ -102,6 +111,30 @@ async def test_read_filing_goes_on_where_it_stopped(call: Call) -> None:
     skipped = page["next_offset"] - page["offset"] - len(page["text"])
     assert skipped == 1  # The line break between the two pages.
     assert page["end"] - page["offset"] == 67_652
+
+
+async def test_a_note_to_the_financial_statements_is_read_by_number_or_title(call: Call) -> None:
+    by_number = await call("note_by_number")
+    assert by_number["section"] == "note 7 Income Taxes"
+    assert by_number["text"].startswith("Note 7 – Income Taxes\n")
+    assert await call("note_by_title") == by_number
+
+
+async def test_a_note_that_does_not_exist_names_those_that_do(client: Client[Any]) -> None:
+    with pytest.raises(ToolError, match=r"note 13 \(Segment Information and Geographic Data\)"):
+        await client.call_tool("read_filing", {"filing": APPLE_2025, "section": "note 40"})
+
+
+async def test_notes_in_the_annual_report_are_looked_for_there(client: Client[Any]) -> None:
+    ibm = "0000051143-25-000015"
+    with pytest.raises(ToolError, match="document='EX-13'"):
+        await client.call_tool("read_filing", {"filing": ibm, "section": "note G"})
+
+
+async def test_a_note_is_compared_with_the_one_of_the_same_title(call: Call) -> None:
+    result = await call("note_compared")
+    assert result["section"] == "note 13 Segment Information and Geographic Data"
+    assert result["characters"] == [13_084, 13_662]
 
 
 async def test_passages_can_be_opened_at_their_offset(call: Call) -> None:

@@ -74,9 +74,10 @@ _SECTION_NICKNAMES = {
 }
 _ITEM_NUMBER = re.compile(r"(?:i{1,3}|iv)-\d{1,2}[a-c]?|\d{1,2}[a-k]?|\d\.\d\d|s\d{1,3}")
 _ELSEWHERE = re.compile(
-    r"incorporated\b.{0,60}\bby reference|\b(?:see|refer to|set forth|included|contained|found"
-    r"|appears?|presented|captions?|pages?)\b", re.I
+    r"\bincorporat\w+\b.{0,60}\bby reference|\b(?:see|refer to|set forth|included|contained|found"
+    r"|appears?|presented|captions?|pages?|notes? \d{1,2})\b", re.I
 )  # fmt: skip
+_NOTE_NUMBER = re.compile(r"notes?\s*(?:no\b\.?|#)?\s*(\d{1,2}|[a-z])\b", re.I)
 _POINTER = 1_500
 _FORMS_SHOWN = 10
 _PARTIES_SHOWN = 12
@@ -132,8 +133,8 @@ class FilingOutline(Output):
     documents: Table
     sections: Table | None = Field(
         None,
-        description="Sections of the main document. A section with `through` holds the ones after "
-        "it up to that id.",
+        description="Sections of the main document, with the numbered notes to the financial "
+        "statements. A section with `through` holds the ones after it up to that id.",
     )
     notes: list[str] = Field(default_factory=list)
 
@@ -345,7 +346,8 @@ async def search_filings(
 @toolset.tool("Outline a filing")
 async def get_filing(filing: FilingArg, context: Context) -> FilingOutline:
     """Get a filing's outline: who filed it, when it became public, its documents and exhibits,
-    and the sections of the main document with their size in characters (about 4 per token).
+    and the sections of the main document with their size in characters (about 4 per token). The
+    notes to the financial statements are listed one by one.
 
     Use it before read_filing to choose a section or exhibit. For numbers from the financial
     statements, get_financials and get_statement are more precise than the text.
@@ -357,7 +359,10 @@ async def get_filing(filing: FilingArg, context: Context) -> FilingOutline:
     sections: list[Section] = []
     try:
         document = await filings.read(opened, await filings.document(opened))
-        sections = [section for section in document.sections if section.length > 0]
+        sections = sorted(
+            (s for s in (*document.sections, *document.notes) if s.length > 0),
+            key=lambda section: (section.start, -section.length),
+        )
     except NotFoundError:
         pass  # A paper or PDF filing still has a header worth returning.
     readable = [d for d in index.documents if not _ATTACHED_DATA.match(d.type)]
@@ -413,7 +418,10 @@ def _outline_notes(
     main = [section for section in sections if section.id in {"7", "8"}]
     report = _annual_report(filing)
     if report and any(section.length < _POINTER for section in main):
-        yield f"Items 7 and 8 are in the annual report: read_filing with document={report!r}."
+        yield (
+            f"Items 7 and 8 are in the annual report: read_filing with document={report!r}, and "
+            "section='note 5' for a note to the financial statements."
+        )
     for name, items, shown in (
         ("parties", index.parties, _PARTIES_SHOWN),
         ("documents", readable, _DOCUMENTS_SHOWN),
@@ -433,7 +441,8 @@ async def read_filing(
         str,
         Field(
             description="Section id or title words from get_filing: '1A', 'risk factors', "
-            "'7' (10-K MD&A), 'I-2' (10-Q MD&A), '2.02' (8-K). Default: the whole document.",
+            "'7' (10-K MD&A), 'I-2' (10-Q MD&A), '2.02' (8-K), 'note 5' (to the financial "
+            "statements). Default: the whole document.",
             max_length=200,
         ),
     ] = "",
@@ -533,8 +542,8 @@ async def compare_filings(
     section: Annotated[
         str,
         Field(
-            description="Section to compare, e.g. '1A' or 'risk factors'. Default: the whole "
-            "document.",
+            description="Section to compare, e.g. '1A', 'risk factors' or 'note 5' (a note to the "
+            "financial statements, matched by its title). Default: the whole document.",
             max_length=200,
         ),
     ] = "",
@@ -549,18 +558,25 @@ async def compare_filings(
     of the same form.
     """
     filings = services(context).filings
-    texts, sources, title, notes = [], [], "whole document", []
-    for reference in (baseline, filing):
+    texts: list[str] = []
+    sources: list[FilingSource] = []
+    title, notes = "whole document", []
+    latest: Section | None = None
+    for reference in (filing, baseline):
         opened = await filings.open(reference)
         content = await filings.read(opened, await filings.document(opened, document))
         start, end = 0, len(content.text)
         if section:
-            chosen = _choose_section(content, section, opened)
-            start, end, title = chosen.start, chosen.end, f"{chosen.id} {chosen.title}"
+            chosen = _same_note(content, latest) or _choose_section(content, section, opened)
+            start, end = chosen.start, chosen.end
             if note := _elsewhere(opened, content, chosen):
                 notes.append(f"{opened.accession}: {note}")
-        texts.append(content.text[start:end])
-        sources.append(FilingSource.of(opened))
+            if latest is None:
+                latest, title = chosen, f"{chosen.id} {chosen.title}"
+            elif chosen in content.notes and (chosen.id, chosen.title) != (latest.id, latest.title):
+                notes.append(f"In the baseline this is {chosen.id} {chosen.title}.")
+        texts.insert(0, content.text[start:end])
+        sources.insert(0, FilingSource.of(opened))
     if sum(map(len, texts)) > _MOST_COMPARED:
         raise InvalidInputError(
             f"These texts have {len(texts[0]):,} and {len(texts[1]):,} characters, too many to "
@@ -596,6 +612,9 @@ def _elsewhere(filing: OpenFiling, content: ReadableDocument, section: Section) 
     if len(text) > _POINTER or not _ELSEWHERE.search(text):
         return None
     note = "This section is short and seems to refer to text elsewhere."
+    numbers = {f"note {found[1].lower()}" for found in _NOTE_NUMBER.finditer(text)}
+    if named := [repr(s.id) for s in content.notes if s.id.lower() in numbers and s != section]:
+        return f"{note} Read section={' and section='.join(named)}."
     if content.document == filing.index.primary and (report := _annual_report(filing)):
         return f"{note} The annual report to shareholders is document={report!r}."
     return f"{note} Find it with search_in_filing, or among the sections of get_filing."
@@ -645,12 +664,44 @@ def _label(content: ReadableDocument) -> str:
 
 def _section_at(content: ReadableDocument, offset: int) -> str | None:
     """Return the innermost section at a position."""
-    around = [section for section in content.sections if section.start <= offset < section.end]
+    around = [s for s in (*content.sections, *content.notes) if s.start <= offset < s.end]
     return min(around, key=lambda section: section.length).id if around else None
+
+
+def _same_note(content: ReadableDocument, note: Section | None) -> Section | None:
+    """Find a note of another filing by its title, since the numbers change from year to year."""
+    if note is None:
+        return None
+    words = _plain_words(note.title)
+    alike = [other for other in content.notes if _plain_words(other.title) == words]
+    return alike[0] if len(alike) == 1 and note.id.startswith("note ") else None
+
+
+def _plain_words(title: str) -> set[str]:
+    return set(re.findall(r"\w+", title.lower())) - {"and", "of", "the", "other"}
+
+
+def _choose_note(content: ReadableDocument, number: str, filing: OpenFiling) -> Section:
+    if chosen := [note for note in content.notes if note.id.lower() == f"note {number}"]:
+        return chosen[0]
+    if content.notes:
+        listed = ", ".join(f"{n.id} ({_clip(n.title, 40)})" for n in content.notes)
+        raise NotFoundError(f"No note {number} in {filing.accession}. It has: {listed}.")
+    report = _annual_report(filing)
+    if report and content.document == filing.index.primary:
+        raise NotFoundError(
+            f"The notes to the financial statements are in the annual report: document={report!r}."
+        )
+    raise NotFoundError(
+        f"The notes in {_label(content)} of {filing.accession} have no numbers that can be told "
+        "apart. Find the text with search_in_filing."
+    )
 
 
 def _choose_section(content: ReadableDocument, wanted: str, filing: OpenFiling) -> Section:
     """Match a section by id, by number alone, or by words of its title."""
+    if number := _NOTE_NUMBER.match(wanted.strip()):
+        return _choose_note(content, number[1].lower(), filing)
     names = vocabulary_of(filing.index.form) or {}
     key = wanted.strip().lower().removeprefix("item").strip(" .")
     words = set(_SECTION_NICKNAMES.get(key, key).replace("&", " ").split())
@@ -669,8 +720,11 @@ def _choose_section(content: ReadableDocument, wanted: str, filing: OpenFiling) 
     ]
     if not _ITEM_NUMBER.fullmatch(key):
         ways += [lambda section: section.id in names and is_titled(section), is_titled]
-    for fits in ways:
-        matches = [section for section in content.sections if fits(section)]
+    choices = [(content.sections, fits) for fits in ways]
+    if not _ITEM_NUMBER.fullmatch(key):
+        choices.append((content.notes, is_titled))
+    for sections, fits in choices:
+        matches = [section for section in sections if fits(section)]
         if len(matches) == 1:
             return matches[0]
         if matches:

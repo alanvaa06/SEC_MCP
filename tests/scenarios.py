@@ -43,6 +43,18 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     ),
     "search_amendments": ("search_filings", {"query": "café", "forms": ["10-K/A"], "limit": 3}),
     "report_in_an_exhibit": ("read_filing", {"filing": "0000051143-25-000015", "section": "7"}),
+    "note_by_number": (
+        "read_filing",
+        {"filing": APPLE_2025, "section": "note 7", "max_chars": 2000},
+    ),
+    "note_by_title": (
+        "read_filing",
+        {"filing": APPLE_2025, "section": "income taxes", "max_chars": 2000},
+    ),
+    "note_compared": (
+        "compare_filings",
+        {"baseline": APPLE_2024, "filing": APPLE_2025, "section": "Note 13", "limit": 3},
+    ),
     "passages": ("search_in_filing", {"filing": APPLE_2025, "query": "tariffs", "limit": 3}),
     "what_changed": (
         "compare_filings",
