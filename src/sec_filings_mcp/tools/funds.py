@@ -386,6 +386,11 @@ def _warnings(report: FundReport, matched: Sequence[Mapping[str, Any]] | None) -
             f"The holdings that match ({len(matched)}) add up to {value:,} dollars, "
             f"{weight:.2f}% of net assets."
         )
+    elif matched is not None:
+        warnings.append(
+            f"None of the {len(report.holdings):,} holdings has those words in its name, ticker, "
+            "CUSIP, ISIN, type or contract."
+        )
     notional = sum(holding.notional or 0 for holding in report.holdings) / (report.net_assets or 1)
     unknown = sum(1 for holding in report.holdings if holding.notional is None)
     if notional > _MUCH or unknown:

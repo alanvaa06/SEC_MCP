@@ -50,6 +50,7 @@ from sec_filings_mcp.parse.splits import (
     split_among_holders,
     split_at_switch,
     split_at_switch_among_holders,
+    split_in_price,
     split_of_position,
 )
 from sec_filings_mcp.parse.submissions import Filing, own_reports
@@ -411,6 +412,22 @@ def test_13f_values_changed_scale_in_2023(filed: date, value: int) -> None:
 )
 def test_a_split_needs_price_and_shares_to_agree(shares: float, price: float, split: int) -> None:
     assert split_among_holders(shares, price) == split
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "split"),
+    [
+        (1112.17, 110.29, 10),  # Netflix, 2025-11-18.
+        (178.80, 59.59, 3),  # Walmart, 2024-02-28.
+        (225.00, 90.00, None),  # GameStop, 2021-02-03: a crash.
+        (76.79, 147.98, None),
+        (100.00, 97.00, None),
+    ],
+)
+def test_the_price_of_a_day_may_look_like_a_split(
+    before: float, after: float, split: int | None
+) -> None:
+    assert split_in_price(before / after) == split
 
 
 def test_a_bad_day_is_not_a_split() -> None:

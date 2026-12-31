@@ -181,6 +181,12 @@ async def test_fund_changes(call: Call) -> None:
     assert record(result["holdings"], ticker="SHOP")["change"] == -855_788
 
 
+async def test_a_search_in_a_fund_without_matches_says_so(call: Call) -> None:
+    result = await call("nothing_in_a_fund")
+    assert result["page"]["total"] == 0
+    assert "holdings has those words" in result["warnings"][0]
+
+
 async def test_a_fund_that_sells_short_shows_both_sides(call: Call) -> None:
     result = await call("short_seller")
     sides = {r["group"]: r["weight"] for r in records(result["exposure"]) if r["by"] == "side"}

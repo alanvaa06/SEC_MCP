@@ -4,6 +4,7 @@ import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Mapping, Sequence
 from datetime import date, timedelta
+from itertools import pairwise
 from statistics import median
 from typing import Annotated, Any, Literal
 
@@ -15,6 +16,7 @@ from sec_filings_mcp.edgar.insider_market import CompanyTrades
 from sec_filings_mcp.errors import InvalidInputError, NotFoundError
 from sec_filings_mcp.parse.fails import Fail
 from sec_filings_mcp.parse.insider_market import PURCHASE, SALE, MarketTrade
+from sec_filings_mcp.parse.splits import split_in_price
 from sec_filings_mcp.tools.arguments import OffsetArg, QuarterArg, SecurityArg, quarter_ending
 from sec_filings_mcp.tools.output import Output, Page, Table, paginate, table
 from sec_filings_mcp.tools.registry import Toolset, services
@@ -201,6 +203,7 @@ async def get_fails_to_deliver(
         page=page,
         warnings=[
             *_odd_prices(fails),
+            *_splits(fails),
             *(
                 [
                     f"By {first} {security} had another CUSIP, {cusip_before}: pass it to see the "
@@ -223,6 +226,21 @@ def _odd_prices(fails: Sequence[Fail]) -> list[str]:
     if not odd:
         return []
     return [f"The SEC's file has a wrong price, and so a wrong value, on {', '.join(odd)}."]
+
+
+def _splits(fails: Sequence[Fail]) -> list[str]:
+    """Say where the price fell as after a split, which leaves the CUSIP as it was."""
+    priced = [(fail.day, fail.price) for fail in fails if fail.price]
+    warnings = []
+    for number, ((day_before, before), (day, after)) in enumerate(pairwise(priced), 1):
+        lasting = before / median(price for _, price in priced[number : number + 3])
+        ratio = split_in_price(before / after)
+        if ratio and split_in_price(lasting) == ratio:
+            warnings.append(
+                f"The price went from {before} on {day_before} to {after} on {day}. If that was a "
+                f"{ratio}-for-1 split, do not compare the shares before with those after."
+            )
+    return warnings
 
 
 async def _cusip_or_none(finding: Awaitable[str]) -> str | None:

@@ -16,6 +16,7 @@ _CALM, _EXACT, _CLOSE = 1.6, 0.003, 0.05
 be to a whole ratio, and how near the price."""
 _TYPICAL = 0.03
 """How near to the ratio the typical holder stays, with what it bought or sold."""
+_DAILY_MOVE = 0.12
 _PRICE_COUNTS = 1.5
 """Next to a holder's shares, which trades change too, the price is the better evidence."""
 
@@ -89,6 +90,12 @@ def split_at_switch(change: float, amount: float, amount_before: float) -> float
             return 1 / whole if is_reverse else float(whole)
     ratio = min(_RATIOS, key=lambda one: abs(times / one - 1))
     return float(ratio) if not is_reverse and abs(times / ratio - 1) < _CLOSE else None
+
+
+def split_in_price(fall: float) -> int | None:
+    """Return the split that a price divided by `fall` from one day to the next looks like."""
+    ratio = min(_RATIOS, key=lambda one: abs(fall / one - 1))
+    return ratio if abs(fall / ratio - 1) < _DAILY_MOVE else None
 
 
 def may_be_split(price: float, price_before: float) -> bool:
