@@ -27,6 +27,21 @@ Behavior seen in live responses in December 2026, most of it documented nowhere.
 - The "period" of a proxy statement is the date of the meeting.
 - `browse-edgar?action=getcompany&SIC=…&type=10-K&output=atom` lists an industry, 100 at a time. It
   also takes a fund's series ID as `CIK`.
+- 8-K Items were numbered `1` to `12` until August 2004.
+- SEC comment letters are PDFs with a `TEXT-EXTRACT` file next to them.
+- A fiscal year change leaves a transition period in a 10-KT or a 10-QT, at times only in a longer
+  10-Q.
+- One 10-K or 10-Q may serve a parent and its subsidiaries (utilities, airlines, a REIT and its
+  partnership). The filing index lists them all as "Filer", under their own CIKs.
+- A utility's history also lists the 10-K of the bond issuers it set up, filed weeks after its own
+  for the same period, with a cover page as its only XBRL.
+
+### Sections
+
+- The table of contents gives the sections, when it has links. Some companies have a cross-reference
+  index instead ("Item 7 … Pages 40-65"), or contents in two columns.
+- Statements may come after the last Item, in an exhibit (EX-13) or in both; MD&A too.
+- 10-Q headings may leave out "Part I", and its Items may come out of order.
 
 ## Full-text search (efts)
 
@@ -37,6 +52,8 @@ Behavior seen in live responses in December 2026, most of it documented nowhere.
   another. The answer echoes the query, so compare it. Changing `locationType` avoids the cache.
 - Words are joined by AND. `OR`, `-word`, `NOT word`, `word*` and "phrases" work; a literal `AND` is
   searched as a word. An accession number as the query finds its filing.
+- `forms=10-K/A` only works alone: mixed with plain forms it asks for both at once.
+- Straight and curly apostrophes are different characters to it.
 - `keysTyped` suggests filers of every kind: companies, managers and people. Punctuation breaks it.
 
 ## XBRL
@@ -49,13 +66,71 @@ Behavior seen in live responses in December 2026, most of it documented nowhere.
   gives 404 for people. It can miss a company's latest reports for months.
 - It also holds facts from proxies (`ecd`, and `NetIncomeLoss` without its scale) and from fee
   exhibits (`ffd`).
-- `frames` holds one value per company for a calendar period: quarters and years only, no six or nine
-  months. It has the last filing that reported the period, which is often the next year's. It gives
-  404 when nobody reported the concept.
+- `frames` holds one value per company for a calendar period: quarters and years only, no six or
+  nine months. It has the last filing that reported the period, which is often the next year's. It
+  gives 404 when nobody reported the concept.
 - Foreign companies use `ifrs-full`, sometimes in two currencies. Those that file 20-F tag annual
   reports only.
 - `FilingSummary.xml` numbers the reports, and the numbers change from filing to filing. Its
   `MenuCategory` is absent before about 2014. The `R` files are `.xml` before 2011.
+- About 2% of listed companies have a recent annual or quarterly report without any XBRL. The
+  submissions say which: `isXBRL`.
+
+### Joint reports
+
+- Facts without a dimension belong to the main company. Those of the others carry a member, most
+  often on `dei:LegalEntityAxis`; the cover's `dei:EntityCentralIndexKey` tells whose it is, though
+  some covers leave a company out.
+- `companyfacts` and `frames` file the report under *one* of its CIKs, any of them, and always with
+  the main company's figures. So a subsidiary's page can show its parent's assets as its own.
+- Some main companies mark even their own facts, and then `companyfacts` lacks their balance sheet.
+
+### Which concept is the total
+
+Companies tag the same line with different concepts, and at times a part with the concept of the
+total. Seen in many large companies, and handled in `parse/metrics.py`:
+
+- **Costs in two lines**, `CostOfGoodsSold` and `CostOfServices`, with no total. Common until 2017.
+- **Cash of banks** is `CashCashEquivalentsRestrictedCash…` since 2018. `CashAndDueFromBanks` is
+  only the first line of the balance sheet.
+- **Capital expenditure**: `PaymentsToAcquirePropertyPlantAndEquipment` can be a side line next to
+  `PaymentsToAcquireProductiveAssets`; oil companies tag drilling apart.
+- **Revenue**: the 2018 standard replaced `SalesRevenueNet` with `RevenueFromContract…`, which
+  leaves out leases, interest and insurance. `Revenues` is the total for most, and a side line for
+  some.
+- **Equity statement columns** without their member: `StockholdersEquity` with the amount of
+  accumulated other comprehensive income.
+- **`LongTermDebtNoncurrent` and `Liabilities`** can be a detail of a note.
+
+### Amounts to be careful with
+
+- After a sale or spin-off a later 10-K restates whole years, never the quarters. A fourth quarter
+  must be computed from the total that was reported when its quarters were.
+- A 10-Q has no column for a whole year: what it tags for one is a mention in a note, often rounded,
+  or a quarter with wrong dates.
+- The same amount comes back with the opposite sign in about 4,300 cases over 2,000 companies. For
+  something paid or owed the positive one is right.
+- In 1 to 2% of company-years the share count is in the wrong scale, by 1,000 or a million.
+- `NetIncomeLoss` and `ProfitLoss` in `frames` often come from the pay table of a proxy, rounded or
+  in the wrong scale.
+- `DocumentFiscalYearFocus` can be wrong. Name a fiscal year after its end date and the company's
+  own habit.
+
+### Frames
+
+- `CY2025` holds fiscal years that end from 30 June 2025 to 29 June 2026, and `CY2025Q4I` balances
+  from about 22 November to 3 February.
+- There are none for `ifrs-full` after 2020. Those of `us-gaap` exist in other currencies too.
+- A balance at a year end usually cites the last 10-Q that repeats it, not the 10-K.
+
+### Rendered reports (`R2.htm`)
+
+- Figures have the sign that the statement prints, not the one of the fact.
+- The heading gives a scale only for the currencies that have one. With "₫ in Millions" the dollar
+  columns are whole. "$ in Thousands, $ in Millions" follows the order of the columns.
+- About 1 in 2,500 headings gives a scale to amounts that are whole. The other statements tell.
+- In early 2022 many balance sheets were listed as `Uncategorized`; the long name still says
+  `Statement`. Banks call theirs a "Statement of Condition".
 
 ## Owners
 
@@ -67,25 +142,33 @@ Behavior seen in live responses in December 2026, most of it documented nowhere.
 - **13F data sets**: one ZIP per three months of *filing* dates, such as
   `01sep2026-30nov2026_form13f.zip`; `2023q4_form13f.zip` and the like before 2024.
 - **Schedules 13D and 13G**: XML as `SCHEDULE 13D/13G` since December 2024; text or HTML as
-  `SC 13D/13G` before. A company sometimes files them for its own executives.
+  `SC 13D/13G` before. A company sometimes files them for its own executives. A split or a merger
+  changes the CUSIP, so match old ones by company too.
 - **Forms 3, 4, 5 and 144**: the XML is `primaryDocument` without its `xsl…/` folder. Prices are
-  typed by hand: totals entered as a price are common. Insiders of foreign issuers report since 2026.
-- **Insider data sets**: quarterly since 2006. A 4/A repeats the trades of the form it amends.
-- **N-PORT**: public since 2019. The third of the three monthly returns is the latest.
+  typed by hand: totals entered as a price are common. Insiders of foreign issuers report since
+  2026.
+- **Insider data sets**: quarterly since 2006. A 4/A repeats the trades of the form it amends, and
+  the members of a group each report the same ones.
+- **N-PORT**: public since 2019. The third of the three monthly returns is the latest. A security
+  may take several lines, derivatives are valued at their gain or loss, and amendments of old
+  periods arrive after newer reports.
+- The SEC answers 403, not 404, for a bulk file it has not published yet.
 
 ## Pay
 
 - The summary compensation table includes stock and options since fiscal 2006 only. Its layout is
-  free: see `tests/scenarios.py` for seven kinds. Some small companies print thousands without saying
-  so.
-- Pay versus performance is tagged (`ecd`) since 2023.
+  free: see `tests/scenarios.py` for seven kinds. Some small companies print thousands without
+  saying so.
+- Pay versus performance is tagged (`ecd`) since 2023. When the chief executive changed, the person
+  is often missing from the tags or on the wrong amount.
+- Small companies may have the table in the 10-K only, and new ones in the prospectus.
 
 ## Fails to deliver
 
-- Two files a month since July 2009, quarterly ones back to 2004. Before September 2008 only balances
-  over 10,000 shares are listed, and 2004 has no prices.
+- Two files a month since July 2009, quarterly ones back to 2004. Before September 2008 only
+  balances over 10,000 shares are listed, and 2004 has no prices.
 - The quantity is the balance still open, not new fails. The price is the close of the day before. A
   day without fails has no row. Names are cut at 30 characters.
-- They are the only public SEC files that pair tickers with CUSIPs, and give a price for nearly every
-  security: enough to see a stock split, which no SEC file lists.
+- They are the only public SEC files that pair tickers with CUSIPs, and give a price for nearly
+  every security: enough to see a stock split, which no SEC file lists.
 - Files that are uploaded again get a `_0` at the end of their name.

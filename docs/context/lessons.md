@@ -10,3 +10,10 @@ it before.
 - Do not call an outlier a filer's mistake before ruling out a split or a real move: compare with trades of the same weeks only.
 - An empty result needs a reason (what exists instead, or which dates are covered); a bare empty list makes the model guess.
 - Recorder filters by file name also match pages with the same prefix: check the extension too.
+- Metrics: a rule that fixes one company breaks others. Compare every period of over a thousand companies before and after, and read the differences against the filings.
+- Metrics: check whole histories, not recent years; costs in two lines were everywhere until 2017 and nowhere after.
+- Metrics: accounting identities (assets = liabilities + equity, revenue - cost = gross profit) find wrong concepts that look plausible alone.
+- Metrics: preferring an exact amount to a rounded one looked safe and was not: it swapped net income for the one that includes minority interests.
+- Lists of reports: count how many real filings lack each statement. Two cases (banks, early 2022) were 1.5% of filings and no single test showed them.
+- Joint reports: never trust the CIK under which the SEC files a fact; check whose it is on the cover.
+- Commit only after the full suite is green: a fixture recorded on another day changed the dates that other tests replay.

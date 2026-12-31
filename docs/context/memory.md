@@ -15,16 +15,28 @@ docs/context/archive/memory/<YYYY-MM-DD>.md, then compact in place. -->
 # layers import downward only: `cli` (transport) -> `server` -> `tools/` -> `edgar/` (use cases) -> `parse/` (pure) and `sec/` (network).
 # one rate limiter per machine, in SQLite: the SEC's limit covers all processes, and each stdio client starts its own server.
 # responses cached in SQLite by URL, filed documents for good; bulk ZIPs on disk, evicted by size and last use.
-# bulk 13F files are scanned inside the ZIP, with no index: about 2 s a question, against minutes and gigabytes to build one.
+# bulk 13F files are scanned inside the ZIP, with no index: 2 to 4 s a question, against minutes and gigabytes to build one.
 # HTTP is stateless and needs auth beyond localhost: a shared token, or JWT with a mandatory audience.
 # wide lists are `{columns, rows}`: about half the tokens of a list of objects.
 # text offsets count from the start of the document, also when reading a section, so tools can pass them to each other.
 # no tool for structured forms (D, 144, N-CEN...): `read_filing` renders any XML form as an outline.
 # toolsets let a client load part of the tools: all 20 definitions take about 7k tokens.
 
-## Judgment calls on data (2026-12-30)
-# get_financials picks the first concept of a list that has the period, or the largest among `rivals` that may hold part of a total.
-# fourth quarters are the year less nine months, and say so; per-share figures of a fourth quarter are not derived.
+## Financial figures (2026-12-31)
+# four modules, one question each: `facts` (what was reported, by version), `fiscal` (which year and quarter is it), `metrics` (which concepts make a metric), `figures` (the value of a period).
+# a metric is a list of sources in order of trust, in a small notation explained at the top of `metrics.py`: each line exists because real companies needed it, so change one only with a comparison over many companies.
+# the first source that a period has wins, not the first that the company ever had: companies change concepts over the years.
+# fourth quarters are the year less nine months, from totals reported at the same time, and say so; per-share figures of a fourth quarter are not derived.
+# of the same amount with both signs, the positive one counts for what is paid or owed; for the rest, only a sign three times as frequent.
+# a 10-Q never changes a whole year: what it tags for one is a mention in a note.
+# company facts lack some reports: up to a few of the newest are read from the filings themselves, and the answer says which.
+# joint reports: each company gets the facts of its own member, the main one those without; where they cannot be told apart, an error says so.
+# screens rank with frames and confirm the first ones with the companies' own facts, because frames mix proxies, scales and joint reports.
 # screen_companies refuses to rank cash flows by quarter market-wide: only first fiscal quarters are reported alone. For named peers it computes them.
+# ties are ordered by CIK, so that the same question has the same answer in every process.
+# a value that looks a thousand times too small or large is returned as filed, with a warning.
+
+## Ownership and pay (2026-12-30)
 # trades of one insider, day and security are merged into one row with the average price; filer mistakes are copied and flagged, never corrected.
+# amounts of 13F filers that still use thousands are converted when share prices prove it, with a warning.
 # net income is left out of pay versus performance: filers tag it with the wrong scale too often.

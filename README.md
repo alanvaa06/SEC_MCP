@@ -59,7 +59,7 @@ Then ask, for example:
 | `search_in_filing` | Passages about something, with their section and offset | filing |
 | `compare_filings` | Paragraphs added, removed and reworded between two filings | filings |
 | **financials** | | |
-| `get_financials` | 60 comparable metrics and ratios by year, quarter or trailing year | XBRL company facts |
+| `get_financials` | 64 comparable metrics and ratios by year, quarter or trailing year | XBRL company facts |
 | `get_concept_history` | Every value reported for one XBRL concept, restatements included | XBRL company facts |
 | `get_statement` | A statement or a table of the notes, as the company presents it | XBRL reports |
 | `get_breakdown` | Figures by segment, product, region or any other dimension | XBRL instance |
@@ -84,7 +84,8 @@ only those groups; `find_company` is always there.
 
 ### What an answer looks like
 
-`get_financials(company="MSFT", metrics=["revenue"], frequency="quarterly", periods=2, as_of="2025-08-15")`
+`get_financials(company="MSFT", metrics=["revenue"], frequency="quarterly", periods=2,
+as_of="2025-08-15")`
 
 ```json
 {
@@ -132,10 +133,10 @@ Clients send the token as `Authorization: Bearer ...`. Instead of a shared token
 check signed tokens (JWT) from your identity provider with the three `SEC_MCP_JWT_` variables.
 
 Put a proxy that terminates TLS in front of it and add `--public-url https://sec.example.com` at the
-end of the command. That also turns on the check of the `Host` and `Origin` headers, and with signed tokens tells clients
-where to sign in. `/health` answers without a token. The server keeps no sessions, so several
-instances can share the load, but the SEC's limit covers all of them together: divide
-`SEC_MCP_REQUESTS_PER_SECOND` among machines.
+end of the command. That also turns on the check of the `Host` and `Origin` headers, and with signed
+tokens tells clients where to sign in. `/health` answers without a token. The server keeps no
+sessions, so several instances can share the load, but the SEC's limit covers all of them together:
+divide `SEC_MCP_REQUESTS_PER_SECOND` among machines.
 
 ## Settings
 
@@ -156,6 +157,8 @@ instances can share the load, but the SEC's limit covers all of them together: d
   Figures are as each company tagged them, mistakes included.
 - **Metrics** map several XBRL concepts to one name. `concepts` says which was used, and
   `get_statement` shows the company's own presentation.
+- **`screen_companies`** covers companies that report under US GAAP. For those under IFRS the SEC
+  has had no market-wide tables since 2021: name them in `companies` to include them.
 - **13F** covers US-listed long positions of managers with over $100 million, up to 45 days late.
   It has no short positions and no cash. Portfolios go back to 2013.
 - **N-PORT** is public for the last month of each fiscal quarter, about 60 days later.
@@ -180,7 +183,7 @@ uv run pytest -n auto
 ```
 
 The tests replay real SEC responses and need no network. [CONTRIBUTING.md](CONTRIBUTING.md) explains
-the code and how to add to it, and [docs/references/edgar.md](docs/references/edgar.md) collects what
-we learned about the SEC's data.
+the code and how to add to it, and [docs/references/edgar.md](docs/references/edgar.md) collects
+what we learned about the SEC's data.
 
 [MIT](LICENSE)

@@ -3,4 +3,6 @@
 Review notes for completed work. 1-4 lines per entry, list format, readable.
 
 <!-- Soft cap ~6k tokens (bytes / 4). -->
-- 2026-12-30: SEC connectivity checked (www, data, efts: 200 with SEC_USER_AGENT); v1 plan proposed in todo.md. No code written.
+- 2026-12-30: SEC connectivity checked (www, data, efts: 200 with SEC_USER_AGENT); v1 architecture and tools planned.
+- 2026-12-31: v1 built: 20 tools and 4 prompts over stdio and Streamable HTTP, own SEC client and parsers. Every tool called through a client on both transports; most answers take 200 to 2,000 tokens, the largest about 4,000.
+- 2026-12-31: figures checked over more than 2,000 companies: against rendered statements, with accounting identities, and before and after each change of a metric. Known gaps are filer mistakes that no other figure of the filing reveals.
