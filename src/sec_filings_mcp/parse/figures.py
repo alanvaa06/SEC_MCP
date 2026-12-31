@@ -90,14 +90,11 @@ Frequency = Literal["annual", "quarterly", "ttm"]
 
 
 class Financials:
-    """Computes metrics for a company from its facts, as they stood on a date."""
+    """Computes metrics for a company from its facts."""
 
-    def __init__(
-        self, facts: CompanyFacts, as_of: date | None = None, *, original: bool = False
-    ) -> None:
+    def __init__(self, facts: CompanyFacts, *, original: bool = False) -> None:
         self._facts = facts
         self._original = original
-        self._as_of = as_of
         self._versions: dict[tuple[str, str], dict[Period, list[Fact]]] = {}
         self._by_end: dict[tuple[str, str], dict[date, list[Period]]] = {}
         self.currency = facts.currency
@@ -111,7 +108,7 @@ class Financials:
         for name in _SHARE_COUNTS:
             for concept in self._concepts(BY_NAME[name].concepts):
                 by_period: dict[Period, list[tuple[date, float]]] = {}
-                for fact in concept.facts("shares", self._as_of):
+                for fact in concept.facts("shares"):
                     reports = by_period.setdefault(fact.period, [])
                     reports.append((fact.source.filed, fact.value))
                 histories += by_period.values()
@@ -119,7 +116,7 @@ class Financials:
 
     def splits_since(self, fact: Fact) -> list[Split]:
         """Return the splits that a figure reported per share, or in shares, does not reflect."""
-        return [split for split in self.splits if fact.source.filed <= split.last_before]
+        return [split for split in self.splits if fact.source.filed < split.first_after]
 
     def columns(self, frequency: Frequency, count: int) -> list[Column]:
         """Return the newest periods the company reported on, newest first."""
@@ -148,14 +145,17 @@ class Financials:
         """Return the periods the main figures are given for: first day by last day."""
         wanted = {Span.YEAR} if annual else {Span.QUARTER, Span.YEAR}
         starts: dict[date, date] = {}
+        spans: set[Span] = set()
         for name in _MAIN_METRICS:
             metric = BY_NAME[name]
             for concept in self._concepts(metric.concepts):
                 unit = self._unit(metric, concept)
                 for period in self._history(concept, unit) if unit else ():
                     if period.span in wanted and period.start:
+                        spans.add(period.span)
                         starts[period.end] = min(starts.get(period.end, period.start), period.start)
-        return starts
+        # Filers of 20-F only tag whole years.
+        return starts if annual or Span.QUARTER in spans else {}
 
     def _annual(self, end: date, start: date | None) -> Column | None:
         if first := self._facts.calendar.transitions.get(end):
@@ -252,7 +252,9 @@ class Financials:
         found = [figure for figure in figures if figure]
         if len(found) < _QUARTERS_IN_YEAR:
             return None
-        return Figure(sum(f.value for f in found), tuple(t for f in found for t in f.terms))
+        terms = tuple(term for figure in found for term in figure.terms)
+        self._check_splits(metric, terms)
+        return Figure(sum(figure.value for figure in found), terms)
 
     @cached_property
     def _quarters(self) -> list[Column]:
@@ -282,8 +284,7 @@ class Financials:
         value = sum(term.sign * term.fact.value for term in terms)
         if value < 0 and metric.name in _NEVER_NEGATIVE and all(t.fact.value >= 0 for t in terms):
             raise _DifferentBasesError(None)
-        if metric.unit != "currency" and len({*map(self._splits_after, terms)}) > 1:
-            raise _DifferentBasesError(self.splits[-1])
+        self._check_splits(metric, terms)
         return Figure(value, terms)
 
     @staticmethod
@@ -301,8 +302,12 @@ class Financials:
             now.value, (Term(concept.qualified, now),), first if first is not now else None
         )
 
-    def _splits_after(self, term: Term) -> tuple[Split, ...]:
-        return tuple(self.splits_since(term.fact))
+    def _check_splits(self, metric: Metric, terms: Iterable[Term]) -> None:
+        """Refuse to put together counts of shares, or amounts per share, around a split."""
+        if metric.unit != "currency":
+            missed = {tuple(self.splits_since(term.fact)) for term in terms}
+            if len(missed) > 1:
+                raise _DifferentBasesError(max(missed, key=len)[-1])
 
     def _quarter_from_totals(
         self,
@@ -376,7 +381,7 @@ class Financials:
     def _every_version(self, concept: Concept, unit: str) -> dict[Period, list[Fact]]:
         key = (concept.qualified, unit)
         if key not in self._versions:
-            self._versions[key] = concept.versions(unit, self._as_of)
+            self._versions[key] = concept.versions(unit)
         return self._versions[key]
 
     def _history(self, concept: Concept, unit: str) -> dict[Period, list[Fact]]:
@@ -418,16 +423,18 @@ class _DifferentBasesError(UnknownAmountError):
     """Totals that should be subtracted come from before and after a restatement or a split."""
 
     def __init__(self, change: Source | Split | None) -> None:
+        elsewhere = "basis='original' may have it"
         if change is None:
             reason = "the year to date came out lower than a quarter earlier, so it was restated"
         elif isinstance(change, Split):
             reason = f"the {change.name} split came between the reports to compute it from"
+            elsewhere = "get_concept_history has the amounts before and after"
         else:
             reason = (
                 f"{change.form} {change.accession}, filed {change.filed}, restated earlier "
                 "periods, but not all of those to compute it from"
             )
-        super().__init__(f"{reason}. basis='original' may have it")
+        super().__init__(f"{reason}. {elsewhere}")
 
 
 def _added_up(terms: list[tuple[int, Figure]]) -> Figure:

@@ -6,6 +6,7 @@ before. They keep the company's own line items, order and labels, custom ones in
 
 import re
 from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Literal
@@ -62,10 +63,12 @@ _UNIT = re.compile(r"^[A-Z]{3} \(.+\)$|^shares$| / ")
 _PART = " | "
 _CONCEPT = re.compile(r"defref_([^']+)'")
 _NUMBER = re.compile(r"^\(?-?[^\d\w(]*[A-Za-z]{0,4}\$?\s*\(?-?[\d,]*\.?\d+\)?\s*%?$")
-_ENDS_IN_000 = re.compile(r",000\D*$|^\D*0\D*$")
 _DATA_TYPE = re.compile(r"Data Type:?\s*</strong>\s*</td>\s*<td>([^<]+)<", re.S)
 _BLANK = {"", "\xa0", "-", "—"}
 _NOT_MONEY = {"shares", "data"}
+_TEXT_TYPE = re.compile("string|token|key|symbol|period|sequence|list|date|day|boolean|code")
+_HEADING_UNIT = re.compile(r" - (\S+) \1 in ", re.I)
+_COLUMN_UNIT = re.compile(r"[A-Z][a-z]{2}\. \d\d, \d{4} (\S+)(?= \| |$)")
 _CURRENCY_SIGN = re.compile(r"[a-z]{1,3}|\w*[^\w\s]\w*")
 _HEADING_ROWS = 2
 _DIGITS_OF_A_MILLION = 7
@@ -109,6 +112,8 @@ class Report:
     """Set when the whole report is in one; else the column names say."""
     may_be_whole: bool = False
     """The heading speaks of thousands or more, yet the amounts are as long as whole ones."""
+    has_unclear_scales: bool = False
+    """Several currencies share a sign, and the heading does not say which scale is whose."""
 
 
 def parse_filing_summary(body: bytes) -> list[ReportEntry]:
@@ -249,12 +254,21 @@ def _columns(report: Report, names: Mapping[int, str]) -> Report | None:
     return replace(report, columns=tuple(names.values()), rows=tuple(rows))
 
 
-def parse_report(body: bytes, file: str, *, is_whole: bool = False) -> Report:
+def parse_report(
+    body: bytes,
+    file: str,
+    *,
+    is_whole: bool = False,
+    tagged: Mapping[str, Collection[float]] | None = None,
+) -> Report:
     """Read a rendered report, whichever format it is in.
 
-    `is_whole` reads its amounts as they are printed, whatever scale its heading gives.
+    `is_whole` reads its amounts as they are printed, whatever scale its heading gives. `tagged`
+    has the amounts of the filing by currency, to settle scales that the heading leaves unclear.
     """
-    return _parse_xml_report(body) if file.endswith(".xml") else _parse_html_report(body, is_whole)
+    if file.endswith(".xml"):
+        return _parse_xml_report(body)
+    return _parse_html_report(body, is_whole, tagged or {})
 
 
 def agree(one: Report, other: Report) -> bool:
@@ -267,7 +281,9 @@ def _exact_amounts(report: Report) -> set[float]:
     return {amount for amount in amounts if len(f"{amount:.0f}".rstrip("0")) >= _EXACT_DIGITS}
 
 
-def _parse_html_report(body: bytes, is_whole: bool) -> Report:
+def _parse_html_report(
+    body: bytes, is_whole: bool, tagged: Mapping[str, Collection[float]]
+) -> Report:
     page = html.fromstring(body)
     table = next(
         (t for t in page.iter("table") if "report" in (t.get("class") or "").split()), None
@@ -293,10 +309,18 @@ def _parse_html_report(body: bytes, is_whole: bool) -> Report:
             for place, text in enumerate(cells):
                 if _NUMBER.match(text):
                     amounts[place].append(text)
-    scales = _Scales("" if is_whole else title, columns, amounts)
+    units = {_unit_in(label) for label, *_ in lines}
+    scales = _Scales("" if is_whole else title, columns, amounts, units, tagged)
     longest = max((len(re.sub(r"\D", "", text)) for texts in amounts for text in texts), default=0)
     rows = [
-        ReportRow(label, concept, tuple(scales.read(text, kind, i) for i, text in enumerate(cells)))
+        ReportRow(
+            label,
+            concept,
+            tuple(
+                text or None if _TEXT_TYPE.search(kind) else scales.read(text, kind, i, label)
+                for i, text in enumerate(cells)
+            ),
+        )
         for label, concept, kind, cells in lines
     ]
     return Report(
@@ -305,6 +329,7 @@ def _parse_html_report(body: bytes, is_whole: bool) -> Report:
         tuple(rows),
         _currency(title),
         may_be_whole=longest >= _DIGITS_OF_A_MILLION and bool(_SCALES.search(title)),
+        has_unclear_scales=scales.are_unclear,
     )
 
 
@@ -361,6 +386,12 @@ def _heading(cell: html.HtmlElement) -> str:
     return text
 
 
+def _unit_in(label: str) -> str:
+    """Return what follows the bar in "Square feet | ft²", if anything."""
+    _, bar, unit = label.rpartition(_PART)
+    return unit.lower() if bar else ""
+
+
 def _data_types(body: bytes) -> dict[str, str]:
     """Map each concept on the page to its XBRL data type."""
     text = body.decode("utf-8", "replace")
@@ -375,19 +406,35 @@ class _Scales:
     """Turns displayed figures back into base units."""
 
     def __init__(
-        self, heading: str, columns: Sequence[str] = (), amounts: Sequence[Sequence[str]] = ()
+        self,
+        heading: str,
+        columns: Sequence[str],
+        amounts: Sequence[Sequence[str]],
+        units: Collection[str],
+        tagged: Mapping[str, Collection[float]],
     ) -> None:
+        """Read the scales of a heading: "$ in Millions, shares in Thousands, ft² in Thousands".
+
+        `units` are those named after the labels of the rows: "Square feet | ft²".
+        """
         scales = [
             (name.strip("()").lower(), _SCALE[scale.lower()])
             for name, scale in _SCALES.findall(heading)
         ]
         self._by_name = dict(scales)
-        self._by_column = _scale_of_each_column(scales, columns, amounts)
+        only = _HEADING_UNIT.search(heading)
+        in_columns = [
+            found[1].lower() if (found := _COLUMN_UNIT.search(c)) else "" for c in columns
+        ]
+        self._units = [unit or (only[1].lower() if only else "") for unit in in_columns]
+        others = {*units, *in_columns, *_NOT_MONEY}
+        self._money = {name: scale for name, scale in scales if name not in others}
+        self._by_column, self.are_unclear = _scale_of_each_column(scales, columns, amounts, tagged)
         plain = _PLAIN_SCALE.search(heading.rpartition(") ")[2] or heading)
         self._plain = _SCALE[plain[1].lower()] if plain else None
         self._symbols: dict[int, str] = {}
 
-    def read(self, text: str, data_type: str, column: int) -> Value:
+    def read(self, text: str, data_type: str, column: int, label: str) -> Value:
         if text in _BLANK:
             return None
         if not _NUMBER.match(text):
@@ -403,7 +450,11 @@ class _Scales:
         symbol = re.sub(r"[\d.,()\-\s%]", "", text).lower()
         if symbol:
             self._symbols[column] = symbol
-        scaled = value * self._scale(data_type, symbol or self._symbols.get(column, ""), column)
+        if data_type.startswith(("monetary", "shares", "pershare")):
+            scale = self._scale(data_type, symbol or self._symbols.get(column, ""), column)
+        else:
+            scale = self._by_name.get(_unit_in(label) or self._units[column], 1)
+        scaled = value * scale
         return int(scaled) if scaled == int(scaled) else float(scaled)
 
     def _scale(self, data_type: str, symbol: str, column: int) -> int:
@@ -411,39 +462,43 @@ class _Scales:
             return 1
         if data_type.startswith("shares"):
             return self._by_name.get("shares", self._by_name.get("data", 1))
-        if data_type.startswith("monetary"):
-            if column in self._by_column:
-                return self._by_column[column]
-            money = {n: s for n, s in self._by_name.items() if n not in _NOT_MONEY}
-            return money.get(symbol) or next(iter(money.values()), self._plain or 1)
-        return 1
+        if column in self._by_column:
+            return self._by_column[column]
+        return self._money.get(symbol) or next(iter(self._money.values()), self._plain or 1)
 
 
 def _scale_of_each_column(
-    scales: Sequence[tuple[str, int]], columns: Sequence[str], amounts: Sequence[Sequence[str]]
-) -> dict[int, int]:
-    """Tell apart the currencies of a report, by column.
+    scales: Sequence[tuple[str, int]],
+    columns: Sequence[str],
+    amounts: Sequence[Sequence[str]],
+    tagged: Mapping[str, Collection[float]],
+) -> tuple[dict[int, int], bool]:
+    """Tell apart the currencies of a report, by column, and say if the heading was not enough.
 
-    "₫ in Millions" leaves the dollars next to them as they are. "$ in Thousands, $ in Millions" is
-    about pesos and dollars, in the order of the columns. Of a single "$ in Thousands" for both,
-    the one whose amounts all end in 000 is left out.
+    "₫ in Millions" leaves the dollars next to them as they are. But "$ in Thousands, $ in Millions"
+    may be about pesos and dollars, in any order, and "$ in Thousands" about one of them only.
     """
     found = [_COLUMN_CURRENCY.search(column) for column in columns]
     currencies = [(one[1], one[2].lower()) if one else None for one in found]
     if not any(currencies) or not any(_CURRENCY_SIGN.fullmatch(name) for name, _ in scales):
-        return {}
+        return {}, False
+    is_unclear = False
     by_currency: dict[tuple[str, str] | None, int] = {}
     for sign in {sign for _, sign in filter(None, currencies)}:
         listed = [scale for name, scale in scales if name == sign]
         sharing = [one for one in dict.fromkeys(currencies) if one and one[1] == sign]
-        if len(listed) < len(sharing):
-            shown = {
-                one: [text for i, of in enumerate(amounts) if currencies[i] == one for text in of]
-                for one in sharing
-            }
-            sharing = [one for one in sharing if not all(map(_ENDS_IN_000.search, shown[one]))]
         by_currency |= dict(zip(sharing, listed + listed[-1:] * len(sharing), strict=False))
-    return {place: by_currency.get(one, 1) for place, one in enumerate(currencies) if one}
+        if not listed or (len(sharing) <= len(listed) and len({*listed}) == 1):
+            continue
+        is_unclear = True
+        for one in sharing if tagged else ():
+            texts = [text for i, of in enumerate(amounts) if currencies[i] == one for text in of]
+            shown = [float(re.sub(r"[^\d.]", "", text)) for text in texts]
+            known = tagged.get(one[0], ())
+            by_currency[one] = max(
+                (1, *listed), key=lambda scale: sum(amount * scale in known for amount in shown)
+            )
+    return {i: by_currency.get(one, 1) for i, one in enumerate(currencies) if one}, is_unclear
 
 
 def _parse_xml_report(body: bytes) -> Report:
@@ -466,7 +521,9 @@ def _xml_value(cell: etree._Element) -> Value:
     if cell.findtext("IsNumeric") == "true":
         return number(cell.findtext("NumericAmount"))
     text = " ".join((cell.findtext("NonNumbericText") or "").split())
-    return _clean(html.fromstring(text)) if "<" in text else text or None
+    with suppress(etree.ParserError):  # A cell with nothing but a comment.
+        return _clean(html.fromstring(text)) if "<" in text else text or None
+    return None
 
 
 def _clean(element: html.HtmlElement) -> str:

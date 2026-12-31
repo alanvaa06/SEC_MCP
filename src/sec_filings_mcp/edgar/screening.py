@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from sec_filings_mcp.edgar.financials import FinancialData
 from sec_filings_mcp.edgar.market import QUARTER, Market, Observation, kinds_of
 from sec_filings_mcp.errors import NotFoundError
-from sec_filings_mcp.parse.facts import CompanyFacts
+from sec_filings_mcp.parse.facts import CompanyFacts, Span
 from sec_filings_mcp.parse.figures import Financials, Frequency
 from sec_filings_mcp.parse.metrics import BY_NAME, RATIOS
 from sec_filings_mcp.parse.xml_text import parse_xml
@@ -22,6 +22,8 @@ _MAX_PAGES = 60
 _PAGES_AT_ONCE = 10
 _ATOM = "{http://www.w3.org/2005/Atom}"
 _ALL_PERIODS = 100
+_WHOLE = {Span.QUARTER, Span.YEAR}
+"""When a company changes its year, the months in between are not one to compare."""
 _COMPANIES_AT_ONCE = 4
 """All the facts of a large company take some 25 MB of memory."""
 
@@ -151,7 +153,7 @@ def _add(peers: Peers, cik: str, facts: CompanyFacts, period: str) -> None:
         (
             column
             for column in financials.columns(frequency, _ALL_PERIODS)
-            if _calendar(column.end - half, frequency) == period
+            if _calendar(column.end - half, frequency) == period and column.span in _WHOLE
         ),
         None,
     )

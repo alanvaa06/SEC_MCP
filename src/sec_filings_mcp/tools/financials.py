@@ -92,7 +92,7 @@ async def get_financials(
     filer = await tools.companies.resolve(company)
     chosen, with_ratios = _choose_metrics(metrics)
     loaded = await tools.financials.company_facts(filer.cik, as_of)
-    financials = Financials(loaded.facts, as_of, original=basis == "original")
+    financials = Financials(loaded.facts, original=basis == "original")
     columns = financials.columns(frequency, periods)
     if not columns:
         why = await _why_no_periods(context, filer, frequency, as_of, loaded)
@@ -150,6 +150,7 @@ async def get_financials(
             *([] if loaded.untagged else _blank_lately(financials, shown, columns[0])),
             *_before_splits(financials, shown, columns),
             *_changed_years(columns),
+            *(_other_currency(loaded.facts) if len(columns) < periods else ()),
             *_loading_notes(loaded),
             *filter(None, [await tools.companies.succession_note(filer.cik)]),
         ],
@@ -370,10 +371,10 @@ def _split_notes(facts: CompanyFacts, unit: str, rows: Sequence[Mapping[str, Any
     if "shares" not in unit:
         return []
     return [
-        f"The company split its stock {split.name}: reports filed through {split.last_before} do "
-        f"not reflect it, those from {split.first_after} do."
+        f"The company split its stock {split.name}: reports filed before {split.first_after} do "
+        "not reflect it."
         for split in Financials(facts).splits
-        if any(row["filed"] <= split.last_before for row in rows)
+        if any(row["filed"] < split.first_after for row in rows)
     ]
 
 
@@ -407,6 +408,15 @@ def _changed_years(columns: Sequence[Column]) -> list[str]:
     return [
         f"The company changed the end of its fiscal year: {', '.join(odd)} belong to a transition "
         "period, not to a fiscal year."
+    ]
+
+
+def _other_currency(facts: CompanyFacts) -> list[str]:
+    if facts.former_currency is None:
+        return []
+    currency, last = facts.former_currency
+    return [
+        f"The company reported in {currency} before: pass as_of='{last}' for the years up to then."
     ]
 
 
@@ -447,13 +457,13 @@ async def _why_no_periods(
     facts = loaded.facts
     if loaded.reports_with:
         return not_told_apart(filer.name, loaded.reports_with)
-    if as_of:
-        return f"Nothing this company had filed in XBRL by {as_of} covers such a period."
     if frequency != "annual" and Financials(facts).columns("annual", 1):
         return (
             "This company has no quarterly XBRL data: foreign filers of 20-F and 40-F only tag "
             "annual reports. Use frequency='annual', or read its 6-K filings."
         )
+    if as_of:
+        return f"Nothing this company had filed in XBRL by {as_of} covers such a period."
     note = await services(context).companies.succession_note(filer.cik)
     if frequency != "quarterly" and Financials(facts).columns("quarterly", 1):
         return (
@@ -537,15 +547,18 @@ async def get_concept_history(
         return ConceptHistory(
             company=CompanyRef.of(filer),
             matches=table(
-                ("concept", "label", "unit", "latest_end", "latest_value", "periods"),
+                (
+                    "concept", "label", "unit", "latest_end", "latest_value", "accession",
+                    "filed", "periods",
+                ),
                 [_summary(match) for match in matches],
             ),
-        )
+        )  # fmt: skip
     units = sorted(found.units, key=lambda name: len(found.units[name]), reverse=True)
     if unit and unit not in units:
         raise InvalidInputError(f"{found.qualified} is not in {unit}. It has: {', '.join(units)}.")
     chosen = unit or units[0]
-    versions = found.versions(chosen, as_of)
+    versions = found.versions(chosen)
     rows = _version_rows(facts, versions, span, restated_only=restated_only)
     shown, page = paginate(rows, offset, limit)
     return ConceptHistory(
@@ -574,12 +587,15 @@ def _summary(concept: Concept) -> dict[str, Any]:
     if not versions:
         return {"concept": concept.qualified, "label": concept.label, "unit": unit}
     newest = max(versions)
+    latest = versions[newest][-1]
     return {
         "concept": concept.qualified,
         "label": concept.label,
         "unit": unit,
         "latest_end": newest.end,
-        "latest_value": versions[newest][-1].value,
+        "latest_value": latest.value,
+        "accession": latest.source.accession,
+        "filed": latest.source.filed,
         "periods": len(versions),
     }
 

@@ -1,8 +1,8 @@
 """One filing's figures as its company presents them: statements and breakdowns."""
 
 import re
-from collections.abc import Sequence
-from typing import Annotated, Any
+from collections.abc import Mapping, Sequence
+from typing import Annotated, Any, NamedTuple
 
 from fastmcp import Context
 from pydantic import Field
@@ -253,7 +253,7 @@ async def get_breakdown(
             raise NotFoundError(
                 f"{concept!r} is not split by {name}. These are: {', '.join(available[:40])}."
             )
-    rows, columns = _breakdown_rows(chosen, name, labels, facts)
+    rows, columns = breakdown_rows(chosen, name, labels, facts)
     shown, page = paginate(rows, offset, limit)
     units = {row["unit"] for row in rows}
     return Breakdown(
@@ -277,7 +277,21 @@ _AXIS_NAMES = {
     "service": ("srt:ProductOrServiceAxis", "ifrs-full:ProductsAndServicesAxis"),
     "customer": ("srt:MajorCustomersAxis", "ifrs-full:MajorCustomersAxis"),
 }
-_CONSOLIDATION = ("ConsolidationItemsAxis", "SegmentConsolidationItemsAxis")
+_LEVELS = ("ConsolidationItemsAxis", "SegmentConsolidationItemsAxis")
+_SEGMENTS = ("OperatingSegmentsMember", "ReportableSegmentsMember")
+_TOTAL = "\uffff"
+
+
+class _RowKey(NamedTuple):
+    """What a row of a breakdown is about."""
+
+    concept: str
+    unit: str
+    member: str
+    also: str
+    """The members of other axes that narrow it."""
+    level: str
+    """Set if it is tagged as the figure of an operating or reportable segment."""
 
 
 def _choose_axis(facts: Sequence[InstanceFact], wanted: str) -> str:
@@ -342,7 +356,7 @@ def _axes(facts: Sequence[InstanceFact], labels: dict[str, str]) -> list[dict[st
     return rows
 
 
-def _breakdown_rows(
+def breakdown_rows(
     chosen: Sequence[InstanceFact],
     axis: str,
     labels: dict[str, str],
@@ -354,40 +368,59 @@ def _breakdown_rows(
     periods = sorted({fact.period for fact in chosen}, key=lambda p: (p.end, -p.days), reverse=True)
     names = {period: _span_name(period) for period in periods}
     order = {concept: number for number, concept in enumerate(concepts)}
-    rows: dict[tuple[str, str, str], dict[str, Any]] = {}
+    rows: dict[_RowKey, dict[str, Any]] = {}
     for fact in chosen:
         member = next(value for name, value in fact.dimensions if name == axis)
-        others = "; ".join(
+        others = [
             readable_name(value, labels)
-            for name, value in fact.dimensions
-            if name != axis and not name.endswith(_CONSOLIDATION)
-        )
-        extra = "; ".join(
-            readable_name(value, labels)
-            for name, value in fact.dimensions
-            if name.endswith(_CONSOLIDATION)
-            and not value.endswith(("OperatingSegmentsMember", "ReportableSegmentsMember"))
-        )
-        also = "; ".join(part for part in (others, extra) if part)
-        row = rows.setdefault(
-            (fact.concept, member, also),
-            {
-                "concept": _short(fact.concept),
-                "member": readable_name(member, labels),
-                "also_by": also or None,
-                "unit": fact.unit,
-            },
-        )
-        row[names[fact.period]] = fact.value
+            for name, value in sorted(fact.dimensions, key=lambda one: one[0].endswith(_LEVELS))
+            if name != axis and not value.endswith(_SEGMENTS)
+        ]
+        level = next((value for _, value in fact.dimensions if value.endswith(_SEGMENTS)), "")
+        key = _RowKey(fact.concept, fact.unit or "", member, "; ".join(others), level)
+        rows.setdefault(key, {})[names[fact.period]] = fact.value
     for fact in totals:
         if fact.period in names:
-            row = rows.setdefault(
-                (fact.concept, "\uffff", ""),
-                {"concept": _short(fact.concept), "member": "(total)", "unit": fact.unit},
-            )
-            row.setdefault(names[fact.period], fact.value)
-    ordered = sorted(rows, key=lambda key: (order[key[0]], key[2] != "", key[1] == "\uffff"))
-    return [rows[key] for key in ordered], list(names.values())
+            key = _RowKey(fact.concept, fact.unit or "", _TOTAL, "", "")
+            rows.setdefault(key, {}).setdefault(names[fact.period], fact.value)
+    ordered = sorted(
+        _merged_levels(rows, labels).items(),
+        key=lambda item: (order[item[0].concept], item[0].also != "", item[0].member == _TOTAL),
+    )
+    return [
+        {
+            "concept": _short(key.concept),
+            "unit": key.unit,
+            "member": "(total)" if key.member == _TOTAL else readable_name(key.member, labels),
+            "also_by": key.also or None,
+            **values,
+        }
+        for key, values in ordered
+    ], list(names.values())
+
+
+def _merged_levels(
+    rows: Mapping[_RowKey, dict[str, Any]], labels: dict[str, str]
+) -> dict[_RowKey, dict[str, Any]]:
+    """Leave out that a segment's figure is of an operating segment, unless it tells two apart.
+
+    Some companies tag sales to customers without it, and those that include sales between
+    segments with it.
+    """
+    groups: dict[_RowKey, dict[str, dict[str, Any]]] = {}
+    for key, values in rows.items():
+        groups.setdefault(key._replace(level=""), {})[key.level] = values
+    merged: dict[_RowKey, dict[str, Any]] = {}
+    for key, levels in groups.items():
+        together: dict[str, Any] = {}
+        cells = [cell for values in levels.values() for cell in values.items()]
+        if all(together.setdefault(period, value) == value for period, value in cells):
+            merged[key] = together
+            continue
+        for level, values in levels.items():
+            also = [key.also, readable_name(level, labels) if level else ""]
+            merged[key._replace(also="; ".join(filter(None, also)))] = values
+    return merged
 
 
 def _span_name(period: Period) -> str:

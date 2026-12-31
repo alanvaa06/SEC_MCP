@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -69,7 +69,7 @@ class FinancialData:
         self._filings = filings
 
     async def company_facts(self, cik: str, as_of: date | None = None) -> LoadedFacts:
-        """Return every fact of a company.
+        """Return every fact of a company, or those that were public on a date.
 
         The SEC's own collection misses some reports, at times for months, and of a joint report
         it files the main company's figures under any one of the companies. The newest ones that
@@ -97,10 +97,19 @@ class FinancialData:
                 extra = as_company_facts(found, filing.accession, filing.form, filing.filed)
                 data = _merge(data, extra)
                 added.append(filing)
+        if as_of:
+            day = as_of.isoformat()
+            data = {**data, "facts": _only(data["facts"], lambda row: row["filed"] <= day)}
         if not data["facts"]:
             company = await self._companies.resolve(cik)
             if parent:
                 raise NotFoundError(not_told_apart(company.name, parent))
+            if as_of and known:
+                raise NotFoundError(
+                    f"{company.name} had filed nothing with XBRL by {as_of}: its first such report "
+                    f"is from {min(known.values())}. If the business is older, it may have filed "
+                    "under another CIK: find_company lists companies with a similar name."
+                )
             raise NotFoundError(
                 f"{company.name} has no XBRL financial data: companies tag their reports since "
                 "2009-2011, and people and most funds never do. For older reports, read the text "
@@ -161,7 +170,7 @@ class FinancialData:
             *(self._filings.open(index_url(cik, accession)) for accession in accessions)
         )
         joint = {filing.accession for filing in opened if filing.is_joint}
-        return {**data, "facts": _without(data["facts"], joint)}
+        return {**data, "facts": _only(data["facts"], lambda row: row["accn"] not in joint)}
 
     async def _own_facts(self, filing: OpenFiling) -> list[InstanceFact] | None:
         """Return the facts of the company named, or of the main one, in a joint report.
@@ -254,9 +263,12 @@ class FinancialData:
         """Return one rendered statement or note.
 
         In a few filings the heading of a statement says "in Thousands" of whole amounts: another
-        statement that shares one with it tells.
+        statement that shares one with it tells. And where two currencies have the same sign, the
+        facts of the filing tell which scale is whose.
         """
         report = await self._rendered(filing, entry)
+        if report.has_unclear_scales and (facts := await self._instance_or_none(filing)):
+            return await self._rendered(filing, entry, tagged=_by_unit(facts))
         if not report.may_be_whole or entry.category != "statement":
             return report
         whole = await self._rendered(filing, entry, is_whole=True)
@@ -271,11 +283,18 @@ class FinancialData:
         return report
 
     async def _rendered(
-        self, filing: OpenFiling, entry: ReportEntry, *, is_whole: bool = False
+        self,
+        filing: OpenFiling,
+        entry: ReportEntry,
+        *,
+        is_whole: bool = False,
+        tagged: Mapping[str, set[float]] | None = None,
     ) -> Report:
         url = f"{folder_url(filing.cik, filing.accession)}/{entry.file}"
         body = await self._client.get(url, ttl=FOREVER)
-        return await asyncio.to_thread(parse_report, body, entry.file, is_whole=is_whole)
+        return await asyncio.to_thread(
+            parse_report, body, entry.file, is_whole=is_whole, tagged=tagged
+        )
 
     async def frame(self, concept: str, unit: str, period: str) -> list[dict[str, Any]]:
         """Return one concept across all companies for a calendar period, such as `CY2025Q3I`."""
@@ -293,6 +312,15 @@ class FinancialData:
             self._client.cache.put(url, b'{"data": []}', DAYS_1)
             return []
         return rows
+
+
+def _by_unit(facts: Iterable[InstanceFact]) -> dict[str, set[float]]:
+    """Collect the amounts that a filing tags, without their sign."""
+    amounts: dict[str, set[float]] = {}
+    for fact in facts:
+        if fact.unit and not isinstance(fact.value, str):
+            amounts.setdefault(fact.unit, set()).add(abs(fact.value))
+    return amounts
 
 
 def _instance_document(filing: OpenFiling) -> Document | None:
@@ -351,15 +379,15 @@ def _filings_in(data: Mapping[str, Any], names: Collection[str] = ()) -> dict[st
     return {accession: date.fromisoformat(day) for accession, day in filed.items()}
 
 
-def _without(facts: Mapping[str, Any], filings: Collection[str]) -> dict[str, Any]:
-    """Drop the facts of some filings."""
+def _only(facts: Mapping[str, Any], wanted: Callable[[Mapping[str, Any]], bool]) -> dict[str, Any]:
+    """Keep the facts whose row passes a test."""
     left: dict[str, Any] = {}
     for taxonomy, concepts in facts.items():
         for name, concept in concepts.items():
             for unit, rows in concept["units"].items():
-                if others := [row for row in rows if row["accn"] not in filings]:
+                if chosen := [row for row in rows if wanted(row)]:
                     kept = left.setdefault(taxonomy, {}).setdefault(name, {**concept, "units": {}})
-                    kept["units"][unit] = others
+                    kept["units"][unit] = chosen
     return left
 
 

@@ -128,7 +128,7 @@ class Concept:
         """Name with its taxonomy: `us-gaap:Revenues`."""
         return f"{self.taxonomy}:{self.name}"
 
-    def facts(self, unit: str, as_of: date | None = None) -> list[Fact]:
+    def facts(self, unit: str) -> list[Fact]:
         """Return the values reported in a unit, oldest filing first."""
         facts = [
             Fact(
@@ -142,17 +142,16 @@ class Concept:
             for row in self.units.get(unit, ())
             if self.taxonomy == "ecd" or not row["form"].startswith(PROXY_FORMS)
         ]
-        known = [fact for fact in facts if as_of is None or fact.source.filed <= as_of]
-        return sorted(known, key=lambda fact: (fact.source.filed, fact.source.accession))
+        return sorted(facts, key=lambda fact: (fact.source.filed, fact.source.accession))
 
-    def versions(self, unit: str, as_of: date | None = None) -> dict[Period, list[Fact]]:
+    def versions(self, unit: str) -> dict[Period, list[Fact]]:
         """Group values by period: the first report, then each filing that changed the value.
 
         Two kinds of change are slips, not restatements. The same amount with the opposite sign:
         see `_has_wrong_sign`. And most values that quarterly reports, which have no column for
         it, give for a whole year: they are mentions in the notes, or have the wrong dates.
         """
-        facts = self.facts(unit, as_of)
+        facts = self.facts(unit)
         periods: dict[float, set[Period]] = {}
         for fact in facts:
             periods.setdefault(fact.value, set()).add(fact.period)
@@ -247,6 +246,21 @@ class CompanyFacts:
                 if len(unit) == 3 and unit.isupper():
                     counts[unit] += sum(row["filed"] >= self._recently for row in rows)
         return counts.most_common(1)[0][0] if counts else "USD"
+
+    @cached_property
+    def former_currency(self) -> tuple[str, date] | None:
+        """The currency of its older reports, if another one, and when it filed the last."""
+        by_filing: dict[str, Counter[str]] = {}
+        for concept in self.concepts.values():
+            for unit, rows in concept.units.items():
+                if len(unit) == 3 and unit.isupper():
+                    for row in rows:
+                        by_filing.setdefault(row["filed"], Counter())[unit] += 1
+        for filed in sorted(by_filing, reverse=True):
+            unit = by_filing[filed].most_common(1)[0][0]
+            if unit != self.currency:
+                return unit, date.fromisoformat(filed)
+        return None
 
     @cached_property
     def _sources(self) -> dict[Source, tuple[int | None, str | None, date]]:

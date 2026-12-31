@@ -7,11 +7,13 @@ from typing import Any
 
 import pytest
 
-from sec_filings_mcp.parse.facts import CompanyFacts
+from sec_filings_mcp.parse.facts import CompanyFacts, Period
 from sec_filings_mcp.parse.figures import Financials, Frequency
+from sec_filings_mcp.parse.instance import InstanceFact, parse_instance
 from sec_filings_mcp.parse.metrics import BY_NAME
 from sec_filings_mcp.parse.reports import parse_report
 from sec_filings_mcp.tools.financials import scale_warnings
+from sec_filings_mcp.tools.statements import breakdown_rows
 
 REVENUE = "Revenues"
 CASH_FLOW = "NetCashProvidedByUsedInOperatingActivities"
@@ -38,9 +40,14 @@ class Books:
                  "filed": filed, "fy": year, "fp": name}
             )  # fmt: skip
 
+    @property
+    def facts(self) -> CompanyFacts:
+        """All that was filed."""
+        return CompanyFacts({"facts": {"us-gaap": self._concepts}})
+
     def read(self, *, original: bool = False) -> Financials:
         """Read them back."""
-        return Financials(CompanyFacts({"facts": {"us-gaap": self._concepts}}), original=original)
+        return Financials(self.facts, original=original)
 
 
 def _figures(financials: Financials, metric: str, frequency: Frequency) -> dict[str, float | None]:
@@ -263,6 +270,10 @@ def test_names_over_columns_also_cover_the_footnote_marks() -> None:
             ("$ 943,638", "$ 52", "$ 869,220"), (943_638_000, 52_000_000, 869_220_000),
         ),
         (
+            "$ in Thousands, € in Millions, $ in Millions", ("USD ($)", "MXN ($)", "EUR (€)"),
+            ("$ 1,700", "$ 2,417,009", "€ 75"), (1_700_000_000, 2_417_009_000, 75_000_000),
+        ),
+        (
             "₫ in Millions", ("VND (₫)", "USD ($)", "VND (₫)"),
             ("₫ 90,178,628", "$ 3,589,770,630", "44,019,015"),
             (90_178_628_000_000, 3_589_770_630, 44_019_015_000_000),
@@ -296,7 +307,10 @@ def test_each_currency_has_its_own_scale(
         values="".join(f'<td class="num">{amount}</td>' for amount in amounts),
     )
     body = page.encode("ascii", "xmlcharrefreplace")
-    assert parse_report(body, "R4.htm").rows[0].values == values
+    tagged: dict[str, set[float]] = {}
+    for currency, value in zip(columns, values, strict=True):
+        tagged.setdefault(currency[:3], set()).add(abs(value))
+    assert parse_report(body, "R4.htm", tagged=tagged).rows[0].values == values
 
 
 def test_a_gross_profit_left_behind_by_a_restatement_is_computed_anew() -> None:
@@ -325,3 +339,175 @@ def test_a_gross_profit_that_leaves_costs_out_is_not_given() -> None:
     financials = books.read()
     assert _figures(financials, "gross_profit", "annual") == {"FY2025": None}
     assert "65% of revenue" in financials.gaps["gross_profit", "FY2025"]
+
+
+def _split_company() -> Books:
+    """Four quarterly dividends of a dollar, a 2-for-1 split, and one report after it."""
+    books = Books()
+    dividend, per_share = "CommonStockDividendsPerShareDeclared", "USD/shares"
+    for number, (start, end, filed) in enumerate(
+        [
+            ("2024-01-01", "2024-03-31", "2024-05-01"),
+            ("2024-04-01", "2024-06-30", "2024-08-01"),
+            ("2024-07-01", "2024-09-30", "2024-11-01"),
+        ],
+        start=1,
+    ):
+        report = ("10-Q", filed, 2024, f"Q{number}")
+        books.file(*report, (REVENUE, start, end, 25))
+        books.file(*report, (dividend, start, end, 1.0), unit=per_share)
+        books.file(*report, (SHARES, start, end, 1000), unit="shares")
+    year = ("2024-01-01", "2024-12-31")
+    books.file("10-K", "2025-02-10", 2024, "FY", (REVENUE, *year, 100))
+    books.file("10-K", "2025-02-10", 2024, "FY", (dividend, *year, 4.0), unit=per_share)
+    books.file("10-K", "2025-02-10", 2024, "FY", (SHARES, *year, 1000), unit="shares")
+    after = ("10-Q", "2025-05-01", 2025, "Q1")
+    quarter, before = ("2025-01-01", "2025-03-31"), ("2024-01-01", "2024-03-31")
+    books.file(*after, (REVENUE, *quarter, 30), (REVENUE, *before, 25))
+    books.file(*after, (dividend, *quarter, 0.5), unit=per_share)
+    counts = [(SHARES, *period, 2000.0) for period in (quarter, before, year)]
+    books.file(*after, *counts, unit="shares")
+    return books
+
+
+def test_the_last_report_before_a_restated_one_does_not_reflect_a_split() -> None:
+    financials = _split_company().read()
+    columns = financials.columns("annual", 1)
+    (dividends,) = financials.series(BY_NAME["dividends_per_share"], columns).figures
+    assert dividends
+    assert dividends.value == 4.0
+    (split,) = financials.splits_since(dividends.terms[0].fact)
+    assert split.name == "2-for-1"
+
+
+def test_amounts_per_share_are_not_added_up_across_a_split() -> None:
+    financials = _split_company().read()
+    columns = financials.columns("ttm", 1)
+    series = financials.series(BY_NAME["dividends_per_share"], columns)
+    assert series.figures == [None]
+    assert "2-for-1 split came between the reports" in " ".join(financials.gaps.values())
+
+
+def test_a_company_that_tags_only_years_has_no_quarters() -> None:
+    """The last quarter would have to be a year less three quarters that nobody reported."""
+    books = Books()
+    for year in (2023, 2024):
+        books.file(
+            "20-F", f"{year + 1}-03-30", year, "FY",
+            (REVENUE, f"{year}-01-01", f"{year}-12-31", 100),
+        )  # fmt: skip
+    financials = books.read()
+    assert len(financials.columns("annual", 4)) == 2
+    assert not financials.columns("quarterly", 4)
+    assert not financials.columns("ttm", 4)
+
+
+def test_the_currency_a_company_left_is_remembered() -> None:
+    books = Books()
+    for year in (2021, 2022):
+        books.file(
+            "20-F", f"{year}-08-04", year, "FY",
+            (REVENUE, f"{year - 1}-07-01", f"{year}-06-30", 100), unit="GBP",
+        )  # fmt: skip
+    last = ("2022-07-01", "2023-06-30")
+    books.file("20-F", "2023-08-04", 2023, "FY", (REVENUE, *last, 130), ("Assets", *last, 900))
+    assert books.facts.currency == "USD"
+    assert books.facts.former_currency == ("GBP", date(2022, 8, 4))
+
+
+UNITS = """<table class="report">
+<tr><th class="tl" colspan="1" rowspan="1"><div><strong>{title}</strong></div></th>{columns}</tr>
+{rows}</table>
+"""
+_KINDS = {
+    "money": ("us-gaap_Revenues", "xbrli:monetaryItemType"),
+    "count": ("us-gaap_NumberOfRealEstateProperties", "xbrli:decimalItemType"),
+    "area": ("us-gaap_AreaOfRealEstateProperty", "dtr-types:areaItemType"),
+    "text": ("dei_EntityTaxIdentificationNumber", "dei:employerIdItemType"),
+}
+
+
+def _units_page(title: str, columns: Sequence[str], rows: Sequence[tuple[str, str, str]]) -> bytes:
+    link = "<a onclick=\"Show.showAR(this, 'defref_{}', window);\">{}</a>"
+    page = UNITS.format(
+        title=title,
+        columns="".join(f'<th class="th"><div>{column}</div></th>' for column in columns),
+        rows="".join(
+            f'<tr class="re"><td class="pl">{link.format(_KINDS[kind][0], label)}</td>'
+            f'<td class="nump">{amount}</td></tr>'
+            for kind, label, amount in rows
+        ),
+    )
+    return page.encode() + b"".join(
+        f'<table id="defref_{concept}"><tr><td><strong> Data Type:</strong></td>'
+        f"<td>{kind}</td></tr></table>".encode()
+        for concept, kind in _KINDS.values()
+    )
+
+
+@pytest.mark.parametrize(
+    ("title", "column", "rows", "values"),
+    [
+        (
+            "Lease (Details)<br> ft² in Thousands, robotaxi in Millions, $ in Millions",
+            "Dec. 31, 2025 USD ($) ft² robotaxi",
+            [
+                ("money", "Rent", "$ 12"), ("area", "Area | ft²", "350"),
+                ("count", "Cars | robotaxi", "2"),
+            ],
+            (12_000_000, 350_000, 2_000_000),
+        ),
+        (
+            "Lease (Details)<br> $ in Millions", "Dec. 31, 2025 USD ($) ft²",
+            [("money", "Rent", "$ 12"), ("area", "Area | ft²", "350")], (12_000_000, 350),
+        ),
+        (
+            "Cover - USD ($)<br> $ in Millions", "Dec. 31, 2025",
+            [("text", "Tax number", "94-2404110"), ("money", "Float", "$ 3")],
+            ("94-2404110", 3_000_000),
+        ),
+    ],
+)  # fmt: skip
+def test_each_unit_has_its_own_scale(
+    title: str, column: str, rows: Sequence[tuple[str, str, str]], values: Sequence[float | str]
+) -> None:
+    report = parse_report(_units_page(title, [column], rows), "R4.htm")
+    assert tuple(row.values[0] for row in report.rows) == values
+
+
+INSTANCE = b"""<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance"
+ xmlns:us-gaap="http://fasb.org/us-gaap/2025" xmlns:iso4217="http://www.xbrl.org/2003/iso4217">
+<xbrli:context id="c"><xbrli:entity/><xbrli:period><xbrli:instant>2025-12-31</xbrli:instant>
+</xbrli:period></xbrli:context>
+<xbrli:unit id="u"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+<us-gaap:LongTermDebt contextRef="c" unitRef="u" decimals="-8">40000000000</us-gaap:LongTermDebt>
+<us-gaap:LongTermDebt contextRef="c" unitRef="u" decimals="-6">39973000000</us-gaap:LongTermDebt>
+<us-gaap:LongTermDebt contextRef="c" unitRef="u" decimals="-9">40000000000</us-gaap:LongTermDebt>
+</xbrli:xbrl>"""
+
+
+def test_the_most_exact_of_the_values_of_a_fact_is_kept() -> None:
+    (fact,) = parse_instance(INSTANCE)
+    assert fact.value == 39_973_000_000
+
+
+def _segment_fact(value: float, *members: tuple[str, str], unit: str = "USD") -> InstanceFact:
+    period = Period(date(2025, 12, 31), date(2025, 1, 1))
+    return InstanceFact("us-gaap:Revenues", period, value, unit, tuple(sorted(members)))
+
+
+def test_sales_of_a_segment_with_and_without_those_to_others_are_two_rows() -> None:
+    engines = ("us-gaap:StatementBusinessSegmentsAxis", "x:EnginesMember")
+    parts = ("us-gaap:StatementBusinessSegmentsAxis", "x:PartsMember")
+    segments = ("srt:ConsolidationItemsAxis", "us-gaap:OperatingSegmentsMember")
+    facts = [
+        _segment_fact(90, engines), _segment_fact(100, engines, segments),
+        _segment_fact(40, parts), _segment_fact(40, parts, segments),
+        _segment_fact(35, parts, unit="EUR"), _segment_fact(130),
+    ]  # fmt: skip
+    rows, (column,) = breakdown_rows(facts[:-1], engines[0], {}, facts)
+    shown = [(row["member"], row["also_by"], row["unit"], row[column]) for row in rows]
+    assert shown == [
+        ("Engines", None, "USD", 90), ("Parts", None, "USD", 40), ("Parts", None, "EUR", 35),
+        ("(total)", None, "USD", 130), ("Engines", "Operating Segments", "USD", 100),
+    ]  # fmt: skip

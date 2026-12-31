@@ -72,11 +72,11 @@ async def rank_insider_trades(
     offset: OffsetArg = 0,
     limit: Annotated[int, Field(ge=1, le=100)] = 25,
 ) -> InsiderRanking:
-    """Find the listed companies whose insiders bought or sold most, from all Forms 4 filed in a
-    quarter.
+    """Find the companies whose insiders bought or sold most, from all Forms 4 filed in a quarter.
 
-    The SEC publishes the file after the quarter ends. For the trades behind a row, or anything
-    newer, use get_insider_activity on that company.
+    Covers companies listed today: past quarters lack those delisted or acquired since. The SEC
+    publishes the file after the quarter ends. For the trades behind a row, or anything newer, use
+    get_insider_activity on that company.
     """
     tools = services(context)
     view = await tools.insider_market.trades(

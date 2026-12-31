@@ -93,8 +93,6 @@ def test_a_restatement_is_a_new_version() -> None:
     )  # fmt: skip
     (versions,) = concept.versions("USD").values()
     assert [(fact.value, fact.source.accession) for fact in versions] == [(100, "a"), (90, "c")]
-    (then,) = concept.versions("USD", as_of=date(2024, 12, 31)).values()
-    assert [fact.value for fact in then] == [100]
 
 
 @pytest.mark.parametrize(

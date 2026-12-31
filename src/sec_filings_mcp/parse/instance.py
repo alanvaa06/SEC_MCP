@@ -1,5 +1,6 @@
 """XBRL instance documents: every fact a filing tags, with the dimensions it is broken down by."""
 
+import math
 import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
@@ -46,6 +47,7 @@ def parse_instance(body: bytes) -> list[InstanceFact]:
     }
     units = {node.get("id"): _unit(node) for node in root.iter(f"{_XBRLI}unit")}
     facts: dict[tuple[object, ...], InstanceFact] = {}
+    precisions: dict[tuple[object, ...], float] = {}
     for node in root:
         reference = node.get("contextRef")
         if reference is None or not isinstance(node.tag, str) or node.tag.startswith(_NOT_FACTS):
@@ -64,8 +66,12 @@ def parse_instance(body: bytes) -> list[InstanceFact]:
             except ValueError:
                 continue
         fact = InstanceFact(f"{prefix}:{name.localname}", context[0], value, unit, context[1])
-        # A value shown in several places is tagged each time, sometimes with less precision.
-        facts.setdefault((fact.concept, fact.period, unit, fact.dimensions), fact)
+        # A value shown in several places is tagged each time: "$40.0 billion" in the text, and
+        # 39,973 in the statement.
+        key = (fact.concept, fact.period, unit, fact.dimensions)
+        precision = _precision(node)
+        if key not in facts or precision > precisions[key]:
+            facts[key], precisions[key] = fact, precision
     return list(facts.values())
 
 
@@ -140,6 +146,14 @@ def _context(node: etree._Element) -> tuple[Period, tuple[Dimension, ...]] | Non
         Period(_day(end), _day(start) if start else None),
         tuple(sorted(members)),
     )
+
+
+def _precision(node: etree._Element) -> float:
+    """Return how many decimals a value is exact to: -6 for one in millions."""
+    try:
+        return float(node.get("decimals") or "-inf")
+    except ValueError:
+        return -math.inf
 
 
 def _day(text: str) -> date:
