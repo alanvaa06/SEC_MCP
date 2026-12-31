@@ -16,20 +16,29 @@ from sec_filings_mcp.server import TOOLSETS, build_server
 def main(arguments: Sequence[str] | None = None) -> None:
     """Start the server, or say on stderr why it cannot."""
     options = _parser().parse_args(arguments)
-    # Over stdio, stdout belongs to the protocol.
-    logging.basicConfig(
-        stream=sys.stderr,
-        level=options.log_level.upper(),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
-    logging.getLogger("httpx2").setLevel(logging.WARNING)
-    logging.getLogger("fastmcp").setLevel(options.log_level.upper())
+    set_up_logging(options.log_level)
     try:
         _run(options)
     except ConfigError as error:
         sys.exit(f"sec-filings-mcp: {error}")
     except KeyboardInterrupt:
         sys.exit(130)
+
+
+_WITH_CONTENTS = ("fastmcp.server.mixins.mcp_operations", "mcp", "sse_starlette")
+"""When debugging these write down calls and answers, with figures that are the user's own."""
+
+
+def set_up_logging(level: str) -> None:
+    """Send logs to stderr: over stdio, stdout belongs to the protocol."""
+    least = logging.getLevelNamesMapping()[level.upper()]
+    logging.basicConfig(
+        stream=sys.stderr, level=least, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
+    logging.getLogger("fastmcp").setLevel(least)
+    for name in _WITH_CONTENTS:
+        logging.getLogger(name).setLevel(max(least, logging.INFO))
 
 
 def _run(options: argparse.Namespace) -> None:

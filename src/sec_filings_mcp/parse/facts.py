@@ -8,7 +8,7 @@ fiscal labels are worked out from the company's own year ends.
 import re
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from difflib import SequenceMatcher
 from enum import StrEnum
@@ -127,14 +127,7 @@ class Concept:
     def facts(self, unit: str) -> list[Fact]:
         """Return the values reported in a unit, oldest filing first."""
         facts = [
-            Fact(
-                Period(
-                    date.fromisoformat(row["end"]),
-                    date.fromisoformat(row["start"]) if "start" in row else None,
-                ),
-                row["val"],
-                Source(row["accn"], row["form"], date.fromisoformat(row["filed"])),
-            )
+            _fact(row)
             for row in self.units.get(unit, ())
             if self.taxonomy == "ecd" or not row["form"].startswith(PROXY_FORMS)
         ]
@@ -204,6 +197,35 @@ class CompanyFacts:
                     body["units"],
                 )  # fmt: skip
                 self.concepts[concept.qualified] = concept
+
+    def until(self, day: date) -> "CompanyFacts":
+        """Return only what the filings up to a day say."""
+        last = day.isoformat()
+        known = CompanyFacts({"entityName": self.name}, self.since)
+        for name, concept in self.concepts.items():
+            units = {
+                unit: rows
+                for unit, every in concept.units.items()
+                if (rows := [row for row in every if row["filed"] <= last])
+            }
+            if units:
+                known.concepts[name] = replace(concept, units=units)
+        return known
+
+    def amounts(self, end: date, unit: str) -> Iterator[tuple[Concept, Fact]]:
+        """Return what is reported for a day, or for a period up to it, under any concept."""
+        for concept, row in self._by_end.get((end.isoformat(), unit), ()):
+            yield concept, _fact(row)
+
+    @cached_property
+    def _by_end(self) -> dict[tuple[str, str], list[tuple[Concept, Mapping[str, Any]]]]:
+        found: dict[tuple[str, str], list[tuple[Concept, Mapping[str, Any]]]] = {}
+        for concept in self.concepts.values():
+            if concept.taxonomy not in {"dei", "ecd", "ffd"}:
+                for unit, rows in concept.units.items():
+                    for row in rows:
+                        found.setdefault((row["end"], unit), []).append((concept, row))
+        return found
 
     def concept(self, name: str) -> Concept | None:
         """Find a concept by name, with or without its taxonomy, in any case.
@@ -365,6 +387,12 @@ class CompanyFacts:
     def is_reported_end(self, end: date) -> bool:
         """Check that a filing of the company is about the period up to a date."""
         return any(end == own for _, _, own in self._sources.values())
+
+
+def _fact(row: Mapping[str, Any]) -> Fact:
+    start = date.fromisoformat(row["start"]) if "start" in row else None
+    source = Source(row["accn"], row["form"], date.fromisoformat(row["filed"]))
+    return Fact(Period(date.fromisoformat(row["end"]), start), row["val"], source)
 
 
 def without_rounded(versions: Iterable[Fact]) -> list[Fact]:

@@ -10,7 +10,7 @@ from sec_filings_mcp.errors import InvalidInputError
 from sec_filings_mcp.parse.datasets import month_end
 
 
-def _listed(value: Any) -> Any:
+def listed(value: Any) -> Any:
     """Take `10-K` or `10-K, 10-Q` for a list, which is how models often write one."""
     if not isinstance(value, str):
         return value
@@ -23,7 +23,7 @@ def _listed(value: Any) -> Any:
 
 
 ManyArg = Annotated[
-    list[Annotated[str, Field(max_length=150)]], BeforeValidator(_listed), Field(max_length=60)
+    list[Annotated[str, Field(max_length=150)]], BeforeValidator(listed), Field(max_length=60)
 ]
 """Several words or codes. The length of each keeps a search from being made to crawl."""
 CompanyArg = Annotated[

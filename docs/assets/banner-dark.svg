@@ -17,7 +17,7 @@
 <text x="56" y="244" font-size="76" font-weight="700" letter-spacing="-2.5">MCP</text>
 <text x="56" y="312" font-size="23">Ask about any company that files with the SEC.</text>
 <text x="56" y="346" font-size="23">Get the figure and the filing it came from.</text>
-<text class="soft" x="56" y="410" font-size="20">20 tools, 64 metrics, live from EDGAR, no API key</text>
+<text class="soft" x="56" y="410" font-size="20">21 tools, 64 metrics, live from EDGAR, no API key</text>
 <g class="page"><rect x="572" y="40" width="580" height="272" rx="4" fill="var(--paper)" stroke="var(--edge)"/>
 <text x="862" y="78" font-size="20" font-weight="700" text-anchor="middle">CONSOLIDATED STATEMENTS OF OPERATIONS</text>
 <text class="soft" x="862" y="102" font-size="18" text-anchor="middle">Apple Inc., Form 10-K, in millions of dollars</text>

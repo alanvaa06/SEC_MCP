@@ -86,8 +86,10 @@ def _what_is_wrong(tool: str, error: InvalidArguments, schema: dict[str, Any]) -
             is_misnamed = True
             problems.append(f"`{argument}` is required")
         else:
-            given = str(problem["input"])[:60]
-            problems.append(f"`{argument}`: {problem['msg']}, not {given!r}")
+            given = problem["input"]
+            # A list or a row may hold figures of the user's own: errors are logged and passed on.
+            what = "" if isinstance(given, list | dict) else f", not {str(given)[:60]!r}"
+            problems.append(f"`{argument}`: {problem['msg']}{what}")
     message = f"{tool}: {'; '.join(dict.fromkeys(problems))}."
     if not is_misnamed:
         return message

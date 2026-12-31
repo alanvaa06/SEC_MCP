@@ -16,6 +16,7 @@ from sec_filings_mcp.config import Settings
 from sec_filings_mcp.edgar.services import Services
 from sec_filings_mcp.sec.client import SecClient
 from sec_filings_mcp.tools import (
+    checks,
     companies,
     filings,
     financials,
@@ -32,7 +33,7 @@ from sec_filings_mcp.tools.registry import ArgumentErrors
 
 TOOLSETS = {
     "filings": (filings.toolset,),
-    "financials": (financials.toolset, statements.toolset),
+    "financials": (financials.toolset, statements.toolset, checks.toolset),
     "ownership": (insiders.toolset, stakes.toolset, institutions.toolset, funds.toolset),
     "governance": (governance.toolset,),
     "market": (screening.toolset, market.toolset),
@@ -45,6 +46,7 @@ SEC EDGAR filings and the data in them, read live from the SEC.
 Choosing a tool
 - Numbers: get_financials for the usual figures over time; get_concept_history for any other XBRL \
 concept; get_statement for a statement as filed; get_breakdown by segment, product or region.
+- Figures the user already has, in a spreadsheet or document: read it, then check_figures.
 - Words: list_filings, then get_filing for its documents and sections, then read_filing for one \
 section, or search_in_filing for a passage. compare_filings shows what changed between two.
 - Unknown company: search_filings (words in any filing since 2001), screen_companies (by figures).

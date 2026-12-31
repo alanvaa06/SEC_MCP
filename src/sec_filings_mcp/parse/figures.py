@@ -28,7 +28,7 @@ from sec_filings_mcp.parse.metrics import (
     costs_left_out,
     describe,
 )
-from sec_filings_mcp.parse.splits import Split, declared_splits, splits_in
+from sec_filings_mcp.parse.splits import Split, dated_by_earnings, declared_splits, splits_in
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +106,7 @@ class Financials:
         self._original = original
         self._versions: dict[tuple[str, str], dict[Period, list[Fact]]] = {}
         self._by_end: dict[tuple[str, str], dict[date, list[Period]]] = {}
+        self._last_stated: dict[tuple[str, str], dict[tuple[Period, float], date]] = {}
         self._reports: dict[tuple[str, str], dict[Period, dict[str, Source]]] = {}
         self._with_columns: dict[tuple[date | None, date, bool], set[Source]] = {}
         self.currency = facts.currency
@@ -135,7 +136,16 @@ class Financials:
             for fact in concept.facts(unit)
         ]
         counts = [(filed, count) for filed, (_, count) in newest.items()]
-        found += declared_splits(ratios, counts, found)
+        per_share = [
+            [(fact.source.filed, fact.value) for fact in versions]
+            for name in _EARNINGS_PER_SHARE
+            for concept in self._concepts(BY_NAME[name].concepts)
+            if (unit := self._unit(BY_NAME[name], concept))
+            for versions in self._every_version(concept, unit).values()
+        ]
+        found += [
+            dated_by_earnings(split, per_share) for split in declared_splits(ratios, counts, found)
+        ]
         return sorted(found, key=lambda split: split.first_after)
 
     def splits_since(self, fact: Fact) -> list[Split]:
@@ -212,6 +222,23 @@ class Financials:
             "shares": "shares",
         }[metric.unit]
         return MetricSeries(metric, unit, [self.figure(metric, column) for column in columns])
+
+    def first_reports(self, metrics: Iterable[Metric], column: Column) -> list[date]:
+        """Return when amounts for the end of a period were filed, the first time first."""
+        filed: set[date] = set()
+        for metric in metrics:
+            for name in metric.parts:
+                if name in BY_NAME:
+                    filed.update(self.first_reports([BY_NAME[name]], column))
+            for concept in self._concepts(name for name in metric.parts if name not in BY_NAME):
+                if unit := self._unit(metric, concept):
+                    reports = self._reports_on(concept, unit)
+                    filed.update(
+                        source.filed
+                        for period in _near(self._ends(concept, unit), column.end)
+                        for source in reports[period].values()
+                    )
+        return sorted(filed)
 
     def figure(self, metric: Metric, column: Column) -> Figure | None:
         """Return a metric for one period: as reported if possible, else computed."""
@@ -394,7 +421,7 @@ class Financials:
         if column.span is Span.QUARTER:
             terms = self._quarter_from_totals(metric, concept, unit, history, ends, column)
         elif column.is_trailing:
-            terms = self._trailing_year(metric, concept, history, ends, column)
+            terms = self._trailing_year(metric, concept, unit, history, ends, column)
         else:
             terms = ()
         if not terms:
@@ -440,13 +467,14 @@ class Financials:
     ) -> tuple[Term, ...]:
         """Subtract consecutive year-to-date totals: cash flows are only reported that way."""
         every = self._every_version(concept, unit)
+        stated = self._stated_until(concept, unit)
         for whole in _near(ends, column.end):
             if whole.start is None or whole.span is Span.QUARTER:
                 continue
             for part, versions in history.items():
                 rest = Period(whole.end, part.end)
                 if part.start == whole.start and rest.span is Span.QUARTER:
-                    total, before = _of_the_same_time(history[whole], versions)
+                    total, before = _of_the_same_time(history[whole], versions, stated)
                     if metric.unit == "currency" and _was_restated_since(
                         before, part, total, whole, every, self._facts.since
                     ):
@@ -454,15 +482,17 @@ class Financials:
                     return Term(concept.qualified, total), Term(concept.qualified, before, -1)
         return ()
 
-    @staticmethod
     def _trailing_year(
+        self,
         metric: Metric,
         concept: Concept,
+        unit: str,
         history: Mapping[Period, list[Fact]],
         ends: Mapping[date, list[Period]],
         column: Column,
     ) -> tuple[Term, ...]:
         """Last fiscal year, plus this year to date, minus the same stretch of last year."""
+        stated = self._stated_until(concept, unit)
         for current in _near(ends, column.end):
             if current.start is None or current.span is Span.YEAR:
                 continue
@@ -478,13 +508,34 @@ class Financials:
             prior = _a_year_before(history, current)
             if year is None or prior is None:
                 continue
-            whole, part = history[year][-1], history[prior][-1]
-            then = _as_known(history[prior], whole.source.filed)
-            if metric.unit == "currency" and abs(_change(then.value, part.value)) > _MATERIAL:
-                raise _DifferentBasesError(part.source)
+            now, whole, part = (history[period][-1] for period in (current, year, prior))
+            if metric.unit == "currency":
+                # What is subtracted must be on the basis of both others, and they on its own.
+                for one, other in ((part, whole), (whole, part), (now, part)):
+                    day = stated[other.period, other.value]
+                    then = _as_known(history[one.period], day)
+                    if (
+                        abs(_change(then.value, one.value)) > _MATERIAL
+                        and _as_known(history[other.period], then.source.filed).value == other.value
+                        # A slip in between, as a quarter tagged as the year, restates nothing.
+                        and not any(
+                            fact.value == one.value and fact.source.filed <= day
+                            for fact in history[one.period]
+                        )
+                    ):
+                        raise _DifferentBasesError(one.source)
             name = concept.qualified
-            return Term(name, history[current][-1]), Term(name, whole), Term(name, part, -1)
+            return Term(name, now), Term(name, whole), Term(name, part, -1)
         return ()
+
+    def _stated_until(self, concept: Concept, unit: str) -> dict[tuple[Period, float], date]:
+        """Map each value of a period to when a filing last gave it, not only the first time."""
+        key = (concept.qualified, unit)
+        if key not in self._last_stated:
+            self._last_stated[key] = {
+                (fact.period, fact.value): fact.source.filed for fact in concept.facts(unit)
+            }
+        return self._last_stated[key]
 
     def _concepts(self, names: Iterable[str]) -> list[Concept]:
         found = (self._facts.concepts.get(n if ":" in n else f"us-gaap:{n}") for n in names)
@@ -550,6 +601,7 @@ _ITEMIZED = frozenset({"capital_expenditure", "debt_issued", "debt_repaid"})
 _ROUNDING, _LOOSELY = 0.0005, 0.02
 """How much a year may change by rounding, and a quarter by what an annual report says of it."""
 _SHARE_COUNTS = ("shares_diluted", "shares_basic")
+_EARNINGS_PER_SHARE = ("eps_diluted", "eps_basic")
 _SPLIT_RATIOS = (
     "StockholdersEquityNoteStockSplitConversionRatio1",
     "StockholdersEquityNoteStockSplitConversionRatio",
@@ -561,7 +613,7 @@ class _DifferentBasesError(UnknownAmountError):
     """Totals that should be subtracted come from before and after a restatement or a split."""
 
     def __init__(self, change: Source | Split | None) -> None:
-        elsewhere = "basis='original' may have it"
+        elsewhere = "get_financials with basis='original' may have it"
         if change is None:
             reason = "the year to date came out lower than a quarter earlier, so it was restated"
         elif isinstance(change, Split):
@@ -588,14 +640,19 @@ def _as_known(versions: Sequence[Fact], filed: date) -> Fact:
     return known[-1] if known else versions[0]
 
 
-def _of_the_same_time(wholes: Sequence[Fact], parts: Sequence[Fact]) -> tuple[Fact, Fact]:
+def _of_the_same_time(
+    wholes: Sequence[Fact], parts: Sequence[Fact], stated: Mapping[tuple[Period, float], date]
+) -> tuple[Fact, Fact]:
     """Return the newest values of a total and of its first part that compare like with like.
 
     A later report often restates a whole year, but not the quarters it is made of. Then the total
-    is the one that was reported next to the part.
+    is the one that was reported next to the part. The other way round, a total that a later report
+    repeats holds for the parts that were restated until then.
     """
     total = wholes[-1]
     part = _as_known(parts, total.source.filed)
+    later = _as_known(parts, stated[total.period, total.value])
+    part = part if is_rounded(later.value, part.value) else later
     then = next((one for one in wholes if one.source.filed >= part.source.filed), total)
     return (then if abs(_change(then.value, total.value)) > _MATERIAL else total), part
 
@@ -669,13 +726,14 @@ def _near(ends: Mapping[date, list[Period]], end: date) -> list[Period]:
     return []
 
 
-def ratios(figures: Mapping[str, Figure | None]) -> dict[str, float]:
-    """Compute the ratios whose inputs are all there."""
+def ratios(figures: Mapping[str, Figure | None], digits: int | None = 4) -> dict[str, float]:
+    """Compute the ratios whose inputs are all there. `digits=None` leaves them unrounded."""
     values = {name: figure.value for name, figure in figures.items() if figure}
     computed = {}
     for name, (_, formula) in RATIOS.items():
         try:
-            computed[name] = round(formula(values), 4)
+            value = formula(values)
         except (KeyError, ZeroDivisionError):
             continue
+        computed[name] = value if digits is None else round(value, digits)
     return computed

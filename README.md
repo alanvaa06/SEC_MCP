@@ -32,7 +32,7 @@
 
 <div align="center">
 
-| 20 tools | 5 toolsets | 4 prompts | 2 transports |
+| 21 tools | 5 toolsets | 4 prompts | 2 transports |
 | :---: | :---: | :---: | :---: |
 | all read-only | filings · financials · ownership · governance · market | brief · quarter · insiders · managers | stdio · Streamable HTTP |
 
@@ -81,6 +81,7 @@ Then try one of the questions below.
 | Question | Tools that answer it |
 | --- | --- |
 | What did Apple's management say drove gross margin in the last 10-K, and do the figures agree? | `read_filing`, `get_financials` |
+| Do the Apple figures in this spreadsheet agree with its filings? | `check_figures` |
 | Which risk factors did NVIDIA add this year? | `compare_filings` |
 | Compare free cash flow margins of the five largest US software companies over 2024. | `screen_companies` |
 | Which insiders bought shares of their own company last quarter, outside of a 10b5-1 plan? | `rank_insider_trades`, `get_insider_activity` |
@@ -97,7 +98,7 @@ Four prompts come ready to pick in clients that show them:
 
 ## Tools
 
-20 tools, all read-only. Their definitions take about 7,000 tokens of context. To load fewer, name the
+21 tools, all read-only. Their definitions take about 7,500 tokens of context. To load fewer, name the
 groups you want, as in `--toolsets filings,financials`; `find_company` is always there.
 
 ### Company lookup
@@ -122,6 +123,7 @@ groups you want, as in `--toolsets filings,financials`; `find_company` is always
 | Tool | Returns | Source |
 | --- | --- | --- |
 | `get_financials` | 64 comparable metrics and ratios by year, quarter or trailing year | XBRL company facts |
+| `check_figures` | Whether figures you already have agree with those reported: exact, rounded, restated since or wrong, and by how much | XBRL company facts |
 | `get_concept_history` | Every value reported for one XBRL concept, restatements included | XBRL company facts |
 | `get_statement` | A statement or a table of the notes, as the company presents it | XBRL reports |
 | `get_breakdown` | Figures by segment, product, region or any other dimension | XBRL instance |

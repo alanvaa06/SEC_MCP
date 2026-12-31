@@ -8,13 +8,14 @@ from sec_filings_mcp.parse.figures import Column, Figure, Financials, MetricSeri
 from sec_filings_mcp.parse.metrics import BY_NAME, Kind, Metric
 from sec_filings_mcp.parse.splits import Split
 
-_COSTS = frozenset(
+COSTS = frozenset(
     {
         "cost_of_revenue", "research_and_development", "selling_general_admin",
         "interest_expense", "depreciation_amortization", "capital_expenditure", "share_buybacks",
         "dividends_paid", "debt_repaid",
     }
 )  # fmt: skip
+"""Metrics that are positive, though statements often show them in parentheses."""
 _SUMS = frozenset({"cost_of_revenue", "selling_general_admin", "depreciation_amortization"})
 """Metrics that are only whole with all of their parts."""
 _POWERS = (1e3, 1e6, 1e-3, 1e-6)
@@ -89,8 +90,8 @@ def _rescaled(shown: Sequence[MetricSeries], columns: Sequence[Column]) -> list[
                 found.setdefault(key, []).append(f"{series.metric.name} {column.label}")
     return [
         f"{', '.join(names)}: {filing} gives exactly {max(power, 1 / power):,.0f} times "
-        f"{'more' if power > 1 else 'less'} than first reported (see differences). That is a wrong "
-        "scale in one of the filings, not a restatement: read the amounts in its text."
+        f"{'more' if power > 1 else 'less'} than first reported. That is a wrong scale in one of "
+        "the filings, not a restatement: read the amounts in its text."
         for (filing, power), names in found.items()
     ]
 
@@ -99,7 +100,7 @@ def _negative_costs(shown: Sequence[MetricSeries], columns: Sequence[Column]) ->
     negative = [
         f"{series.metric.name} for {', '.join(periods)}"
         for series in shown
-        if series.metric.name in _COSTS
+        if series.metric.name in COSTS
         and (periods := _where(series, columns, lambda figure: figure.value < 0))
     ]
     if not negative:

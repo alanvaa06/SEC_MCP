@@ -186,6 +186,26 @@ def declared_splits(
     return list(found.values())
 
 
+def dated_by_earnings(split: Split, histories: Iterable[Sequence[tuple[date, float]]]) -> Split:
+    """Narrow down when a split was first reflected, by the earnings per share restated for it.
+
+    A company with several classes of shares may give no count for years around one.
+    """
+    changes = [
+        (filed, next_filed)
+        for history in histories
+        for (filed, amount), (next_filed, next_amount) in pairwise(history)
+        if amount
+        and next_amount
+        and split.last_before <= filed < next_filed <= split.first_after
+        and abs(amount / next_amount / split.ratio - 1) < _TYPICAL
+    ]
+    if len(changes) < 2:  # As for counts, a single one may be chance.
+        return split
+    first = min(next_filed for _, next_filed in changes)
+    return Split(split.ratio, max(filed for filed, _ in changes if filed < first), first)
+
+
 def _company_ratio(change: float) -> float | None:
     for ratio in _COMPANY_RATIOS:
         for candidate in (float(ratio), 1 / ratio):
