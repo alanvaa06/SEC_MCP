@@ -19,4 +19,7 @@ it before.
 - `SCENARIOS` holds successful calls only: a call that ends in an error belongs in `test_errors_say_what_to_do`.
 - When two taxonomies name the same thing, take the one the filing uses more, not the first of a list: one stray tag hid Diageo's sales by country.
 - Heuristics on filing text: measure them against a truth from elsewhere (FilingSummary titles, tagged facts) over hundreds of filings, and again after every change.
+- Feed every text parser half a megabyte of one repeated heading, paragraph and table row: three of them took quadratic time and no real filing had shown it.
+- Independent reviewers with their own questions found what thousands of automatic checks had not: ask for them before calling a tool finished.
+- A warning that fires on a true fact is worse than none: test it on cases that look alike and are not (a crash against a split).
 - Commit only after the full suite is green: a fixture recorded on another day changed the dates that other tests replay.

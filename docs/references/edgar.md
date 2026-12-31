@@ -13,7 +13,8 @@ Behavior seen in live responses in December 2026, most of it documented nowhere.
 - `company_tickers_exchange.json` has CIK, name, ticker and exchange; `company_tickers_mf.json` has
   the CIK, series, class and ticker of funds. The first ones listed are the largest companies.
 - Those lists hold today's tickers only. The one of a company that was acquired, delisted or renamed
-  can be found with full-text search: see below.
+  can be found with full-text search: see below. Press releases quote it as `(NYSE: X)`, which tells
+  whose it was when several companies turn up.
 
 ## Filings
 
@@ -35,6 +36,8 @@ Behavior seen in live responses in December 2026, most of it documented nowhere.
   10-Q.
 - One 10-K or 10-Q may serve a parent and its subsidiaries (utilities, airlines, a REIT and its
   partnership). The filing index lists them all as "Filer", under their own CIKs.
+- The index page of an EFFECT form has an "Effectiveness Date" and no "Filing Date". Some form names
+  have no description at all.
 - A utility's history also lists the 10-K of the bond issuers it set up, filed weeks after its own
   for the same period, with a cover page as its only XBRL.
 
@@ -42,7 +45,12 @@ Behavior seen in live responses in December 2026, most of it documented nowhere.
 
 - The table of contents gives the sections, when it has links. Some companies have a cross-reference
   index instead ("Item 7 … Pages 40-65"), or contents in two columns.
-- Statements may come after the last Item, in an exhibit (EX-13) or in both; MD&A too.
+- Statements may come after the last Item, in an exhibit (EX-13) or in both; MD&A too. In a 20-F the
+  annual report is EX-15, and EX-13 is a certificate of a page. A 40-F is a cover: its statements
+  and MD&A are EX-1, EX-2 or EX-99 exhibits.
+- Items 10 to 14 of a 10-K are mostly left to the DEF 14A, filed up to 120 days after the year ends.
+- Filings by the agent 0001047469 end with a "QuickLinks" list that repeats every heading.
+- A prospectus may hold two sets of notes, those of the year and those of the quarters after it.
 - 10-Q headings may leave out "Part I", and its Items may come out of order.
 - Notes to the financial statements are numbered in many ways: "Note 1 –", "1.", "(1)", "NOTE A.".
   Letters mostly divide note 1, and number the notes only where nothing else does. Page heads repeat
@@ -69,6 +77,9 @@ Behavior seen in live responses in December 2026, most of it documented nowhere.
 
 ## XBRL
 
+- A split is seen in share counts that a later report restates. Some companies restate none: Carvana
+  gives its counts by class, which `companyfacts` leaves out. The tagged ratio then tells, though it
+  is written either way up (`5` or `0.2` for 5-for-1), and at times with the counts unchanged.
 - `companyfacts`: `fy` and `fp` describe the filing, not the value. Apple's 10-K for 2025 tags three
   different years as `fy: 2025`. Key on `start` and `end`.
 - Rows of the third quarter mix three and nine months. No row holds a fourth quarter alone, and cash
@@ -164,7 +175,8 @@ total. Seen in many large companies, and handled in `parse/metrics.py`:
 - **Schedules 13D and 13G**: XML as `SCHEDULE 13D/13G` since December 2024; text or HTML as
   `SC 13D/13G` before. A company sometimes files them for its own executives. The covers of the old
   ones are free text, one per person, and the filer that EDGAR names is often not the largest owner
-  (Polestar: Volvo filed with 18%, for a group whose head had 82%).
+  (Polestar: Volvo filed with 18%, for a group whose head had 82%). "Percent of class represented
+  by line 9" is a label, not 9%. Some XML ones have their figures in Item 4 only.
 - **CUSIPs change** with reverse splits, some forward ones, mergers, a new state or name, and when an
   ETF moves to another trust: 200 to 450 a quarter. Exxon Mobil and Lam Research changed theirs. The
   fails-to-deliver files show the switch: the same ticker with another CUSIP, days apart. A ticker
@@ -180,7 +192,8 @@ total. Seen in many large companies, and handled in `parse/metrics.py`:
   the members of a group each report the same ones.
 - **N-PORT**: public since 2019. The third of the three monthly returns is the latest. A security
   may take several lines, derivatives are valued at their gain or loss, and amendments of old
-  periods arrive after newer reports.
+  periods arrive after newer reports. A swap has two legs, and which one the fund receives tells
+  whether it is long or short. `floatingRtSpread` is at times the whole rate and not the spread.
 - The SEC answers 403, not 404, for a bulk file it has not published yet.
 
 ## Pay
@@ -190,7 +203,13 @@ total. Seen in many large companies, and handled in `parse/metrics.py`:
   saying so.
 - Pay versus performance is tagged (`ecd`) since 2023. When the chief executive changed, the person
   is often missing from the tags or on the wrong amount.
-- Small companies may have the table in the 10-K only, and new ones in the prospectus.
+  Co-chief executives share one amount in some filings, and the scale can be wrong.
+- Small companies may have the table in the 10-K only, and new ones in the prospectus. In a contested
+  election it is in the DEFC14A.
+- Raised footnote marks stick to the number before them when the markup is dropped: `858,559³`.
+- A dash across a whole year means that the person was not a named officer that year.
+- A few proxies place the table word by word as text, with no table in the page.
+- Canadian companies that report in Canadian dollars pay in them too, and say so in a note.
 
 ## Fails to deliver
 
@@ -200,5 +219,6 @@ total. Seen in many large companies, and handled in `parse/metrics.py`:
 - The quantity is the balance still open, not new fails. The price is the close of the day before. A
   day without fails has no row. Names are cut at 30 characters.
 - They are the only public SEC files that pair tickers with CUSIPs, and give a price for nearly
-  every security: enough to see a stock split, which no SEC file lists.
+  every security: enough to see a stock split, which no SEC file lists. In a forward split the price
+  falls and the CUSIP stays. A fall that is not near a whole ratio is a real move (GameStop in 2021).
 - Files that are uploaded again get a `_0` at the end of their name.

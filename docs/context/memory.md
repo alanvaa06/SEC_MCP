@@ -23,6 +23,9 @@ docs/context/archive/memory/<YYYY-MM-DD>.md, then compact in place. -->
 # scenarios in `tests/scenarios.py` are the one list of calls: they are recorded, replayed, checked for size and run live every week.
 # a ticker that no company has today is looked up through the filer counts of full-text search; the answer says "seems" unless EDGAR shows the ticker beside the name.
 # notes to the statements are found by the numbering that makes the longest chain in one style, not by a list of heading formats.
+# what a short section leaves elsewhere (EX-13, EX-15, 40-F exhibits, the later DEF 14A) is named by `tools/pointers.py`, never fetched unasked: the model decides whether to spend the tokens.
+# comparing two texts pairs whole paragraphs first and then their parts, so that a paragraph split in two is no change.
+# text parsers must take linear time on any input: filings repeat headings thousands of times, so chains look up what can come before instead of trying everything.
 # toolsets let a client load part of the tools: all 20 definitions take about 7k tokens.
 
 ## Financial figures (2026-12-31)
@@ -36,6 +39,8 @@ docs/context/archive/memory/<YYYY-MM-DD>.md, then compact in place. -->
 # joint reports: each company gets the facts of its own member, the main one those without; where they cannot be told apart, an error says so.
 # screens rank with frames and confirm the first ones with the companies' own facts, because frames mix proxies, scales and joint reports.
 # screen_companies refuses to rank cash flows by quarter market-wide: only first fiscal quarters are reported alone. For named peers it computes them.
+# splits come from restated share counts first, and from the tagged ratio only when the counts agree with it: companies tag it either way up and repeat it for years.
+# a concept or metric can be asked for in everyday words ("capex", "net sales"): `parse/concept_names.py` matches them to the taxonomies' names, and an error offers the closest ones.
 # ties are ordered by CIK, so that the same question has the same answer in every process.
 # `as_of` cuts the facts when they are loaded, so that no later step can see what came after.
 # scales of a rendered statement are settled with the facts of the same filing when the heading is ambiguous.
@@ -48,4 +53,7 @@ docs/context/archive/memory/<YYYY-MM-DD>.md, then compact in place. -->
 # amounts of 13F filers that still use thousands are converted when share prices prove it, with a warning.
 # a holding whose CUSIP changed is carried over with the switches seen in the fails-to-deliver files; with an unknown ratio it stays closed plus new, with a warning.
 # trades with code P or S that a footnote or a common price shows to be off the market are marked `off_market`.
+# the pay table is read from table markup, and from the placed text only when there is none; a newer proxy whose table could not be read is named in a warning, never skipped in silence.
+# a swap tells its side from its legs (receives, pays); spreads are left out because filers misuse the field.
+# bulk files are cached by their whole address: the SEC uploads corrected ones under another name.
 # net income is left out of pay versus performance: filers tag it with the wrong scale too often.
