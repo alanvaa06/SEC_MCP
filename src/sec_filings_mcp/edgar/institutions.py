@@ -1,8 +1,10 @@
 """Form 13F both ways: what a manager holds, and which managers hold a security."""
 
 import asyncio
+import re
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import partial
@@ -14,7 +16,8 @@ from sec_filings_mcp.edgar.bulk import DUE, THIRTEEN_F, BulkData, quarter_end
 from sec_filings_mcp.edgar.companies import Companies, Company
 from sec_filings_mcp.edgar.filings import Filings
 from sec_filings_mcp.errors import NotFoundError
-from sec_filings_mcp.parse.datasets import matching_rows, read_table
+from sec_filings_mcp.parse.datasets import Dataset, matching_rows, read_table
+from sec_filings_mcp.parse.fails import plain_symbol
 from sec_filings_mcp.parse.holdings import (
     DOLLARS_SINCE,
     CoverPage,
@@ -142,18 +145,44 @@ class Institutions:
         newest = (await self._bulk.datasets(THIRTEEN_F))[0]
         return quarter_end(newest.last - DUE)
 
+    async def cusip(self, security: str, period: date) -> str:
+        """Return a CUSIP as it is, or a ticker's around a quarter's end.
+
+        A class that seldom trades may be missing from the files that name tickers. The CUSIPs of
+        an issuer start alike, so that of another class leads to it: BRK-B to BRK-A.
+        """
+        try:
+            return await self._bulk.cusip(security, period)
+        except NotFoundError:
+            company = await self._companies.listed(security)
+            if company is None or (known := await self._any_cusip(company, period)) is None:
+                raise
+        dataset = await self._file_of(period)
+        key, reader = f"13f-issuer:{known[:6]}", partial(_classes, issuer=known[:6])
+        classes: dict[str, str] = await self._bulk.extract(key, dataset, reader)
+        its_class = re.compile(rf"\bCL(?:ASS)?\W*{plain_symbol(security)[-1]}\b")
+        if not classes:
+            raise NotFoundError(f"No 13F for {period} lists a security of {company.name}.")
+        named = [cusip for cusip, title in classes.items() if its_class.search(title)]
+        if len(named) == 1:
+            return named[0]
+        raise NotFoundError(
+            f"Which security of {company.name} is {security}? Pass its CUSIP. The 13Fs for "
+            f"{period} have: {', '.join(f'{cusip} ({title})' for cusip, title in classes.items())}."
+        )
+
+    async def _any_cusip(self, company: Company, period: date) -> str | None:
+        for ticker in company.tickers:
+            with suppress(NotFoundError):
+                return await self._bulk.cusip(ticker, period)
+        return None
+
     async def holders(self, cusips: Collection[str], period: date, position: str = "") -> Holders:
         """Find who held a security at a quarter's end: its shares, or `Call` or `Put` options.
 
         It takes all the CUSIPs the security had around then: some managers are late to change.
         """
-        dataset = await self._bulk.covering(THIRTEEN_F, period + DUE)
-        if dataset is None:
-            raise NotFoundError(
-                f"The SEC has not published the 13F file for the quarter ending {period}. "
-                f"The latest is {await self.latest_quarter()}; files start in mid-2013. "
-                "get_13f_portfolio reads single managers as soon as they file."
-            )
+        dataset = await self._file_of(period)
         quarter = period.isoformat()
         parts = await asyncio.gather(
             *(
@@ -165,6 +194,16 @@ class Institutions:
         filers = await self._bulk.extract("13f-full-reports", dataset, _filers)
         lines = [row for row in rows if row["period"] == quarter and row["put_call"] == position]
         return _holders(period, lines, frozenset(filers.get(quarter, ())))
+
+    async def _file_of(self, period: date) -> Dataset:
+        dataset = await self._bulk.covering(THIRTEEN_F, period + DUE)
+        if dataset is None:
+            raise NotFoundError(
+                f"The SEC has not published the 13F file for the quarter ending {period}. "
+                f"The latest is {await self.latest_quarter()}; files start in mid-2013. "
+                "get_13f_portfolio reads single managers as soon as they file."
+            )
+        return dataset
 
 
 def _filers(path: Path) -> dict[str, list[str]]:
@@ -188,6 +227,19 @@ def _filers(path: Path) -> dict[str, list[str]]:
         if row["SUBMISSIONTYPE"].startswith("13F-HR") and row["ACCESSION_NUMBER"] in covers:
             filers[covers[row["ACCESSION_NUMBER"]]].add(row["CIK"].zfill(10))
     return {period: sorted(ciks) for period, ciks in filers.items()}
+
+
+def _classes(path: Path, issuer: str) -> dict[str, str]:
+    """Map the CUSIPs of an issuer that several managers hold to the class they write next to it."""
+    titles: dict[str, Counter[str]] = defaultdict(Counter)
+    for row in matching_rows(path, "INFOTABLE", issuer, or_longer=True):
+        if row["CUSIP"].upper().startswith(issuer):
+            titles[row["CUSIP"].upper()][row["TITLEOFCLASS"].upper()] += 1
+    return {
+        cusip: names.most_common(1)[0][0]
+        for cusip, names in sorted(titles.items(), key=lambda item: -item[1].total())
+        if names.total() >= _FEWEST_TO_JUDGE
+    }
 
 
 def _lines_about(path: Path, cusip: str) -> list[dict[str, Any]]:

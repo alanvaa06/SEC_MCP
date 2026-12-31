@@ -11,7 +11,7 @@ import pytest
 from sec_filings_mcp.errors import InvalidInputError
 from sec_filings_mcp.parse.datasets import matching_rows, parse_dataset_list
 from sec_filings_mcp.parse.facts import Concept, Period, Span
-from sec_filings_mcp.parse.fails import read_fails, read_price_ranges
+from sec_filings_mcp.parse.fails import plain_symbol, read_fails, read_price_ranges
 from sec_filings_mcp.parse.filing_index import parse_filing_index
 from sec_filings_mcp.parse.holdings import parse_information_table
 from sec_filings_mcp.parse.identifiers import normalize_cik, parse_filing_ref
@@ -532,6 +532,16 @@ def test_the_typical_holder_tells_the_ratio_of_a_reverse_split() -> None:
     assert split_at_switch_among_holders(8.7, 0.108) == 1 / 9
     assert split_at_switch_among_holders(24.6, 0.0409) == 1 / 25
     assert split_at_switch_among_holders(24.6, 1.0) is None
+
+
+@pytest.mark.parametrize(
+    ("listed", "in_the_file"),
+    [("BRK-B", "BRKB"), ("brk.b", "BRKB"), ("JPM-PC", "JPMPRC"), ("JPMPRC", "JPMPRC"),
+     ("ETI-P", "ETIPR"), ("LZM-WT", "LZMWS"), ("JENA-UN", "JENAU"), ("CELG-RI", "CELGRT"),
+     ("AAPL", "AAPL")],
+)  # fmt: skip
+def test_symbols_as_the_files_on_fails_write_them(listed: str, in_the_file: str) -> None:
+    assert plain_symbol(listed) == in_the_file
 
 
 def test_fails_to_deliver(tmp_path: Path) -> None:

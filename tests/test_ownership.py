@@ -1,7 +1,13 @@
 """Insiders, large owners, 13F managers, funds and pay, through an MCP client."""
 
 from datetime import date
+from typing import Any
 
+import pytest
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
+
+from sec_filings_mcp.edgar import institutions
 from tests.conftest import Call
 from tests.helpers import record, records
 
@@ -151,6 +157,21 @@ async def test_a_new_cusip_does_not_make_holders_new(call: Call) -> None:
     state_street = record(result["holders"], cik="0000093751")
     assert (state_street["shares"], state_street["change"]) == (212_719_297, 5_907_771)
     assert "30231G102 became 30233Q108 around 2026-07-06" in " ".join(result["warnings"])
+
+
+async def test_a_class_without_fails_is_found_through_another(call: Call) -> None:
+    result = await call("moog_b_holders")
+    assert (result["security"], result["cusip"]) == ("MOOG INC CL B", "615394301")
+    assert result["totals"]["rows"][0] == ["2026-09-30", 21, 153_781, 59_645_586, 388]
+
+
+async def test_a_class_that_managers_do_not_name_is_asked_about(
+    client: Client[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unnamed = {"615394202": "COM", "615394301": "COM"}
+    monkeypatch.setattr(institutions, "_classes", lambda path, issuer: unnamed)
+    with pytest.raises(ToolError, match=r"have: 615394202 \(COM\), 615394301 \(COM\)\."):
+        await client.call_tool("get_13f_holders", {"security": "MOG-B", "quarter": "2026Q3"})
 
 
 async def test_fund(call: Call) -> None:

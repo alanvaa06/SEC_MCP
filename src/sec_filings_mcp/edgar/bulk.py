@@ -127,10 +127,10 @@ class BulkData:
             if cusip := symbols.get(symbol):
                 return cusip
         raise NotFoundError(
-            f"Could not find the CUSIP of {security} around {around}. If it no longer trades, "
-            "get_fails_to_deliver shows it: pass it a `settled_to` from when it did. Otherwise it "
-            "is on the cover page of any Schedule 13G about the company: see get_large_owners. "
-            "Then pass the CUSIP itself."
+            f"No trade in {security} failed around {around}, so the SEC's files do not tell its "
+            "CUSIP. If it no longer trades, get_fails_to_deliver with a `settled_to` from when it "
+            "did shows it. Otherwise it is on the cover page of any Schedule 13G about the "
+            "company: see get_large_owners. Then pass the CUSIP itself."
         )
 
 

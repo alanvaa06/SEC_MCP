@@ -369,7 +369,7 @@ async def get_13f_holders(
     """
     tools = services(context)
     period = quarter_ending(quarter) if quarter else await tools.institutions.latest_quarter()
-    cusip = await tools.bulk.cusip(security, period)
+    cusip = await tools.institutions.cusip(security, period)
     before = quarter_end(period - timedelta(days=1))
     position = "" if option == "none" else option
     switches = await tools.bulk.switches(before, period)

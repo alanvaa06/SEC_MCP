@@ -13,6 +13,10 @@ from sec_filings_mcp.parse.numbers import number
 # Names are cut at 30 characters: SAVERONE 2014 LTD SPONSORED AD, TAIWAN SEMICON MFG LTD(5COMSH).
 _DEPOSITARY = re.compile(r"\bSPON|\bAD[RS]\b|DEPO|\(\d+ ?(?:COM|ORD)")
 
+# EDGAR's lists write preferred shares, warrants, units and rights in another way.
+_SUFFIX = re.compile(r"[-./ ](P|WT|UN|RI)([A-Z]?)$")
+_SUFFIXES = {"P": "PR", "WT": "WS", "UN": "U", "RI": "RT"}
+
 
 class PriceRange(NamedTuple):
     """The lowest and highest price of a security, and whether it is a depositary share: one of
@@ -77,5 +81,6 @@ def read_price_ranges(archive: Path) -> dict[str, PriceRange]:
 
 
 def plain_symbol(symbol: str) -> str:
-    """Write a symbol the way these files do: BRK-B and BRK.B are BRKB."""
-    return "".join(letter for letter in symbol.upper() if letter.isalnum())
+    """Write a symbol the way these files do: BRK-B and BRK.B are BRKB, and JPM-PC is JPMPRC."""
+    written = _SUFFIX.sub(lambda part: _SUFFIXES[part[1]] + part[2], symbol.strip().upper())
+    return "".join(letter for letter in written if letter.isalnum())

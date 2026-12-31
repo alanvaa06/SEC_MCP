@@ -59,6 +59,9 @@ TICKERS = {
     "OVLY",
     "XOM",
     "IPB",
+    "MOG-A",
+    "MOG-B",
+    "MOGA",
 }
 NAMES = (
     b"APPLE",
@@ -73,6 +76,8 @@ NAMES = (
 )
 FUND_COMPANIES = (b"ARK ETF Trust", b"SPDR S&P 500", b"ProShares UltraPro QQQ")
 CUSIPS = {"037833100", "36467W109", "30231G102", "30233Q108"}
+MOOG_A, MOOG_B = "615394202", "615394301"
+"""No trade in class B has failed for years, so no other file has its CUSIP."""
 BERKSHIRE = "0001067983"
 HOLDERS = 40
 # Large companies, several with fiscal years that do not end in December; then some that a proxy
@@ -161,6 +166,7 @@ def _trim_archive(name: str, body: bytes) -> bytes:
     source = ZipFile(io.BytesIO(body))
     if "fails" in name:
         return _filtered(source, lambda _, row: row.get("SYMBOL") in TICKERS, "|")
+    moog: set[str] = set()
     if "form345" in name:
         accessions = {
             row["ACCESSION_NUMBER"]
@@ -180,10 +186,16 @@ def _trim_archive(name: str, body: bytes) -> bytes:
             for row in _rows(source, "SUBMISSION")
             if row["CIK"].zfill(10) == BERKSHIRE
         }
+        moog = {
+            row["ACCESSION_NUMBER"] for row in _rows(source, "INFOTABLE") if row["CUSIP"] == MOOG_B
+        }
 
     def keep(table: str, row: dict[str, str]) -> bool:
-        wanted = "INFOTABLE" not in table or row["CUSIP"] in CUSIPS
-        return wanted and row.get("ACCESSION_NUMBER") in accessions
+        accession = row.get("ACCESSION_NUMBER")
+        if "INFOTABLE" not in table:
+            return accession in accessions | moog
+        in_moog = accession in moog and row["CUSIP"] in {MOOG_A, MOOG_B}
+        return in_moog or (accession in accessions and row["CUSIP"] in CUSIPS)
 
     return _filtered(source, keep, "\t")
 

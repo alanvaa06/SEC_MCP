@@ -301,6 +301,7 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
         "get_13f_holders",
         {"security": "AAPL", "quarter": "2026Q3", "option": "Put", "limit": 5},
     ),
+    "moog_b_holders": ("get_13f_holders", {"security": "MOG-B", "quarter": "2026Q3", "limit": 3}),
     "exxon_holders": ("get_13f_holders", {"security": "XOM", "quarter": "2026Q3", "limit": 5}),
     "fund": ("get_fund_holdings", {"fund": "ARKK", "limit": 10}),
     "holding_of_a_fund": ("get_fund_holdings", {"fund": "ARKK", "contains": "tesla"}),
