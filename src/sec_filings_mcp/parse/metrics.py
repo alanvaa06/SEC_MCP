@@ -833,8 +833,8 @@ METRICS: tuple[Metric, ...] = (
         "share_buybacks",
         "cash_flow",
         """
+        PaymentsForRepurchaseOfEquity >PaymentsForRepurchaseOfCommonStock
         PaymentsForRepurchaseOfCommonStock
-        PaymentsForRepurchaseOfEquity
         ifrs-full:PaymentsToAcquireOrRedeemEntitysShares
         """,
         key=True,

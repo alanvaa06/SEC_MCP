@@ -37,6 +37,7 @@ from sec_filings_mcp.parse.reports import (
     StatementName,
     find_statements,
     name_in,
+    parse_filing_summary,
     parse_report,
     part_of,
     part_without,
@@ -504,6 +505,38 @@ def test_statements_are_found_by_title(name: StatementName, titles: list[str]) -
         ])
     ]  # fmt: skip
     assert [entry.title for entry in find_statements(entries, name)] == titles
+
+
+@pytest.mark.parametrize(
+    ("menu", "kind", "title"),
+    [
+        ("Statements", "Statement", "CONSOLIDATED STATEMENTS OF CONDITION"),
+        (None, "Statement", "Balance Sheet"),
+        # As SEC filed the first balance sheets that followed a page on the auditor.
+        ("Uncategorized", "Statement", "Consolidated Balance Sheets"),
+        ("Notes", "Disclosure", "Consolidated Balance Sheets"),
+    ],
+)
+def test_a_balance_sheet_is_found_where_the_menu_hides_it(
+    menu: str | None, kind: str, title: str
+) -> None:
+    def report(number: int, menu: str | None, kind: str, title: str) -> str:
+        category = f"<MenuCategory>{menu}</MenuCategory>" if menu else ""
+        return (
+            f"<Report><HtmlFileName>R{number}.htm</HtmlFileName>{category}<ShortName>{title}"
+            f"</ShortName><LongName>100{number} - {kind} - {title}</LongName></Report>"
+        )
+
+    reports = [
+        report(1, "Cover", "Document", "Cover"),
+        report(2, menu, kind, title),
+        report(3, "Cover", "Statement", f"{title} (Parenthetical)"),
+        report(4, "Notes", "Disclosure", "Balance Sheet Components"),
+        report(5, "Details", "Disclosure", "Balance Sheet Components (Details)"),
+    ]
+    body = f"<FilingSummary><MyReports>{''.join(reports)}</MyReports></FilingSummary>"
+    entries = parse_filing_summary(body.encode())
+    assert [entry.number for entry in find_statements(entries, "balance")] == [2]
 
 
 def test_headings_have_a_bar_between_members_but_not_before_a_unit() -> None:

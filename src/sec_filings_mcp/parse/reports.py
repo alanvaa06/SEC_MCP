@@ -23,20 +23,23 @@ Value = float | str | None
 
 _STATEMENT_TITLES: Mapping[StatementName, re.Pattern[str]] = {
     "income": re.compile(
-        r"operations|(?<!comprehensive )\bincome\b|(?<!retained )\bearnings\b"
+        r"operations?\b|(?<!comprehensive )\bincome\b|(?<!retained )\bearnings\b"
         r"|profit (or|and) loss|expenses",
         re.I,
     ),
     "balance": re.compile(
-        r"balance sheet|financial (position|condition)|assets and liabilities", re.I
+        r"balance sheet|financial position|statements? of condition|financial condition"
+        r"|assets and liabilities",
+        re.I,
     ),
     "cash_flow": re.compile(r"cash ?flow", re.I),
     "comprehensive_income": re.compile(r"comprehensive", re.I),
     "equity": re.compile(
-        r"equity|capital(?!ization)|deficit|(share|stock)holders|net assets", re.I
+        r"equit(y|ies)|capital(?!ization)|deficit|(share|stock)holder|net assets", re.I
     ),
 }
-_NOT_INCOME = re.compile(r"balance|cash ?flow|equity|financial (position|condition)", re.I)
+_NOT_INCOME = re.compile(r"balance|cash ?flow|equity|financial position|condition", re.I)
+_A_STATEMENT = re.compile(r"([\w,]+ )*(balance sheets?|statements? of [^()]+)", re.I)
 _CATEGORIES: Mapping[str, Category] = {
     "cover": "cover",
     "document": "cover",
@@ -117,9 +120,15 @@ def parse_filing_summary(body: bytes) -> list[ReportEntry]:
 
 
 def _category(menu: str | None, long_name: str) -> Category:
-    name = (menu or long_name.partition(" - ")[2].partition(" - ")[0]).strip().lower()
-    if name in {"notes", "note", "disclosure"} and menu is None:
-        # Before 2014 the kind of note was only in its name: "... (Details)".
+    """Read a report's place in the menu of the filing, or its long name: "1003 - Statement - ...".
+
+    Filings from before 2014 have no menu, and in early 2022 it left out many balance sheets.
+    """
+    name = long_name.partition(" - ")[2].partition(" - ")[0].strip().lower()
+    in_menu = (menu or "uncategorized").lower()
+    if in_menu != "uncategorized" and not (in_menu == "cover" and name == "statement"):
+        name = in_menu
+    elif name == "disclosure":
         kind = re.search(r"\((policies|tables|details?)\b", long_name.lower())
         name = kind[1] if kind else "notes"
     return next((kind for start, kind in _CATEGORIES.items() if name.startswith(start)), "other")
@@ -134,6 +143,14 @@ def find_statements(entries: Sequence[ReportEntry], name: StatementName) -> list
     ]
     pattern = _STATEMENT_TITLES[name]
     matches = [entry for entry in statements if pattern.search(entry.title)]
+    if not matches:  # Some are filed as notes.
+        matches = [
+            entry
+            for entry in entries
+            if entry.category == "note"
+            and pattern.search(entry.title)
+            and _A_STATEMENT.fullmatch(entry.title)
+        ]
     if name == "income":
         matches = [entry for entry in matches if not _NOT_INCOME.search(entry.title)]
         # "Operations and comprehensive income" is one statement; a pure one comes second.
