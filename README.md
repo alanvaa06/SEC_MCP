@@ -14,6 +14,8 @@
   <a href="https://github.com/alanvaa06/SEC_MCP/actions/workflows/ci.yml"><img src="https://github.com/alanvaa06/SEC_MCP/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-1F4FD8" alt="Python 3.11 or later"></a>
   <a href="#run-it-as-a-web-server"><img src="https://img.shields.io/badge/MCP-stdio%20%7C%20Streamable%20HTTP-1F4FD8" alt="MCP over stdio and Streamable HTTP"></a>
+  <img src="https://img.shields.io/badge/FastMCP-4.2-1F4FD8" alt="Built on FastMCP 4.2">
+  <img src="https://img.shields.io/badge/typed-mypy%20strict-1F4FD8" alt="Typed, mypy strict">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1F4FD8" alt="MIT license"></a>
 </p>
 
@@ -23,8 +25,18 @@
   <a href="#tools">Tools</a> &nbsp;|&nbsp;
   <a href="#what-an-answer-looks-like">Example answer</a> &nbsp;|&nbsp;
   <a href="#data-coverage">Data coverage</a> &nbsp;|&nbsp;
-  <a href="#run-it-as-a-web-server">Web server</a>
+  <a href="#run-it-as-a-web-server">Web server</a> &nbsp;|&nbsp;
+  <a href="#settings">Settings</a> &nbsp;|&nbsp;
+  <a href="#development">Development</a>
 </p>
+
+<div align="center">
+
+| 20 tools | 5 toolsets | 4 prompts | 2 transports |
+| :---: | :---: | :---: | :---: |
+| all read-only | filings · financials · ownership · governance · market | brief · quarter · insiders · managers | stdio · Streamable HTTP |
+
+</div>
 
 ## Why use it
 
@@ -279,4 +291,12 @@ The tests replay real SEC responses and need no network. [CONTRIBUTING.md](CONTR
 the code and how to add to it, and [docs/references/edgar.md](docs/references/edgar.md) collects
 what we learned about the SEC's data.
 
-[MIT](LICENSE)
+## License
+
+[MIT](LICENSE). This project is not affiliated with the SEC, and nothing it returns is investment advice.
+
+---
+
+<p align="center">
+  Built by <b>Alan Vazquez, CFA</b> (<a href="https://github.com/alanvaa06">@alanvaa06</a>)
+</p>
