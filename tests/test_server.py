@@ -125,6 +125,7 @@ async def test_prompts_name_only_tools_that_are_loaded(settings: Settings) -> No
             {"filing": APPLE_2025, "axis": "product", "concept": "Assets"},
             "CostOfGoodsAndServicesSold",
         ),
+        ("get_filing", {"filing": "TSM 10-K"}, "Its annual reports are on form 20-F."),
         ("rank_insider_trades", {"quarter": "2001Q1"}, "get_insider_activity"),
         (
             "get_fails_to_deliver",

@@ -26,6 +26,7 @@ from sec_filings_mcp.sec.search import find_filer
 
 _BINARY = re.compile(rb"^(?:%PDF|\x89PNG|\xff\xd8\xff|GIF8|PK\x03\x04|begin \d{3} )")
 _RENDERED_DOCUMENTS = 12
+_ANNUAL_REPORTS = ("10-K", "20-F", "40-F", "N-CSR", "1-K")
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,10 +113,14 @@ class Filings:
         )
         if not found:
             period = f" for a period that ended in {request.ended}" if request.ended else ""
-            advice = (
-                await self._companies.succession_note(company.cik)
-                or "See what it files with list_filings."
-            )
+            advice = await self._companies.succession_note(company.cik)
+            if not advice:
+                forms = {f.form for f in (await self._companies.history(company.cik)).filings}
+                annual = next((f for f in _ANNUAL_REPORTS if f in forms - {request.form}), None)
+                advice = (
+                    f"Its annual reports are on form {annual}. " if annual and not period else ""
+                )
+                advice += "See what it files with list_filings."
             raise NotFoundError(f"{company.name} has no {request.form}{period}. {advice}")
         return FilingRef(own_reports(found)[0].accession, company.cik)
 

@@ -100,7 +100,7 @@ class ExecutivePay:
         note = await self._companies.succession_note(company.cik)
         return note or (
             "Could read no summary compensation table in the recent proxies and annual reports of "
-            f"{company.name}. If it is an operating company, look for it with search_in_filing on "
-            "its DEF 14A, with query 'summary compensation table', or on its 424B4 if it went "
-            "public lately. Funds and shell companies have none."
+            f"{company.name.rstrip('.')}. If it is an operating company, look for it with "
+            "search_in_filing on its DEF 14A, with query 'summary compensation table', or on its "
+            "424B4 if it went public lately. Funds and shell companies have none."
         )

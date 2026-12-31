@@ -460,7 +460,10 @@ async def _why_no_periods(
             "This company has not filed enough reports with XBRL to cover twelve months. Use "
             f"frequency='quarterly'. {note or ''}".rstrip()
         )
-    return note or "This company has XBRL data but no income or cash flow figures in it."
+    return note or (
+        "This company has XBRL data but no income or cash flow figures in it. If it is a fund, "
+        "get_fund_holdings has its holdings and net assets."
+    )
 
 
 _NO_VERSIONS = "The company reports this concept, but nothing fits span, restated_only and as_of."
