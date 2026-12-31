@@ -134,6 +134,11 @@ async def test_prompts_name_only_tools_that_are_loaded(settings: Settings) -> No
         ),
         ("get_filing", {"filing": "TSM 10-K"}, "Its annual reports are on form 20-F."),
         ("get_executive_pay", {"company": "TSM"}, "files no proxy statement"),
+        (
+            "get_executive_pay",
+            {"company": "2007855", "as_of": "2023-01-01"},
+            "Venture Global, Inc. had filed nothing with the SEC by 2023-01-01.",
+        ),
         ("get_fund_holdings", {"fund": "S999999999"}, "No fund has that ID"),
         ("get_fund_holdings", {"fund": "ark etf"}, "ARK Innovation ETF"),
         ("get_financials", {}, "`company` is required. Arguments: company (required)"),

@@ -493,7 +493,7 @@ async def get_concept_history(
                     "concept", "label", "unit", "latest_end", "latest_value", "accession",
                     "filed", "periods",
                 ),
-                [_summary(match) for match in matches],
+                [newest_value(match) for match in matches],
             ),
         )  # fmt: skip
     units = sorted(found.units, key=lambda name: len(found.units[name]), reverse=True)
@@ -524,12 +524,13 @@ async def get_concept_history(
     )
 
 
-def _summary(concept: Concept) -> dict[str, Any]:
+def newest_value(concept: Concept) -> dict[str, Any]:
+    """Describe a concept by the last value the company gave for it, in its most used unit."""
     unit = max(concept.units, key=lambda name: len(concept.units[name]))
     versions = concept.versions(unit)
     if not versions:
         return {"concept": concept.qualified, "label": concept.label, "unit": unit}
-    newest = max(versions)
+    newest = max(versions, key=lambda period: (period.end, period.days))
     latest = versions[newest][-1]
     return {
         "concept": concept.qualified,

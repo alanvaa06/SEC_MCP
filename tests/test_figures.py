@@ -13,6 +13,7 @@ from sec_filings_mcp.parse.instance import InstanceFact, parse_instance
 from sec_filings_mcp.parse.metrics import BY_NAME
 from sec_filings_mcp.parse.reports import parse_report
 from sec_filings_mcp.tools.caveats import caveats, is_doubtful_profit, missing, scale_warnings
+from sec_filings_mcp.tools.financials import newest_value
 from sec_filings_mcp.tools.statements import breakdown_rows, choose_axis
 
 REVENUE = "Revenues"
@@ -68,6 +69,19 @@ def _years(books: Books, *years: int) -> None:
             "FY",
             (REVENUE, f"{year}-01-01", f"{year}-12-31", 100),
         )
+
+
+def test_a_concept_tagged_as_a_flow_and_as_a_balance_is_described() -> None:
+    """Purple Innovation tags proceeds from options for the year and as of its last day."""
+    books = Books()
+    proceeds = "ProceedsFromStockOptionsExercised"
+    of_the_day = (proceeds, None, "2022-12-31", 208)
+    books.file("10-K", "2023-03-22", 2022, "FY", of_the_day)
+    books.file("10-K", "2024-03-12", 2023, "FY", (proceeds, "2022-01-01", "2022-12-31", 210))
+    concept = books.facts.concept(proceeds)
+    assert concept
+    described = newest_value(concept)
+    assert (described["latest_value"], described["periods"]) == (210, 2)
 
 
 def test_a_changed_fiscal_year_leaves_a_transition_period() -> None:

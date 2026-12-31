@@ -65,9 +65,12 @@ _SPAN_DAYS = (
 )
 
 
-@dataclass(frozen=True, slots=True, order=True)
+@dataclass(frozen=True, slots=True)
 class Period:
-    """A stretch of time, or a moment when `start` is None."""
+    """A stretch of time, or a moment when `start` is None.
+
+    Some companies tag a concept with both, so order periods by `end` and `days`.
+    """
 
     end: date
     start: date | None = None
@@ -291,7 +294,7 @@ class CompanyFacts:
             counts[Period(date.fromisoformat(row["end"]), date.fromisoformat(row["start"]))] += 1
         own = {end for source, (_, _, end) in self._sources.items() if _is_annual(source.form)}
         years: list[Period] = []
-        for period in sorted(counts):
+        for period in sorted(counts, key=lambda period: (period.end, -period.days)):
             # Stray periods (a rolling 12 months in a note) are few; true years are many.
             is_likely = period.end in own or counts[period] >= _ENOUGH
             if period.span is not Span.YEAR or not is_likely:

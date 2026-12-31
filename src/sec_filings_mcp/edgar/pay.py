@@ -113,10 +113,13 @@ class ExecutivePay:
                 f"search_in_filing with filing='{unread.accession}' and query "
                 "'summary compensation table'."
             )
-        annual, _ = await self._companies.matching(
-            company.cik, lambda filing: filing.filed <= as_of, enough=0
+        filed, is_all = await self._companies.matching(
+            company.cik, lambda filing: filing.filed <= as_of, enough=1
         )
-        forms = {filing.form for filing in annual}
+        note = await self._companies.succession_note(company.cik)
+        if not filed and is_all:
+            return note or f"{company.name} had filed nothing with the SEC by {as_of}."
+        forms = {filing.form for filing in filed}
         if forms & _FOREIGN_FORMS and not forms & set(_FORMS):
             what = f"{company.name} is a foreign private issuer and files no proxy statement."
             if "20-F" in forms:
@@ -136,7 +139,6 @@ class ExecutivePay:
                 f"that do. Look for {company.name}'s with search_in_filing on its DEF 14A, "
                 "with query 'summary compensation table'."
             )
-        note = await self._companies.succession_note(company.cik)
         return note or (
             "Could read no summary compensation table in the recent proxies and annual reports of "
             f"{company.name.rstrip('.')}. If it is an operating company, look for it with "
