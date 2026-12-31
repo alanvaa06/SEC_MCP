@@ -13,6 +13,7 @@ import csv
 import gzip
 import io
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -34,11 +35,12 @@ from lxml import etree
 from sec_filings_mcp.config import Settings
 from sec_filings_mcp.edgar.services import Services
 from sec_filings_mcp.parse.pay import parse_summary_compensation
+from sec_filings_mcp.parse.pay_text import read_pay_as_text
 from sec_filings_mcp.parse.tables import html_tables, text_before
 from sec_filings_mcp.sec.client import SecClient, name_on_disk
 from sec_filings_mcp.server import build_server
 from tests.replay import FIXTURES, INDEX, fixture_path
-from tests.scenarios import PAY_TABLES, SCENARIOS
+from tests.scenarios import PAY_AS_TEXT, PAY_TABLES, SCENARIOS
 
 LARGEST_COMPANIES = 400
 """The SEC lists companies by market value: the first ones stay."""
@@ -241,15 +243,18 @@ async def record_pay_tables() -> None:
     """Keep only the pay table of some proxy statements."""
     async with SecClient(Settings.from_env()) as client:
         services = Services(client)
-        for ticker in PAY_TABLES:
-            form = "10-K" if ticker == "PARA" else "DEF 14A"  # Small companies may skip the proxy.
-            opened = await services.filings.open(f"{ticker} {form}")
-            body = await services.filings.body(opened, opened.index.primary)
-            page = _only_pay_table(body)
-            file = FIXTURES / "pay" / f"{ticker}.html.gz"
+        for name, (filing, _) in (PAY_TABLES | PAY_AS_TEXT).items():
+            opened = await services.filings.open(filing)
+            document = opened.index.primary
+            if name in PAY_TABLES:
+                page = _only_pay_table(await services.filings.body(opened, document))
+                file = FIXTURES / "pay" / f"{name}.html.gz"
+            else:
+                page = _only_pay_text((await services.filings.read(opened, document)).text)
+                file = FIXTURES / "pay" / f"{name}.txt.gz"
             file.parent.mkdir(exist_ok=True)
             file.write_bytes(gzip.compress(page, 9, mtime=0))
-            print(f"{ticker}: {opened.index.accession}, {len(page):,} bytes", file=sys.stderr)
+            print(f"{name}: {opened.index.accession}, {len(page):,} bytes", file=sys.stderr)
 
 
 def _only_pay_table(body: bytes) -> bytes:
@@ -264,6 +269,15 @@ def _only_pay_table(body: bytes) -> bytes:
             if b"alary" in page and parse_summary_compensation(page) == wanted:
                 return page
     raise ValueError("No run of tables gives the same rows as the whole document.")
+
+
+def _only_pay_text(text: str) -> bytes:
+    wanted = read_pay_as_text(text)
+    for heading in re.finditer(r"summary\s+compensation\s+table", text, re.I):
+        part = text[heading.start() : heading.start() + 9_000]
+        if wanted and read_pay_as_text(part) == wanted:
+            return part.encode()
+    raise ValueError("No part of the text gives the same rows as all of it.")
 
 
 if __name__ == "__main__":

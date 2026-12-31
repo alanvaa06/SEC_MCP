@@ -197,6 +197,15 @@ async def test_executive_pay(call: Call) -> None:
     assert result["source"]["form"] == "DEF 14A"
 
 
+async def test_pay_of_an_older_proxy_says_so(call: Call) -> None:
+    """Pfizer split the table of its 2008 proxy in two halves that this tool cannot read."""
+    result = await call("pay-unread")
+    assert result["source"]["filed"] == "2007-03-15"
+    (warning,) = result["warnings"]
+    assert "filed on 2008-03-14" in warning
+    assert "filing='0000930413-08-001708'" in warning
+
+
 async def test_insider_ranking_leaves_out_ordinary_shares_of_adrs(call: Call) -> None:
     result = await call("insider_ranking")
     rows = records(result["companies"])

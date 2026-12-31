@@ -305,6 +305,7 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "fund_changes": ("get_fund_holdings", {"fund": "ARKK", "view": "changes", "limit": 10}),
     "leveraged_fund": ("get_fund_holdings", {"fund": "TQQQ", "limit": 5}),
     "pay": ("get_executive_pay", {"company": "AAPL"}),
+    "pay-unread": ("get_executive_pay", {"company": "PFE", "as_of": "2008-12-31"}),
     "insider_ranking": ("rank_insider_trades", {"quarter": "2026Q3", "limit": 5}),
     "fails": (
         "get_fails_to_deliver",
@@ -313,14 +314,26 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
 }
 
 PAY_TABLES = {
-    "PG": "names over several lines, one column per part",
-    "HD": "titles on rows of their own",
-    "IBM": "years from oldest to newest",
-    "GS": "amounts far from their dollar signs",
-    "EIX": "several years in one cell",
-    "PLUG": "a table that goes on after a page break",
-    "OVLY": "a small company",
-    "PEP": "subtotals of the incentive plans",
-    "PARA": "name and title repeated every year",
+    "PG": ("PG DEF 14A", "names over several lines, one column per part"),
+    "HD": ("HD DEF 14A", "titles on rows of their own"),
+    "IBM": ("IBM DEF 14A", "years from oldest to newest"),
+    "GS": ("GS DEF 14A", "amounts far from their dollar signs"),
+    "EIX": ("EIX DEF 14A", "several years in one cell"),
+    "PLUG": ("PLUG DEF 14A", "a table that goes on after a page break"),
+    "OVLY": ("OVLY DEF 14A", "a small company"),
+    "PEP": ("PEP DEF 14A", "subtotals of the incentive plans"),
+    "PARA": ("PARA 10-K", "name and title repeated every year"),
+    "NYT": ("0000071691-26-000016", "years with a footnote mark"),
+    "AMC": ("0001104659-26-093412", "a second total, without some awards"),
+    "BJ": ("BJ DEF 14A", "years as FY25"),
+    "CHWY": ("CHWY DEF 14A", "years as FY25"),
+    "FIZZ": ("0001437749-26-029176", "the header in a table of its own"),
+    "SGP": ("0000950123-09-007279", "cells that add up the awards of a year"),
+    "DBI": ("0001319947-26-000032", "years without pay for some people"),
 }
 """Proxies whose pay tables are laid out differently from each other."""
+PAY_AS_TEXT = {
+    "XOM": ("0001193125-26-147614", "words placed one by one on the page"),
+    "plain": ("0000909012-09-000574", "a plain-text proxy"),
+}
+"""Proxies that have the pay table as text."""

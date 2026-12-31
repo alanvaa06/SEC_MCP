@@ -1,5 +1,6 @@
 """What a company pays the people who run it."""
 
+import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -8,7 +9,7 @@ from fastmcp import Context
 from pydantic import Field
 
 from sec_filings_mcp.edgar.pay import PayReport
-from sec_filings_mcp.parse.pay import PARTS, PayRow, PayVersusPerformance
+from sec_filings_mcp.parse.pay import PARTS, CeoPay, PayRow, PayVersusPerformance
 from sec_filings_mcp.tools.arguments import AsOfArg, CompanyArg
 from sec_filings_mcp.tools.output import CompanyRef, FilingSource, Output, Table, table
 from sec_filings_mcp.tools.registry import Toolset, services
@@ -17,6 +18,8 @@ toolset = Toolset()
 
 _FULL_TOTALS_SINCE = 2006
 _LEAST_LIKELY_TOTAL = 20_000
+_A_RATE = re.compile(r"margin|\bEPS\b|per share|return on|percent|%", re.I)
+_HIGHEST_RATE = 10_000
 
 
 class PayRatio(Output):
@@ -29,14 +32,14 @@ class PayRatio(Output):
 class PayPerformance(Output):
     """Pay against results, by fiscal year. `ceo_paid` and `others_paid` are "compensation
     actually paid": the total with stock awards at their later value. `tsr` is what $100 invested
-    at the start of the first year became. `ceo` is empty where the filing tags no name."""
+    at the start of the first year became. `ceo` is null where the filing tags no name."""
 
     chosen_measure: str = Field("", description="What `measure` is, in the company's own unit.")
     years: Table
 
 
 class ExecutivePayReport(Output):
-    """Pay of the top executives, in US dollars unless the filing says otherwise."""
+    """Pay of the top executives, in US dollars unless a warning says otherwise."""
 
     company: CompanyRef
     source: FilingSource
@@ -70,7 +73,11 @@ async def get_executive_pay(
         if report.ratio
         else None,
         pay_versus_performance=_performance(report.performance) if report.performance else None,
-        warnings=[*_warnings(report.rows), *_performance_warnings(report)],
+        warnings=[
+            *_source_warnings(report),
+            *_warnings(report.rows),
+            *_performance_warnings(report),
+        ],
     )
 
 
@@ -95,16 +102,14 @@ def _performance(performance: PayVersusPerformance) -> PayPerformance:
     rows = []
     for year in performance.years:
         # A year with two CEOs takes two rows; the figures of the year go on the first.
-        for index, (name, (total, paid)) in enumerate(
-            list(year.ceos.items()) or [("", (None, None))]
-        ):
+        for index, ceo in enumerate(year.ceos or (CeoPay(None, None, None),)):
             values = year.values if index == 0 else {}
             rows.append(
                 {
                     "year_end": year.end,
-                    "ceo": name,
-                    "ceo_total": total,
-                    "ceo_paid": paid,
+                    "ceo": ceo.name,
+                    "ceo_total": ceo.total,
+                    "ceo_paid": ceo.paid,
                     **values,
                 }
             )
@@ -115,19 +120,49 @@ def _performance(performance: PayVersusPerformance) -> PayPerformance:
     return PayPerformance(chosen_measure=performance.measure, years=table(columns, rows))
 
 
+def _source_warnings(report: PayReport) -> list[str]:
+    warnings = []
+    if newer := report.passed_over:
+        warnings.append(
+            f"Not the latest: the proxy statement filed on {newer.index.filed} has a table this "
+            f"tool cannot read. Use search_in_filing with filing='{newer.accession}' and query "
+            "'summary compensation table'."
+        )
+    if report.currency:
+        warnings.append(f"Not in US dollars. The filing says: {report.currency}.")
+    if report.is_from_text:
+        warnings.append(
+            "The filing has the table as running text: the amounts were told apart by the usual "
+            "order of the columns. Check a part that matters with search_in_filing."
+        )
+    return warnings
+
+
 def _performance_warnings(report: PayReport) -> list[str]:
+    performance = report.performance
     if report.has_untagged_performance:
         problem = "The filing does not tag the figures of its pay-versus-performance table"
-    elif report.performance and report.performance.has_misdated_returns:
+    elif performance and performance.has_misdated_returns:
         problem = "The filing tags its shareholder returns for the wrong years: they are left out"
+    elif performance and _is_misscaled(performance):
+        problem = f"The filing tags its {performance.measure} on a scale that cannot be right"
+    elif performance and any(ceo.name is None for year in performance.years for ceo in year.ceos):
+        problem = "The filing does not tag the name of the CEO of every year"
     else:
         return []
     return [f"{problem}. Read them with search_in_filing, query 'pay versus performance'."]
 
 
+def _is_misscaled(performance: PayVersusPerformance) -> bool:
+    return bool(_A_RATE.search(performance.measure)) and any(
+        abs(year.values.get("measure", 0)) > _HIGHEST_RATE for year in performance.years
+    )
+
+
 def _warnings(rows: Sequence[PayRow]) -> list[str]:
     off = [f"{row.name} {row.year}" for row in rows if row.total is not None and not row.adds_up]
-    untotaled = [f"{row.name} {row.year}" for row in rows if row.total is None]
+    blank = [f"{row.name} {row.year}" for row in rows if row.is_blank]
+    untotaled = [f"{row.name} {row.year}" for row in rows if row.total is None and row.parts]
     warnings = []
     if rows[0].year < _FULL_TOTALS_SINCE:
         warnings.append(
@@ -143,6 +178,11 @@ def _warnings(rows: Sequence[PayRow]) -> list[str]:
         warnings.append(
             f"The parts do not sum to the total for {', '.join(off)}. The filing may have an "
             "error of its own, or the table was misread: check it with search_in_filing."
+        )
+    if blank:
+        warnings.append(
+            f"The filing shows only dashes for {', '.join(blank)}: usually years in which someone "
+            "was not one of the executives it had to report."
         )
     if untotaled:
         warnings.append(f"The filing gives no total for {', '.join(untotaled)}.")

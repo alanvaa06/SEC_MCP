@@ -601,6 +601,18 @@
    "status": 200,
    "type": "application/json"
   },
+  "https://data.sec.gov/submissions/CIK0000078003-submissions-001.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000078003-submissions-002.json": {
+   "status": 200,
+   "type": "application/json"
+  },
+  "https://data.sec.gov/submissions/CIK0000078003-submissions-003.json": {
+   "status": 200,
+   "type": "application/json"
+  },
   "https://data.sec.gov/submissions/CIK0000078003.json": {
    "status": 200,
    "type": "application/json"
@@ -1538,6 +1550,30 @@
    "type": "text/html"
   },
   "https://www.sec.gov/Archives/edgar/data/51143/000005114325000015/ibm-20241231.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/78003/000093041307002369/0000930413-07-002369-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/78003/000093041307002369/c44807_def14a.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/78003/000093041308001360/0000930413-08-001360-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/78003/000093041308001360/c52104_10-k.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/78003/000093041308001708/0000930413-08-001708-index.htm": {
+   "status": 200,
+   "type": "text/html"
+  },
+  "https://www.sec.gov/Archives/edgar/data/78003/000093041308001708/c51296_def14a.htm": {
    "status": 200,
    "type": "text/html"
   },

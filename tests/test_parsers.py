@@ -26,11 +26,14 @@ from sec_filings_mcp.parse.instance import (
 )
 from sec_filings_mcp.parse.numbers import number
 from sec_filings_mcp.parse.pay import (
+    CeoPay,
     PayRow,
     parse_summary_compensation,
     pay_ratio,
     read_pay_versus_performance,
+    stated_currency,
 )
+from sec_filings_mcp.parse.pay_text import read_pay_as_text
 from sec_filings_mcp.parse.reports import (
     Report,
     ReportEntry,
@@ -172,7 +175,16 @@ PEOPLE_AND_ROWS = {
     "OVLY": (3, 6, ("Christopher M. Courtney", 2025, 566_500, 1_065_419)),
     "PEP": (6, 15, ("Ramon L. Laguarta", 2025, 1_804_615, 23_903_545)),
     "PARA": (7, 10, ("Mark Musburger", 2024, 106_714, 231_714)),
+    "NYT": (5, 15, ("Meredith Kopit Levien", 2023, 945_962, 10_280_085)),
+    "AMC": (5, 12, ("Mark Way", 2025, 695_818, 2_587_600)),
+    "BJ": (5, 15, ("Bob Eddy", 2025, 1_432_701, 16_678_036)),
+    "CHWY": (4, 9, ("Sumit Singh", 2025, 1_200_000, 25_721_751)),
+    "FIZZ": (3, 9, ("Joseph G. Caporella", 2026, 975_000, 1_929_382)),
+    "SGP": (5, 15, ("Fred Hassan", 2008, 1_720_250, 12_903_389)),
+    "DBI": (6, 16, ("Jay L. Schottenstein", 2025, 1_010_962, 6_410_223)),
 }
+WRONG_IN_THE_FILING = {"PLUG": 1, "AMC": 1, "FIZZ": 3}
+"""Rows whose parts do not add up to the total in the proxy itself."""
 
 
 @pytest.mark.parametrize("ticker", PEOPLE_AND_ROWS)
@@ -185,8 +197,60 @@ def test_pay_tables(ticker: str) -> None:
     assert len({row.name for row in rows}) == people
     (row,) = [row for row in rows if (row.name, row.year) == (name, year)]
     assert (row.parts["salary"], row.total) == (salary, total)
-    # One row of Plug Power's does not add up in the proxy itself.
-    assert sum(not row.adds_up for row in rows) == (1 if ticker == "PLUG" else 0)
+    wrong = [row for row in rows if not row.adds_up and not row.is_blank]
+    assert len(wrong) == WRONG_IN_THE_FILING.get(ticker, 0)
+
+
+def test_a_year_of_dashes_is_not_a_year_of_no_pay() -> None:
+    """Companies show dashes for years in which they did not have to report on someone."""
+    page = gzip.decompress((FIXTURES / "pay" / "DBI.html.gz").read_bytes())
+    (blank,) = [row for row in parse_summary_compensation(page) if row.is_blank]
+    assert (blank.name, blank.year, blank.parts, blank.total) == (
+        "Andrea O'Donnell",
+        2023,
+        {},
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "people", "count", "first", "title"),
+    [
+        ("XOM", 5, 13, ("D.W. Woods", 2025, 2_058_000, 32_998_628), "Chairman and CEO"),
+        ("plain", 5, 9, ("James T. Barry", 2008, 226_730, 262_000), "President and CEO"),
+    ],
+)
+def test_pay_tables_written_as_text(
+    name: str, people: int, count: int, first: tuple[str, int, int, int], title: str
+) -> None:
+    text = gzip.decompress((FIXTURES / "pay" / f"{name}.txt.gz").read_bytes()).decode()
+    rows = read_pay_as_text(text)
+    assert (len({row.name for row in rows}), len(rows)) == (people, count)
+    assert (rows[0].name, rows[0].year, rows[0].parts["salary"], rows[0].total) == first
+    assert rows[0].title == title
+    assert all(row.adds_up for row in rows)
+
+
+@pytest.mark.parametrize(
+    ("text", "ratio"),
+    [
+        ("The resulting pay ratio was approximately 0.12 to 1.", 0.12),
+        ("Our CEO's pay was four hundred and fifty-seven times that of our median employee.", 457),
+        ("Our CEO's pay was one thousand two hundred times that of our median employee.", 1200),
+    ],
+)
+def test_unusual_pay_ratios(text: str, ratio: float) -> None:
+    found = pay_ratio(f"CEO Pay Ratio\n{text}")
+    assert found is not None
+    assert found[0] == ratio
+
+
+def test_a_proxy_may_say_its_amounts_are_not_in_us_dollars() -> None:
+    said = "All dollar amounts are in Canadian dollars (“C$” or “$”) unless stated otherwise"
+    assert stated_currency(f"Some definitions. {said}. US$ means US dollars.") == said
+    assert stated_currency("Mr. Smith's salary of £500,000 is paid in British pounds.") is None
+    both = "References to “$” are to United States dollars and all to “C$” to Canadian dollars."
+    assert stated_currency(both) is None
 
 
 YEAR = Period(date(2025, 12, 31), date(2025, 1, 1))
@@ -216,12 +280,43 @@ def test_each_ceo_gets_their_own_pay() -> None:
     ]
     found = read_pay_versus_performance(facts, summary)
     assert found is not None
-    assert {name: total for name, (total, _) in found.years[0].ceos.items()} == {
+    assert {ceo.name: ceo.total for ceo in found.years[0].ceos} == {
         "Kaz Nejatian": 741_137_105,
         "Shrisha Radhakrishna": 1_955_693,
         "Carrie Wheeler": 4_909_110,
     }
     assert found.measure == "Adjusted EBITDA"
+
+
+def test_ceos_are_told_apart_by_the_way_they_are_tagged() -> None:
+    """Two brothers ran a company; another tagged a total with the wrong person, and a third the
+    average of the others with a person."""
+    summary = [PayRow("Kevin A. Plank", "CEO", 2025, {}, 10_964_002)]
+    facts = [
+        _pay_fact("PeoTotalCompAmt", 13_029_835.0, person="hei:EricAMendelsonMember"),
+        _pay_fact("PeoTotalCompAmt", 12_889_041.0, person="hei:VictorHMendelsonMember"),
+        _pay_fact("PeoName", "Eric A. Mendelson", person="hei:EricAMendelsonMember"),
+        _pay_fact("PeoName", "Victor H. Mendelson", person="hei:VictorHMendelsonMember"),
+        _pay_fact("PeoTotalCompAmt", 10_964_002.0, person="ua:StephanieLinnartzMember"),
+        _pay_fact("PeoActuallyPaidCompAmt", 6_932_085.0, person="ua:KevinPlankMember"),
+        _pay_fact("PeoTotalCompAmt", 10_964_002.0, person="ua:KevinPlankMember"),
+        _pay_fact("NonPeoNeoAvgTotalCompAmt", 4_782_536.0, person="ecd:NonPeoNeoMember"),
+    ]
+    found = read_pay_versus_performance(facts, summary)
+    assert found is not None
+    (year,) = found.years
+    assert year.ceos == (
+        CeoPay("Eric A. Mendelson", 13_029_835, None),
+        CeoPay("Victor H. Mendelson", 12_889_041, None),
+        CeoPay("Kevin A. Plank", 10_964_002, 6_932_085),
+    )
+    assert year.values == {"others_total": 4_782_536}
+
+
+def test_a_ceo_whose_name_is_not_tagged_has_none() -> None:
+    found = read_pay_versus_performance([_pay_fact("PeoTotalCompAmt", 31.0)], [])
+    assert found is not None
+    assert found.years[0].ceos == (CeoPay(None, 31, None),)
 
 
 def test_a_ceo_who_leaves_does_not_split_the_year() -> None:
@@ -237,7 +332,7 @@ def test_a_ceo_who_leaves_does_not_split_the_year() -> None:
     assert found is not None
     (year,) = found.years
     assert (year.start, year.end) == (date(2025, 1, 1), date(2025, 12, 31))
-    assert {name: total for name, (total, _) in year.ceos.items()} == {
+    assert {ceo.name: ceo.total for ceo in year.ceos} == {
         "Vestberg": 31,
         "Schulman": 34,
     }
